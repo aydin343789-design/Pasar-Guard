@@ -101,6 +101,19 @@ function CyrusStage({ post, reaction, actions, mesh, assetVersion, own, muted, p
   nextStory.current = story?.onNext;
   const isStory = Boolean(story);
 
+  // Unmute inside the actual tap gesture so Android WebView browsers allow audio playback.
+  const toggleSound = () => {
+    const nextMuted = !muted;
+    onMute();
+    const player = video.current;
+    if (player) {
+      player.muted = nextMuted;
+      if (!nextMuted) {
+        void player.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+      }
+    }
+  };
+
   useEffect(() => {
     const player = video.current;
     if (!player) return;
@@ -139,7 +152,7 @@ function CyrusStage({ post, reaction, actions, mesh, assetVersion, own, muted, p
       <div className="cyrus-stage-top">
         {story ? <div className="theater-bars" aria-hidden="true">{Array.from({ length: story.total }, (_, i) => <span key={i}><b style={{ width: `${i < story.index ? 100 : i === story.index ? progress * 100 : 0}%` }} /></span>)}</div>
           : <span className="cyrus-stage-duration">{formatDurationFa(post.duration)}</span>}
-        <button type="button" aria-label={muted ? 'فعال کردن صدا' : 'قطع صدا'} className="cyrus-sound" onClick={onMute} hidden={!isVideo}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
+        <button type="button" aria-label={muted ? 'فعال کردن صدا' : 'قطع صدا'} className="cyrus-sound" onClick={toggleSound} hidden={!isVideo}>{muted ? <VolumeX size={17} /> : <Volume2 size={17} />}</button>
       </div>
       {src && !failed && <button type="button" className="cyrus-play-surface" aria-label={playing ? 'توقف پخش' : 'ادامه پخش'} onClick={() => setPlaying(!playing)}>{!playing && <Play size={44} fill="currentColor" />}</button>}
 
