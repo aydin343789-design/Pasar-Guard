@@ -17,6 +17,15 @@ for permission in permissions:
     tag=f'<uses-permission android:name="{permission}" />'
     if tag not in s:
         s=s.replace('<application', f'    {tag}\n    <application', 1)
+app_start=s.find('<application')
+if app_start < 0:
+    raise SystemExit('Android application element was not found')
+app_end=s.find('>', app_start)
+app=s[app_start:app_end]
+for attr, value in [('android:icon', '@mipmap/ic_launcher'), ('android:roundIcon', '@mipmap/ic_launcher_round')]:
+    if attr not in app:
+        app += f' {attr}="{value}"'
+s=s[:app_start] + app + s[app_end:]
 p.write_text(s)
 PY
 "$ROOT/scripts-copy-android-res.sh"
