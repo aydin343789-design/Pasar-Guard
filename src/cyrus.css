@@ -161,3 +161,94 @@
   .cyrus-comments-panel { width: 100%; height: min(74dvh, 570px); border-radius: 18px 18px 0 0; border-bottom: 0; }
   .cyrus-comment-form { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
 }
+
+/* Cross-device reel controls: keep every interactive control inside the video frame.
+   Use physical edges here because the surrounding app is RTL. */
+.cyrus-reels-layout { width: 100%; min-width: 0; }
+.cyrus-reels-scroll { flex: 0 1 auto; min-width: 0; }
+.cyrus-stage { direction: ltr; }
+.cyrus-stage-top { direction: ltr; }
+.cyrus-stage-duration { margin-left: auto; }
+.cyrus-stage .cyrus-sound {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: auto;
+  z-index: 3;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  touch-action: manipulation;
+}
+.cyrus-stage-info {
+  left: 12px;
+  right: 62px;
+  inset-inline: auto;
+  direction: rtl;
+  text-align: right;
+}
+.cyrus-stage-actions {
+  left: auto;
+  right: 10px;
+  inset-inline: auto;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 4;
+  direction: ltr;
+  padding: 5px 2px;
+}
+.cyrus-stage-actions button {
+  min-width: 42px;
+  min-height: 42px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.cyrus-play-surface { z-index: 1; }
+.cyrus-stage-top, .cyrus-stage-info, .cyrus-stage-actions { max-width: calc(100% - 20px); }
+
+@media (max-width: 767px) {
+  .cyrus-reels-layout {
+    --reel-height: clamp(250px, min(calc((100vw - 82px) * 1.7778), calc(100dvh - 289px - env(safe-area-inset-bottom))), 660px);
+    width: 100%;
+    gap: 7px;
+    justify-content: center;
+  }
+  .cyrus-reels-scroll {
+    width: min(calc(var(--reel-height) * .5625), calc(100% - 37px));
+    max-width: calc(100% - 37px);
+    height: var(--reel-height);
+    flex: 0 1 auto;
+  }
+  .cyrus-reel-steps { flex: 0 0 30px; }
+  .cyrus-stage .cyrus-sound {
+    top: max(10px, env(safe-area-inset-top));
+    left: 10px;
+    width: 42px;
+    height: 42px;
+  }
+  .cyrus-stage-info {
+    left: 10px;
+    right: 60px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+  .cyrus-stage-actions {
+    right: 8px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    gap: 7px;
+  }
+  .cyrus-stage-actions button {
+    min-width: 42px;
+    min-height: 42px;
+  }
+  .cyrus-theater-shell {
+    width: min(100vw, calc(100dvh * .5625));
+    max-width: 100vw;
+    height: 100dvh;
+    margin-inline: auto;
+  }
+  .cyrus-theater-shell .cyrus-stage {
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+  }
+}
