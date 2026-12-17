@@ -1,4 +1,4 @@
-name: Build Pasargad Android APK
+name: Build and Release Signed Pasargad APK
 
 on:
   workflow_dispatch:
@@ -11,10 +11,11 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'capacitor.config.ts'
+      - 'scripts-prepare-android.sh'
       - '.github/workflows/android-apk.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   CI: true
@@ -65,10 +66,46 @@ jobs:
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug
 
-      - name: Upload APK
+      - name: Sign APK with supplied release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Required GitHub Actions secret is missing: $name"
+              exit 1
+            fi
+          done
+          KEYSTORE_PATH="$RUNNER_TEMP/pasargad-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$APKSIGNER" sign \
+            --ks "$KEYSTORE_PATH" \
+            --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+            --key-pass env:ANDROID_KEY_PASSWORD \
+            --out android/app/build/outputs/apk/debug/pasargad-release.apk \
+            android/app/build/outputs/apk/debug/app-debug.apk
+          "$APKSIGNER" verify --verbose android/app/build/outputs/apk/debug/pasargad-release.apk
+          rm -f "$KEYSTORE_PATH"
+
+      - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pasargad-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Pasargad-signed-release-apk
+          path: android/app/build/outputs/apk/debug/pasargad-release.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pasargad-${{ github.run_number }}
+          name: Pasargad Android Release ${{ github.run_number }}
+          generate_release_notes: true
+          files: android/app/build/outputs/apk/debug/pasargad-release.apk
