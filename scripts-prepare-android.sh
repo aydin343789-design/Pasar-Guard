@@ -29,3 +29,4 @@ s=s[:app_start] + app + s[app_end:]
 p.write_text(s)
 PY
 "$ROOT/scripts-copy-android-res.sh"
+echo "Pasargad launcher icons and Android permissions are ready."
