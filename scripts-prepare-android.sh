@@ -2,6 +2,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 MANIFEST="$ROOT/android/app/src/main/AndroidManifest.xml"
+RES="$ROOT/android/app/src/main/res"
 python - "$MANIFEST" <<'PY'
 from pathlib import Path
 import sys
@@ -29,4 +30,7 @@ s=s[:app_start] + app + s[app_end:]
 p.write_text(s)
 PY
 "$ROOT/scripts-copy-android-res.sh"
+# Capacitor creates a default drawable-v24 foreground vector during `cap add`.
+# Remove it so the repository's Pasargad foreground bitmap is used by adaptive icons.
+rm -f "$RES/drawable-v24/ic_launcher_foreground.xml"
 echo "Pasargad launcher icons and Android permissions are ready."

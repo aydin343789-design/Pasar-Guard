@@ -655,6 +655,39 @@ export function App() {
         seenIdsRef.current.add(d.envelopeId);
         const viewing = activeChatIdRef.current === chat.id;
         const isMine = d.senderPubKey === current.identity.ed25519Public;
+        if (
+          d.event === 'reaction' &&
+          d.reactionTargetId &&
+          d.reactionEmoji
+        ) {
+          const reactionUserId = deriveFingerprint(d.senderPubKey);
+          const nextMessages = (current.messages[chat.id] || []).map((message) => {
+            if (message.id !== d.reactionTargetId) return message;
+            const reactions = { ...(message.reactions || {}) };
+            const users = reactions[d.reactionEmoji!] || [];
+            const nextUsers = d.reactionRemove
+              ? users.filter((id) => id !== reactionUserId)
+              : users.includes(reactionUserId)
+                ? users
+                : [...users, reactionUserId];
+            if (nextUsers.length) reactions[d.reactionEmoji!] = nextUsers;
+            else delete reactions[d.reactionEmoji!];
+            return { ...message, reactions };
+          });
+          const nextState: GerehAppState = {
+            ...current,
+            chats: current.chats.map((c) =>
+              c.id === chat.id
+                ? { ...c, unreadCount: viewing ? 0 : c.unreadCount + 1 }
+                : c
+            ),
+            messages: { ...current.messages, [chat.id]: nextMessages },
+            seenEnvelopeIds: [...current.seenEnvelopeIds.slice(-450), d.envelopeId],
+          };
+          stateRef.current = nextState;
+          setState(nextState);
+          return { ok: true, chatId: chat.id };
+        }
         const nextState: GerehAppState = {
           ...current,
           chats: current.chats.map((c) =>
@@ -678,6 +711,7 @@ export function App() {
                 outgoing: isMine,
                 text: d.text,
                 media: d.media,
+                replyTo: d.replyTo,
                 timestamp: d.timestamp,
                 status: 'delivered',
                 transport,
@@ -1303,15 +1337,17 @@ export function App() {
       const signPriv = isOwner ? activeChat.channelPrivKey! : identity.ed25519Private;
       const senderLabel = isOwner && !isOpen ? activeChat.title : identity.displayName;
 
-      const signed = signChannelPost({
+        const signed = signChannelPost({
         channelId: activeChat.channelId,
         channelPubKey: signPub,
         channelPrivKey: signPriv,
         msgId,
         timestamp: now,
-        text: payload.text,
-        senderName: senderLabel,
-        media: payload.media,
+          text: payload.text,
+          senderName: senderLabel,
+          replyTo: payload.replyTo,
+          event: 'post',
+          media: payload.media,
         transport: path,
       });
       seenIdsRef.current.add(signed.envelope.id);
@@ -1338,6 +1374,54 @@ export function App() {
       setState(nextState);
       routeEnvelope(signed.proof, `${RELAY_PREFIX}/ch/${signed.envelope.mb}`, localOnly, payload.asset);
     }
+  };
+
+  const toggleReaction = (chatId: string, msgId: string, emoji: string) => {
+    const cur = stateRef.current;
+    const chat = cur?.chats.find((item) => item.id === chatId);
+    const target = cur?.messages[chatId]?.find((item) => item.id === msgId);
+    if (!cur?.identity || !chat || chat.kind !== 'channel' || !target) return;
+    const identity = cur.identity;
+    const currentUsers = target.reactions?.[emoji] || [];
+    const remove = currentUsers.includes(identity.id);
+    const reactions = { ...(target.reactions || {}) };
+    const nextUsers = remove
+      ? currentUsers.filter((id) => id !== identity.id)
+      : [...currentUsers, identity.id];
+    if (nextUsers.length) reactions[emoji] = nextUsers;
+    else delete reactions[emoji];
+    const nextState: GerehAppState = {
+      ...cur,
+      messages: {
+        ...cur.messages,
+        [chatId]: (cur.messages[chatId] || []).map((item) =>
+          item.id === msgId ? { ...item, reactions } : item
+        ),
+      },
+    };
+    stateRef.current = nextState;
+    setState(nextState);
+
+    const isOwner = Boolean(chat.isOwner && chat.channelPrivKey && chat.channelPubKey);
+    const signerPub = isOwner ? chat.channelPubKey! : identity.ed25519Public;
+    const signerPriv = isOwner ? chat.channelPrivKey! : identity.ed25519Private;
+    const localOnly = Boolean(cur.settings.meshOnly || !cur.transport.online || !navigator.onLine);
+    const signed = signChannelPost({
+      channelId: chat.channelId!,
+      channelPubKey: signerPub,
+      channelPrivKey: signerPriv,
+      msgId: `reaction-${bytesToHex(randomBytes(6))}`,
+      timestamp: Date.now(),
+      text: '',
+      senderName: identity.displayName,
+      event: 'reaction',
+      reactionTargetId: msgId,
+      reactionEmoji: emoji,
+      reactionRemove: remove,
+      transport: localOnly ? 'mesh' : 'relay',
+    });
+    seenIdsRef.current.add(signed.envelope.id);
+    routeEnvelope(signed.proof, `${RELAY_PREFIX}/ch/${signed.envelope.mb}`, localOnly);
   };
 
   const createGroup = (params: {
@@ -1858,27 +1942,7 @@ export function App() {
                 : prev
             )
           }
-          onToggleReaction={(chatId, msgId, emoji) =>
-            setState((prev) => {
-              if (!prev) return prev;
-              return {
-                ...prev,
-                messages: {
-                  ...prev.messages,
-                  [chatId]: (prev.messages[chatId] || []).map((m) => {
-                    if (m.id !== msgId) return m;
-                    const reactions = { ...(m.reactions || {}) };
-                    const list = reactions[emoji] || [];
-                    reactions[emoji] = list.includes(identity.id)
-                      ? list.filter((u) => u !== identity.id)
-                      : [...list, identity.id];
-                    if (!reactions[emoji].length) delete reactions[emoji];
-                    return { ...m, reactions };
-                  }),
-                },
-              };
-            })
-          }
+          onToggleReaction={toggleReaction}
           onOpenInfo={() => setInfoOpen((v) => !v)}
           onToggleMute={(cid) =>
             setState((prev) =>
@@ -1977,7 +2041,14 @@ export function App() {
           }
           onUpdateChatAvatar={(cid, avatarUrl) =>
             setState((prev) =>
-              prev ? { ...prev, chats: prev.chats.map((c) => (c.id === cid ? { ...c, avatarUrl } : c)) } : prev
+              prev
+                ? {
+                    ...prev,
+                    chats: prev.chats.map((c) =>
+                      c.id === cid && (c.kind !== 'channel' || c.isOwner) ? { ...c, avatarUrl } : c
+                    ),
+                  }
+                : prev
             )
           }
           onUpdateChannelSettings={(cid, patch: Partial<ChannelSettings>) =>
@@ -1985,8 +2056,8 @@ export function App() {
               prev
                 ? {
                     ...prev,
-                    chats: prev.chats.map((c) =>
-                      c.id === cid
+                  chats: prev.chats.map((c) =>
+                      c.id === cid && (c.kind !== 'channel' || c.isOwner)
                         ? {
                             ...c,
                             channelSettings: {

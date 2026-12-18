@@ -1376,6 +1376,11 @@ interface ChannelPostPayload {
   ts: number;
   text: string;
   senderName?: string;
+  replyTo?: MessageReplyRef;
+  event?: 'post' | 'reaction';
+  reactionTargetId?: string;
+  reactionEmoji?: string;
+  reactionRemove?: boolean;
   media?: WireMediaPayload;
 }
 
@@ -1387,14 +1392,26 @@ export function signChannelPost(params: {
   timestamp: number;
   text: string;
   senderName?: string;
+  replyTo?: MessageReplyRef;
+  event?: 'post' | 'reaction';
+  reactionTargetId?: string;
+  reactionEmoji?: string;
+  reactionRemove?: boolean;
   media?: MediaAttachment;
   transport: TransportMode;
 }): { wirePacket: string; envelope: SealedEnvelopeWire; proof: EnvelopeProof } {
-  const { channelId, channelPubKey, channelPrivKey, msgId, timestamp, text, senderName, media, transport } = params;
+  const {
+    channelId, channelPubKey, channelPrivKey, msgId, timestamp, text, senderName,
+    replyTo, event = 'post', reactionTargetId, reactionEmoji, reactionRemove,
+    media, transport,
+  } = params;
   const envId = bytesToHex(randomBytes(12));
   const mailboxTag = deriveMailboxTag(`channel:${channelId}`);
   const packedMedia = media ? packMediaToChunks(media) : undefined;
-  const body: ChannelPostPayload = { channelId, msgId, ts: timestamp, text, senderName, media: packedMedia };
+  const body: ChannelPostPayload = {
+    channelId, msgId, ts: timestamp, text, senderName, replyTo, event,
+    reactionTargetId, reactionEmoji, reactionRemove, media: packedMedia,
+  };
   const bodyBytes = utf8ToBytes(JSON.stringify(body));
   const bodyB64 = bytesToBase64Url(bodyBytes);
   const nonce = randomBytes(12);
@@ -1452,6 +1469,11 @@ export function verifyChannelPost(params: {
   senderPubKey: string;
   senderName?: string;
   isOfficialPublisher: boolean;
+  replyTo?: MessageReplyRef;
+  event?: 'post' | 'reaction';
+  reactionTargetId?: string;
+  reactionEmoji?: string;
+  reactionRemove?: boolean;
   media?: MediaAttachment;
   proof: EnvelopeProof;
 }> {
@@ -1464,16 +1486,6 @@ export function verifyChannelPost(params: {
   if (seenEnvelopeIds.has(envelope.id)) {
     return { ok: false, code: 'REPLAY_ATTACK', reason: 'پست کانال تکراری دور ریخته شد.' };
   }
-  const isOfficialPublisher = envelope.pk === expectedPubKey;
-  const isAllowedAdmin = Boolean(allowedPubKeys?.includes(envelope.pk));
-  if (!isOfficialPublisher && !isAllowedAdmin && !allowAnySigner) {
-    return {
-      ok: false,
-      code: 'TAMPERED_SIGNATURE',
-      reason: 'کلید عمومی امضاکننده با کلید ناشر رسمی کانال مطابقت ندارد.',
-    };
-  }
-
   try {
     const canonical = utf8ToBytes(
       `gereh-ch:${envelope.id}:${envelope.mb}:${envelope.n}:${envelope.ct}`
@@ -1490,6 +1502,16 @@ export function verifyChannelPost(params: {
 
     const bodyBytes = base64UrlToBytes(envelope.ct);
     const body = JSON.parse(bytesToUtf8(bodyBytes)) as ChannelPostPayload;
+    const isOfficialPublisher = envelope.pk === expectedPubKey;
+    const isAllowedAdmin = Boolean(allowedPubKeys?.includes(envelope.pk));
+    const isReaction = body.event === 'reaction';
+    if (!isOfficialPublisher && !isAllowedAdmin && !allowAnySigner && !isReaction) {
+      return {
+        ok: false,
+        code: 'TAMPERED_SIGNATURE',
+        reason: 'کلید عمومی امضاکننده با کلید ناشر رسمی کانال مطابقت ندارد.',
+      };
+    }
 
     let media: MediaAttachment | undefined;
     if (body.media) {
@@ -1514,6 +1536,11 @@ export function verifyChannelPost(params: {
         senderPubKey: envelope.pk,
         senderName: body.senderName,
         isOfficialPublisher,
+        replyTo: body.replyTo,
+        event: body.event || 'post',
+        reactionTargetId: body.reactionTargetId,
+        reactionEmoji: body.reactionEmoji,
+        reactionRemove: body.reactionRemove,
         media,
         proof: {
           wirePacket,

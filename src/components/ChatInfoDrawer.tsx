@@ -156,7 +156,9 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
   if (!open || !chat) return null;
 
   const isAdmin = Boolean(chat.adminIds?.includes(identity.id));
-  const canManage = Boolean(chat.isOwner || isAdmin);
+  const canManage = chat.kind === 'channel'
+    ? Boolean(chat.isOwner)
+    : Boolean(chat.isOwner || isAdmin);
 
   const addableContacts =
     chat.kind === 'group'
