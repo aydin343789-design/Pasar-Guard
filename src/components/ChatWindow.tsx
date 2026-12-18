@@ -540,7 +540,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   let lastDateLabel = '';
 
   return (
-    <main className="flex flex-col flex-1 h-full min-w-0 tg-wallpaper">
+    <main className="flex flex-col flex-1 h-full min-h-0 min-w-0 tg-wallpaper">
       {/* Telegram Chat Header */}
       <header
         className="relative z-20 flex items-center gap-2.5 px-2.5 sm:px-4 h-15 shrink-0 border-b shadow-2xs"

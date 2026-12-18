@@ -40,7 +40,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 
 .pas-logo { object-fit: cover; border-radius: 22%; flex-shrink: 0; background: #182333; }
-.pas-shell { width: 100%; height: 100dvh; display: grid; grid-template-columns: auto minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); overflow: hidden; position: relative; }
+.pas-shell { width: 100%; height: 100%; min-height: 100svh; max-height: 100svh; display: grid; grid-template-columns: auto minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); overflow: hidden; overscroll-behavior: none; position: relative; }
+@supports (height: 100dvh) {
+  .pas-shell { height: min(100dvh, 100svh); }
+}
 .pas-topbar { grid-area: 1 / 1 / 2 / -1; align-items: center; justify-content: space-between; gap: 18px; padding: 0 clamp(16px, 3vw, 44px); min-height: 69px; border-bottom: 1px solid var(--pas-line); z-index: 25; background: var(--tg-bg); }
 .pas-brand-button { display: inline-flex; text-align: start; align-items: center; gap: 11px; cursor: pointer; }
 .pas-brand-button strong { display: block; line-height: 1.15; font-size: 19px; font-weight: 850; letter-spacing: -.025em; }
@@ -57,8 +60,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .pas-me img { width: 100%; height: 100%; object-fit: cover; }
 .pas-live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #9da8af; flex: none; }
 .pas-live-dot.is-live { background: #32a680; box-shadow: 0 0 0 3px #32a68025; }
-.pas-workspace { grid-area: 2 / 1; min-height: 0; min-width: 0; }
-.pas-chat-slot { grid-area: 2 / 2; display: flex; min-width: 0; min-height: 0; }
+.pas-workspace { grid-area: 2 / 1; display: flex; min-height: 0; min-width: 0; overflow: hidden; }
+.pas-chat-slot { grid-area: 2 / 2; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+.pas-chat-slot > .flex { min-height: 0; }
 .pas-shell aside > div:nth-child(1) { flex-shrink: 0; }
 [data-wallpaper='pasargad'] .tg-wallpaper {
   background: linear-gradient(180deg, #0716256e, #0a1a255c 54%, #061320b8), var(--pas-wallpaper) center 52% / cover no-repeat, #13273a;
@@ -246,7 +250,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @keyframes pas-landscape-in { from { opacity: .45; } to { opacity: 1; } }
 
 @media (max-width: 767px) {
-  .pas-shell { grid-template-columns: minmax(0,1fr); }
+  .pas-shell { grid-template-columns: minmax(0,1fr); padding-bottom: env(safe-area-inset-bottom); }
   .pas-topbar { min-height: 58px; padding-inline: 15px; gap: 11px; }
   .pas-topbar .pas-logo { width: 35px; height: 35px; }
   .pas-brand-button { gap: 7px; }
