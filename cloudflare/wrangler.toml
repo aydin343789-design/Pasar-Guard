@@ -1,0 +1,20 @@
+name = "pasargad-relay"
+main = "worker/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[vars]
+VAPID_SUBJECT = "mailto:admin@pasargad.app"
+
+# Filled automatically by `node setup.mjs` (or paste the ids from `wrangler d1 create` / `wrangler kv namespace create PUSH`)
+[[d1_databases]]
+binding = "DB"
+database_name = "pasargad_relay"
+database_id = "REPLACE_ME"
+
+[[kv_namespaces]]
+binding = "PUSH"
+id = "REPLACE_ME"
+
+[triggers]
+crons = ["17 3 * * *"]

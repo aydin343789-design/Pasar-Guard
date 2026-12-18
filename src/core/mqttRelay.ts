@@ -27,10 +27,17 @@ export interface RelayHandlers {
   onMessage: (topic: string, payload: string) => void;
 }
 
-export const PUBLIC_RELAY_BROKERS = [
-  'wss://broker.emqx.io:8084/mqtt',
-  'wss://broker.hivemq.com:8884/mqtt',
-];
+// Override with VITE_RELAY_BROKERS (comma separated ws:// / wss:// URLs) for tests or a self-hosted relay.
+const ENV_BROKERS = String(import.meta.env.VITE_RELAY_BROKERS || '')
+  .split(',')
+  .map((url) => url.trim())
+  .filter((url) => /^wss?:\/\//i.test(url));
+
+export const RELAY_OVERRIDE = ENV_BROKERS.length > 0;
+
+export const PUBLIC_RELAY_BROKERS = ENV_BROKERS.length > 0
+  ? ENV_BROKERS
+  : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -337,7 +344,9 @@ export class PublicMqttRelay {
 
   constructor(handlers: RelayHandlers, brokerUrls?: string | string[]) {
     this.handlers = handlers;
-    const rawList = Array.isArray(brokerUrls)
+    const rawList = RELAY_OVERRIDE
+      ? [...ENV_BROKERS]
+      : Array.isArray(brokerUrls)
       ? brokerUrls
       : brokerUrls
         ? [brokerUrls, ...PUBLIC_RELAY_BROKERS]

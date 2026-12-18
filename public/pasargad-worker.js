@@ -70,3 +70,40 @@ self.addEventListener('fetch', (event) => {
     })());
   }
 });
+// Web Push from the Pasargad cloud relay: content-free "new message" notification.
+self.addEventListener('push', (event) => {
+  let data = {};
+  try { data = event.data ? event.data.json() : {}; } catch { data = {}; }
+  const title = (data && typeof data.title === 'string' && data.title) || 'پاسارگاد';
+  const body = (data && typeof data.body === 'string' && data.body) || 'برای شما پیام جدید آمده است';
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    windows.forEach((client) => client.postMessage({ type: 'INBOX_PULL' }));
+    if (windows.some((client) => client.visibilityState === 'visible')) return;
+    await self.registration.showNotification(title, {
+      body,
+      icon: new URL('images/icon-192.png', root).href,
+      badge: new URL('images/icon-192.png', root).href,
+      dir: 'rtl',
+      lang: 'fa',
+      tag: 'pasargad-inbox',
+      renotify: true,
+      data: { url: new URL('?inbox=1', root).href },
+    });
+  })());
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || root;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const existing = windows[0];
+    if (existing) {
+      existing.postMessage({ type: 'INBOX_PULL' });
+      if ('focus' in existing) await existing.focus();
+      return;
+    }
+    await self.clients.openWindow(target);
+  })());
+});

@@ -252,3 +252,39 @@
     aspect-ratio: auto;
   }
 }
+
+/* Global feed status + moderation (report / block / owner actions) */
+.cyrus-live { display: inline-flex; align-items: center; gap: 5px; margin-top: 9px; font-size: 11px; font-weight: 700; color: var(--pas-quiet); padding: 4px 9px; border: 1px solid var(--pas-line); border-radius: 20px; }
+.cyrus-live.is-live { color: var(--tg-green); border-color: color-mix(in srgb, var(--tg-green) 35%, transparent); background: var(--tg-green-soft); }
+.cyrus-block-btn { color: var(--tg-danger) !important; }
+.cyrus-banned-note { font-size: 11px; color: var(--tg-danger); align-self: center; }
+.cyrus-aside-owner { display: flex; align-items: center; gap: 6px; color: var(--tg-green) !important; font-weight: 700; }
+.cyrus-stage-status-actions { display: flex; gap: 10px; width: 100%; justify-content: center; }
+.cyrus-comment-actions { display: flex; gap: 12px; margin-top: 4px; }
+.cyrus-comment-actions button { display: inline-flex; align-items: center; gap: 3px; font-size: 10.5px; color: var(--pas-quiet); cursor: pointer; }
+.cyrus-comment-actions button:hover { color: var(--tg-danger); }
+
+.cyrus-mod-overlay { position: fixed; z-index: 80; inset: 0; background: #09142291; display: grid; align-items: center; justify-items: center; padding: 16px; }
+.cyrus-mod-panel { width: min(100%, 430px); max-height: min(80dvh, 640px); overflow-y: auto; color: var(--pas-ink); background: var(--tg-modal-bg); border: 1px solid var(--pas-line); border-radius: 17px; box-shadow: 0 24px 70px #0004; display: grid; gap: 12px; padding: 15px 17px calc(15px + env(safe-area-inset-bottom)); }
+.cyrus-mod-panel > header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.cyrus-mod-panel h3 { font-size: 16px; font-weight: 850; }
+.cyrus-mod-panel header small { display: block; font-size: 11px; color: var(--pas-quiet); margin-top: 2px; }
+.cyrus-mod-actions { display: grid; gap: 6px; }
+.cyrus-mod-actions button { display: flex; align-items: center; gap: 9px; padding: 11px 12px; border-radius: 11px; border: 1px solid var(--pas-line); background: var(--tg-code-bg); color: var(--pas-ink); font-size: 13px; font-weight: 700; cursor: pointer; text-align: start; }
+.cyrus-mod-actions button:hover { background: var(--tg-bg-hover); }
+.cyrus-mod-actions button.is-danger { color: var(--tg-danger); }
+.cyrus-mod-label { font-size: 10.5px; color: var(--pas-quiet); margin-top: 6px; }
+.cyrus-mod-form { display: grid; gap: 10px; font-size: 13px; line-height: 1.7; }
+.cyrus-mod-form p { color: var(--pas-quiet); font-size: 12px; }
+.cyrus-mod-form input, .cyrus-mod-form textarea { width: 100%; border: 1px solid var(--pas-line); background: var(--tg-code-bg); color: var(--pas-ink); border-radius: 10px; padding: 9px 11px; font-size: 13px; resize: vertical; user-select: text; }
+.cyrus-mod-reasons { display: grid; gap: 5px; }
+.cyrus-mod-reasons label { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--pas-line); border-radius: 10px; cursor: pointer; font-size: 12.5px; }
+.cyrus-mod-buttons { display: flex; gap: 8px; justify-content: flex-end; }
+.cyrus-mod-buttons button { padding: 9px 14px; border-radius: 10px; border: 1px solid var(--pas-line); background: var(--tg-code-bg); font-size: 12.5px; font-weight: 750; cursor: pointer; color: var(--pas-ink); }
+.cyrus-mod-buttons button:disabled { opacity: .6; cursor: default; }
+.cyrus-mod-buttons button.is-primary { background: var(--tg-accent); color: white; border-color: var(--tg-accent); }
+.cyrus-mod-buttons button.is-danger { background: var(--tg-danger); color: white; border-color: var(--tg-danger); }
+@media (max-width: 767px) {
+  .cyrus-mod-overlay { align-items: end; padding: 0; }
+  .cyrus-mod-panel { width: 100%; border-radius: 18px 18px 0 0; max-height: 86dvh; }
+}

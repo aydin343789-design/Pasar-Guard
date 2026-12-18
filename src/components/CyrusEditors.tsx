@@ -163,7 +163,7 @@ export function CyrusPostEditor({ initial, onPublish, onClose }: {
           <button type="button" disabled={busy} className={`post-drop ${preview ? 'has-preview' : ''}`} onClick={() => input.current?.click()} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); if (!busy) void select(e.dataTransfer.files[0]); }}>
             {preview ? <img src={preview.cover} alt="پیش‌نمایش انتشار" /> : <span className="post-drop-icon">{busy ? <LoaderCircle className="animate-spin" size={24} /> : <Upload size={24} />}</span>}
             <strong dir="auto">{preview?.name || (stage && stage !== 'posting' ? stageLabels[stage] : 'انتخاب یا کشیدن فایل اینجا')}</strong>
-            <small>{preview ? `${formatDurationFa(preview.duration)} · ${formatBytesFa(preview.media.size)}` : format === 'reel' ? 'ویدیو ۳۰ تا ۶۰ ثانیه' : 'عکس یا ویدیو تا ۶۰ ثانیه؛ نمایش برای ۲۴ ساعت'}</small>
+            <small>{preview ? `${formatDurationFa(preview.duration)} · ${formatBytesFa(preview.media.size)}` : format === 'reel' ? 'ویدیو ۳ ثانیه تا ۳ دقیقه' : 'عکس یا ویدیو تا ۶۰ ثانیه؛ نمایش برای ۲۴ ساعت'}</small>
             {preview && !busy && <span className="cyrus-replace-file">تغییر فایل</span>}
           </button>
           {!preview && !busy && <p className="cyrus-upload-hint">ویدیوهای حجیم در صورت پشتیبانی مرورگر، پیش از انتشار روی همین دستگاه فشرده می‌شوند.</p>}

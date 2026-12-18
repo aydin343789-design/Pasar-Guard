@@ -90,7 +90,8 @@ function validEvent(e: CyrusEvent) {
   if (e.expiresAt !== e.createdAt + (e.format === 'reel' ? CYRUS_LIFETIME : STORY_LIFETIME)) return false;
   const video = e.mime.startsWith('video/');
   if (!video) return e.format === 'story' && e.duration === 6;
-  return Number.isFinite(e.duration) && e.duration >= (e.format === 'reel' ? 30 : 1) && e.duration <= 60;
+  return Number.isFinite(e.duration) && e.duration >= (e.format === 'reel' ? 3 : 1)
+    && e.duration <= (e.format === 'reel' ? 180 : 60);
 }
 
 function isTarget(target: CyrusTarget | undefined) {

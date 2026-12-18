@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, Film, Grid2X2, Heart, MessageCircle, Network, Play, Plus, UserRound } from 'lucide-react';
+import { Bookmark, Film, Globe2, Grid2X2, Heart, MessageCircle, Network, Play, Plus, ShieldBan, ShieldCheck, UserRound } from 'lucide-react';
 import {
   CYRUS_LIFETIME, CYRUS_SAMPLE_AUTHOR, readCyrusEngagement, signCyrusEvent, STORY_LIFETIME,
   type CyrusEvent, type CyrusPost, type CyrusProfile, type CyrusRecord, type CyrusSettings,
 } from '../core/cyrus';
+import type { ModerationKind } from '../core/cyrusNet';
+import type { ModerationState } from '../core/moderation';
 import type { PreparedCyrusMedia } from '../core/cyrusMedia';
 import { bytesToHex, formatDurationFa, pickAvatarColor, randomBytes, toFaDigits } from '../core/encoding';
 import { prepareAsset } from '../core/largeMedia';
@@ -12,7 +14,9 @@ import type { MeshItem } from '../core/meshStorage';
 import type { LocalIdentity } from '../core/types';
 import { Avatar } from './Avatar';
 import { CyrusPostEditor, CyrusProfileEditor } from './CyrusEditors';
-import { CyrusComments, CyrusReels, CyrusViewer, viewKey, type CyrusCommentEntry, type CyrusViewPost } from './CyrusPlayback';
+import {
+  CyrusComments, CyrusReels, CyrusViewer, viewKey, type CyrusCommentEntry, type CyrusSocial, type CyrusViewPost, type NetRef,
+} from './CyrusPlayback';
 import '../cyrus.css';
 
 const base = import.meta.env.BASE_URL;
@@ -43,11 +47,20 @@ function toggle(values: string[], key: string) {
 
 function targetOf(post: CyrusViewPost) { return { author: post.author, postId: post.id }; }
 
-export function CyrusHome({ identity, library, records, mesh, assetVersion, target, connected, onLibrary, onRecord, onMesh, notify }: {
+export function CyrusHome({ identity, library, records, mesh, netRef, relayLive, blocked, moderation, owner, onBlock, onReport,
+  onModerate, assetVersion, target, connected, onLibrary, onRecord, onMesh, notify }: {
   identity: LocalIdentity;
   library: CyrusSettings;
   records: CyrusRecord[];
   mesh: LanMesh | null;
+  netRef: NetRef;
+  relayLive: boolean;
+  blocked: string[];
+  moderation?: ModerationState;
+  owner: boolean;
+  onBlock: (pub: string, blocked: boolean) => void;
+  onReport: (target: { author: string; postId: string }, reason: string) => void;
+  onModerate: (kind: ModerationKind, params: { author?: string; target?: { author: string; postId: string }; reason?: string }) => void;
   assetVersion: number;
   target?: string;
   connected: number;
@@ -83,23 +96,48 @@ export function CyrusHome({ identity, library, records, mesh, assetVersion, targ
     return () => window.clearInterval(id);
   }, []);
 
+  const blockedSet = useMemo(() => new Set(blocked), [blocked]);
+  const bannedSet = useMemo(() => new Set(Object.keys(moderation?.bans || {})), [moderation?.bans]);
+  const takedownSet = useMemo(() => new Set(Object.keys(moderation?.takedowns || {})), [moderation?.takedowns]);
+  const hidden = (pub: string) => pub !== myKey && (blockedSet.has(pub) || bannedSet.has(pub));
+  const social: CyrusSocial = {
+    netRef, owner,
+    blocked: (pub) => blockedSet.has(pub),
+    banned: (pub) => bannedSet.has(pub),
+    onBlock, onReport, onModerate, notify,
+  };
+
   const { posts, profiles } = useMemo(() => {
     const latest = new Map<string, { profile: CyrusProfile; at: number }>();
     const merged = new Map<string, CyrusViewPost>();
     const removed = new Set(records.flatMap(({ issuer, event }) => event.type === 'remove' ? [`${issuer}:${event.id}`] : []));
     for (const { issuer, event } of [...records].sort((a, b) => b.event.createdAt - a.event.createdAt || b.meshId.localeCompare(a.meshId))) {
       if (event.type !== 'profile' && event.type !== 'post') continue;
+      if (issuer !== myKey && (blockedSet.has(issuer) || bannedSet.has(issuer))) continue;
       if (!latest.has(issuer)) latest.set(issuer, { profile: event.profile, at: event.createdAt });
       if (event.type === 'post' && (event.expiresAt > clock || (issuer === myKey && event.format === 'reel'))) {
         const key = `${issuer}:${event.id}`;
-        if (!merged.has(key) && !removed.has(key)) merged.set(key, { ...event, author: issuer });
+        if (!merged.has(key) && !removed.has(key) && !takedownSet.has(key)) merged.set(key, { ...event, author: issuer });
       }
     }
     if (library.profile) latest.set(myKey, { profile: library.profile, at: clock });
     return { posts: [...merged.values()].map((post) => ({ ...post, profile: latest.get(post.author)?.profile || post.profile })), profiles: latest };
-  }, [clock, library.profile, myKey, records]);
+  }, [bannedSet, blockedSet, clock, library.profile, myKey, records, takedownSet]);
 
-  const engagement = useMemo(() => readCyrusEngagement(records), [records]);
+  const engagement = useMemo(() => {
+    const result = readCyrusEngagement(records);
+    for (const [key, reactions] of result.likes) {
+      for (const issuer of [...reactions.keys()]) if (hidden(issuer)) reactions.delete(issuer);
+      if (!reactions.size) result.likes.delete(key);
+    }
+    for (const [key, list] of result.comments) {
+      const visible = list.filter((comment) => !hidden(comment.issuer));
+      if (visible.length) result.comments.set(key, visible);
+      else result.comments.delete(key);
+    }
+    return result;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [records, blockedSet, bannedSet, myKey]);
   const realReels = posts.filter(({ format }) => format === 'reel');
   const allReels = [...realReels, ...SAMPLES];
   const stories = posts.filter(({ format }) => format === 'story');
@@ -241,6 +279,17 @@ export function CyrusHome({ identity, library, records, mesh, assetVersion, targ
     : following ? realReels.filter((p) => library.following.includes(p.author)) : allReels;
   const viewing = viewer?.list[viewer.index];
 
+  // Live like/comment counts for the reels on screen (Instagram-style counters).
+  const visibleKey = currentReels.slice(0, 60).map(viewKey).join('|');
+  useEffect(() => {
+    const net = netRef.current;
+    if (!net) return;
+    const releases = currentReels.slice(0, 60).filter((post) => !post.sample)
+      .map((post) => net.watchPost(targetOf(post)));
+    return () => releases.forEach((release) => release());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [netRef, visibleKey]);
+
   const gallery = (list: CyrusViewPost[]) => <div className="cyrus-grid">{list.map((post, index) => {
     const info = reactions(post);
     return <article className="reel-tile" key={viewKey(post)}>
@@ -261,7 +310,8 @@ export function CyrusHome({ identity, library, records, mesh, assetVersion, targ
     <main className={`cyrus-page tg-scroll ${tab === 'reels' ? 'has-reels' : ''}`} ref={sectionRef} aria-labelledby="cyrus-title">
       <div className="cyrus-wrap" inert={Boolean(editor || viewer || commentsFor)}>
         <header className="cyrus-intro">
-          <div><div className="cyrus-eyebrow"><span /> رسانهٔ پاسارگاد</div><h1 id="cyrus-title">کورش بزرگ</h1><p>لحظه‌ها و روایت‌های شما، در یک پیج.</p></div>
+          <div><div className="cyrus-eyebrow"><span /> رسانهٔ پاسارگاد</div><h1 id="cyrus-title">کورش بزرگ</h1><p>ریلزها، استوری‌ها و روایت‌های همهٔ کاربران، در یک فید.</p>
+            <span className={`cyrus-live ${relayLive ? 'is-live' : ''}`} role="status"><Globe2 size={13} /> {relayLive ? 'فید جهانی فعال — متصل به رله‌ها' : 'در حال اتصال به رله‌های عمومی…'}</span></div>
           <button type="button" className="pas-btn pas-btn-primary cyrus-publish" onClick={() => start('reel')}><Plus size={18} /> انتشار جدید</button>
         </header>
         <nav className="cyrus-tabs" aria-label="بخش‌های کورش بزرگ">
@@ -291,7 +341,13 @@ export function CyrusHome({ identity, library, records, mesh, assetVersion, targ
               </div>
               <div className="cyrus-profile-actions">
                 {activeAuthor === myKey ? <><button type="button" className="pas-btn" onClick={() => { setResume(null); setEditor('profile'); }}>ویرایش پیج</button><button type="button" className="pas-btn" onClick={() => start('story')}><Plus size={15} /> استوری</button></>
-                  : <button type="button" className="pas-btn" onClick={() => onLibrary({ following: toggle(library.following, activeAuthor) })}>{library.following.includes(activeAuthor) ? 'دنبال می‌کنید' : 'دنبال کردن'}</button>}
+                  : <>
+                    <button type="button" className="pas-btn" onClick={() => onLibrary({ following: toggle(library.following, activeAuthor) })}>{library.following.includes(activeAuthor) ? 'دنبال می‌کنید' : 'دنبال کردن'}</button>
+                    {blockedSet.has(activeAuthor)
+                      ? <button type="button" className="pas-btn cyrus-block-btn" onClick={() => { onBlock(activeAuthor, false); notify('رفع مسدودی انجام شد.'); }}><ShieldCheck size={15} /> رفع مسدودی</button>
+                      : <button type="button" className="pas-btn cyrus-block-btn" onClick={() => { onBlock(activeAuthor, true); notify('این پیج روی دستگاه شما مسدود شد.'); }}><ShieldBan size={15} /> مسدود کردن</button>}
+                    {bannedSet.has(activeAuthor) && <span className="cyrus-banned-note">این کاربر توسط مالک برنامه مسدود شده است.</span>}
+                  </>}
               </div>
             </section> : <section className="cyrus-empty"><UserRound size={28} /><h2>پیج خودت را بساز</h2><p>عکس، نام و معرفی کوتاه پیجت را اضافه کن.</p><button type="button" className="pas-btn pas-btn-primary" onClick={() => { setResume(null); setEditor('profile'); }}>ساخت پیج</button></section>)}
 
@@ -307,8 +363,8 @@ export function CyrusHome({ identity, library, records, mesh, assetVersion, targ
               <div className="cyrus-section-label"><div><h2>{tab === 'saved' ? 'ریلزهای ذخیره‌شده' : tab === 'profile' ? 'ریلزهای پیج' : 'ریلزها'}</h2>{tab === 'home' && <button type="button" className="cyrus-view-feed" onClick={() => browse('reels')}>پخش پیوسته</button>}</div>
                 {(tab === 'home' || tab === 'reels') && <div className="cyrus-filter"><button type="button" aria-pressed={!following} className={!following ? 'is-active' : ''} onClick={() => setFollowing(false)}>همه</button><button type="button" aria-pressed={following} className={following ? 'is-active' : ''} onClick={() => setFollowing(true)}>دنبال‌شده‌ها</button></div>}
               </div>
-              {currentReels.length ? tab === 'reels' ? <CyrusReels posts={currentReels} actions={actions} reactions={reactions} mesh={mesh} assetVersion={assetVersion} myKey={myKey} paused={Boolean(commentsFor || editor || viewer)} /> : gallery(currentReels)
-                : <div className="cyrus-empty"><Film size={27} /><h3>{tab === 'saved' ? 'هنوز ریلزی ذخیره نکرده‌اید' : 'هنوز ریلزی اینجا نیست'}</h3><p>{following ? 'با دنبال کردن یک پیج، ریلزهایش اینجا نمایش داده می‌شود.' : 'ریلزها پس از انتشار یا دریافت از شبکهٔ محلی اینجا نمایش داده می‌شوند.'}</p>{tab === 'profile' && activeAuthor === myKey && <button type="button" className="pas-btn" onClick={() => start('reel')}>انتشار ریلز</button>}</div>}
+              {currentReels.length ? tab === 'reels' ? <CyrusReels posts={currentReels} actions={actions} reactions={reactions} social={social} mesh={mesh} assetVersion={assetVersion} myKey={myKey} paused={Boolean(commentsFor || editor || viewer)} /> : gallery(currentReels)
+                : <div className="cyrus-empty"><Film size={27} /><h3>{tab === 'saved' ? 'هنوز ریلزی ذخیره نکرده‌اید' : 'هنوز ریلزی اینجا نیست'}</h3><p>{following ? 'با دنبال کردن یک پیج، ریلزهایش اینجا نمایش داده می‌شود.' : 'ریلزهای کاربران پاسارگاد از رله‌های عمومی دریافت می‌شوند. اولین ریلز را شما منتشر کنید.'}</p>{tab === 'profile' && activeAuthor === myKey && <button type="button" className="pas-btn" onClick={() => start('reel')}>انتشار ریلز</button>}</div>}
             </section>}
           </div>
 
@@ -316,20 +372,21 @@ export function CyrusHome({ identity, library, records, mesh, assetVersion, targ
             <div className="cyrus-account-heading"><Avatar name={myProfile.name} color={pickAvatarColor(myKey)} src={myProfile.avatar} size="md" /><div><strong>{myProfile.name}</strong><small dir={library.profile ? 'ltr' : 'rtl'}>{library.profile ? `@${myProfile.username}` : 'هنوز پیج نساخته‌اید'}</small></div></div>
             <button type="button" className="pas-btn" onClick={() => library.profile ? browse('profile') : setEditor('profile')}>{library.profile ? 'مشاهدهٔ پیج' : 'ساخت پیج'}</button>
             <div className="cyrus-account-divider" />
-            <p>ریلزها و استوری‌ها در شبکهٔ محلی همگام می‌شوند.</p>
+            <p>ریلزها برای همهٔ کاربران پاسارگاد از طریق رله‌های عمومی منتشر می‌شوند و هم‌زمان در شبکهٔ محلی هم پخش می‌شوند.</p>
+            {owner && <p className="cyrus-aside-owner"><ShieldCheck size={14} /> مدیریت کورش: شما مالک برنامه هستید.</p>}
             <button type="button" className="cyrus-aside-connect" onClick={onMesh}><Network size={16} /> {connected ? `${toFaDigits(connected)} دستگاه متصل` : 'اتصال به شبکهٔ محلی'}</button>
           </aside>}
         </div>
-        <footer className="cyrus-footer"><span>کورش بزرگ</span><span>رسانهٔ محلی پاسارگاد</span></footer>
+        <footer className="cyrus-footer"><span>کورش بزرگ</span><span>فید جهانی پاسارگاد</span></footer>
       </div>
 
       {editor === 'profile' && <CyrusProfileEditor initial={library.profile} name={identity.displayName} onSave={persistProfile} onClose={() => { setEditor(null); setResume(null); }} />}
       {(editor === 'reel' || editor === 'story') && <CyrusPostEditor initial={editor} onPublish={publish} onClose={() => setEditor(null)} />}
       {viewer && viewing && <CyrusViewer post={viewing} index={viewer.index} total={viewer.list.length} reaction={reactions(viewing)} actions={actions}
-        own={viewing.author === myKey} mesh={mesh} assetVersion={assetVersion} paused={Boolean(commentsFor)}
+        own={viewing.author === myKey} social={social} mesh={mesh} assetVersion={assetVersion} paused={Boolean(commentsFor)}
         onMove={(delta) => { const index = viewer.index + delta; if (index >= viewer.list.length && viewing.format === 'story') setViewer(null); else if (index >= 0 && index < viewer.list.length) setViewer({ ...viewer, index }); }} onClose={() => setViewer(null)} />}
       {commentsFor && <CyrusComments key={viewKey(commentsFor)} comments={engagement.comments.get(viewKey(commentsFor)) || []}
-        profiles={profiles} myProfile={myProfile} myKey={myKey} onPost={(text) => writeComment(commentsFor, text)} onRemove={deleteComment} onAuthor={showAuthor} onClose={() => setCommentsFor(null)} />}
+        profiles={profiles} myProfile={myProfile} myKey={myKey} social={social} post={commentsFor} onPost={(text) => writeComment(commentsFor, text)} onRemove={deleteComment} onAuthor={showAuthor} onClose={() => setCommentsFor(null)} />}
     </main>
   );
 }

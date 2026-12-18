@@ -228,6 +228,7 @@ export interface AppSettings {
   typingIndicator: boolean;
   notifications: boolean;
   notificationPreview: boolean;
+  systemNotifications?: boolean; // OS notifications when the app is in background
   autoLockMinutes: number;
   mediaAutoDownload: boolean;
   nearbyDiscovery: boolean;
@@ -238,6 +239,9 @@ export interface AppSettings {
   acceptNewChats?: boolean;
   meshOnly?: boolean;
   meshForward?: boolean;
+  cloudUrl?: string; // optional Cloudflare Worker relay (offline inbox + web push + reel cache)
+  vapidKey?: string; // VAPID public key of the worker push service
+  cloudUploadReels?: boolean; // cache my reels on the worker so they stay available
   artwork?: { logo?: string; wallpaper?: string };
 }
 
@@ -348,6 +352,12 @@ export interface GerehAppState {
     liked: string[];
     saved: string[];
     following: string[];
+  };
+  blocked?: string[]; // Ed25519 public keys hidden everywhere (Cyrus + DMs) on this device
+  moderation?: {
+    ownerKey?: string; // locally claimed owner key (until baked into OWNER_PUBKEYS)
+    bans: Record<string, { reason: string; at: number; by: string }>;
+    takedowns: Record<string, { reason: string; at: number; by: string }>;
   };
   theme: ThemeMode;
   passcodeEnabled: boolean;

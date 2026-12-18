@@ -25,6 +25,25 @@ import {
 } from './core/crypto';
 import { bytesToHex, makeHandle, pickAvatarColor, randomBytes, toFaDigits } from './core/encoding';
 import { EMPTY_CYRUS, readCyrusRecord, type CyrusRecord, type CyrusSettings } from './core/cyrus';
+import {
+  CyrusNet,
+  cyrusTopics,
+  isCyrusNetTopic,
+  signModeration,
+  type CyrusReport,
+  type ModerationEvent,
+  type ModerationKind,
+} from './core/cyrusNet';
+import { applyModeration, isOwner, ownerKeySet } from './core/moderation';
+import {
+  cloudDrainInbox,
+  cloudFetchAsset,
+  cloudNotifyPush,
+  cloudStoreEnvelope,
+  cloudUploadAsset,
+  resolveCloud,
+} from './core/cloud';
+import { requestNotificationPermission, setAppBadge, showSystemNotification } from './core/notifications';
 import { LanMesh, signMeshReceipt, verifyMeshReceipt, type MeshSnapshot } from './core/lanMesh';
 import { openAsset } from './core/largeMedia';
 import { makeMeshItem, type MeshItem, MESH_LIFETIME, MeshStorage } from './core/meshStorage';
@@ -97,7 +116,38 @@ import { CyrusHome } from './components/CyrusHome';
 
 const RELAY_PREFIX = 'gereh/v2';
 const EMPTY_MESH: MeshSnapshot = { peers: [], pending: 0, sent: 0, received: 0 };
+const CYRUS_FEED_KEY = 'pasargad_cyrus_feed_v1';
+const CYRUS_REPORTS_KEY = 'pasargad_cyrus_reports_v1';
 let autoGuestBooted = false;
+
+function mergeCyrusRecords(prev: CyrusRecord[], incoming: CyrusRecord[], limit = 900) {
+  if (!incoming.length) return prev;
+  const seen = new Set(prev.map((r) => r.meshId));
+  const fresh = incoming.filter((r) => !seen.has(r.meshId));
+  return fresh.length ? [...fresh, ...prev].slice(0, limit) : prev;
+}
+
+function loadCachedRecords(): CyrusRecord[] {
+  try {
+    const raw = localStorage.getItem(CYRUS_FEED_KEY);
+    const list = raw ? JSON.parse(raw) as CyrusRecord[] : [];
+    const now = Date.now();
+    return list.filter((r) => r && r.issuer && r.event && typeof r.meshId === 'string'
+      && (r.event.type === 'remove' || r.event.type === 'profile' || ('expiresAt' in r.event && r.event.expiresAt > now)));
+  } catch {
+    return [];
+  }
+}
+
+function loadCachedReports(): CyrusReport[] {
+  try {
+    const raw = localStorage.getItem(CYRUS_REPORTS_KEY);
+    const list = raw ? JSON.parse(raw) as CyrusReport[] : [];
+    return list.filter((r) => r && r.kind === 'report' && typeof r.sig === 'string');
+  } catch {
+    return [];
+  }
+}
 
 const EMPTY_RELAY: RelayConnectionSnapshot = {
   connected: false,
@@ -158,11 +208,15 @@ function buildOwnedShortLinks(state: GerehAppState): Array<{ code: string; paylo
   return entries;
 }
 
-function relayTopics(state: GerehAppState): string[] {
+function relayTopics(state: GerehAppState, cyrusExtra: string[] = []): string[] {
   if (!state.identity) return [];
   const topics = [
     `${RELAY_PREFIX}/dm/${state.identity.mailboxTag}`,
     `${RELAY_PREFIX}/ack/${state.identity.mailboxTag}`,
+    cyrusTopics.feed(),
+    cyrusTopics.bans(),
+    cyrusTopics.takedowns(),
+    ...cyrusExtra,
   ];
   for (const chat of state.chats) {
     if (chat.kind === 'group') {
@@ -238,6 +292,7 @@ export function App() {
   stateRef.current = state;
   const passcodeRef = useRef<string | undefined>(undefined);
   const relayRef = useRef<PublicMqttRelay | null>(null);
+  const netRef = useRef<CyrusNet | null>(null);
   const busRef = useRef<PluggableTransportBus | null>(null);
   const meshRef = useRef<LanMesh | null>(null);
   const dismissedDupRef = useRef(false);
@@ -258,7 +313,10 @@ export function App() {
   const [meshOpen, setMeshOpen] = useState(() => window.location.hash.startsWith('#mesh='));
   const [meshCode, setMeshCode] = useState(() => window.location.hash.startsWith('#mesh=') ? window.location.hash.slice(6) : '');
   const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine);
-  const [cyrusRecords, setCyrusRecords] = useState<CyrusRecord[]>([]);
+  const [cyrusRecords, setCyrusRecords] = useState<CyrusRecord[]>(() => loadCachedRecords());
+  const [cyrusReports, setCyrusReports] = useState<CyrusReport[]>(() => loadCachedReports());
+  const cyrusRecordsRef = useRef(cyrusRecords);
+  cyrusRecordsRef.current = cyrusRecords;
   const [assetVersion, setAssetVersion] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
@@ -486,6 +544,11 @@ export function App() {
         const data = res.data;
         seenIdsRef.current.add(data.envelopeId);
         envSenderMailboxRef.current.set(data.envelopeId, data.contact.mailboxTag);
+        if ((current.blocked || []).includes(data.contact.ed25519Public)) {
+          // Blocked sender: acknowledge silently so they stop retrying, never store the message.
+          relayRef.current?.publish(`${RELAY_PREFIX}/ack/${data.contact.mailboxTag}`, data.envelopeId);
+          return { ok: false, detail: 'فرستنده مسدود شده است.' };
+        }
 
         const chatId = `dm-${data.contact.id}`;
         const viewing = activeChatIdRef.current === chatId;
@@ -565,11 +628,14 @@ export function App() {
         }
 
         if (current.settings.notifications && !viewing) {
-          notify(
-            current.settings.notificationPreview
-              ? `${data.contact.displayName}: ${data.text || 'رسانه جدید'}`
-              : 'پیام جدید دریافت شد.'
-          );
+          const preview = current.settings.notificationPreview
+            ? `${data.contact.displayName}: ${data.text || 'رسانه جدید'}`
+            : 'پیام جدید دریافت شد.';
+          notify(preview);
+          if (document.hidden && current.settings.systemNotifications !== false) {
+            void showSystemNotification(current.settings.notificationPreview ? data.contact.displayName : 'پاسارگاد',
+              data.text ? data.text.slice(0, 120) : 'رسانهٔ جدید', { tag: chatId, onClickChat: chatId });
+          }
         }
         return { ok: true, chatId };
       }
@@ -629,6 +695,10 @@ export function App() {
         setState(nextState);
         if (d.media?.transfer && meshRef.current) void meshRef.current.storage.pin(d.media.transfer.id).catch(() => {});
         if (transport !== 'mesh') busRef.current?.sendAck(d.envelopeId);
+        if (current.settings.notifications && !viewing && document.hidden && current.settings.systemNotifications !== false) {
+          void showSystemNotification(chat.title, current.settings.notificationPreview
+            ? `${d.senderName}: ${d.text || 'رسانهٔ جدید'}` : 'پیام جدید در گروه', { tag: chat.id, onClickChat: chat.id });
+        }
         return { ok: true, chatId: chat.id };
       }
 
@@ -735,7 +805,6 @@ export function App() {
   const meshIdentityId = locked ? undefined : state?.identity?.id;
   useEffect(() => {
     setMeshStatus(EMPTY_MESH);
-    setCyrusRecords([]);
     if (!meshIdentityId) { setMesh(null); return; }
     const local = new LanMesh({
       space: meshIdentityId,
@@ -775,7 +844,7 @@ export function App() {
         } else if (item.kind === 'social') {
           const record = await readCyrusRecord(item);
           if (record && meshRef.current === local) {
-            setCyrusRecords((prev) => prev.some((r) => r.meshId === record.meshId) ? prev : [...prev, record]);
+            setCyrusRecords((prev) => mergeCyrusRecords(prev, [record]));
           }
         }
       },
@@ -788,6 +857,117 @@ export function App() {
       if (meshRef.current === local) meshRef.current = null;
     };
   }, [acknowledgeMesh, ingest, markDelivered, meshIdentityId]);
+
+  const myCyrusPosts = useMemo(() => {
+    const me = state?.identity?.ed25519Public;
+    if (!me) return [];
+    const latest = new Map<string, Extract<CyrusRecord['event'], { type: 'post' }>>();
+    for (const record of cyrusRecords) {
+      if (record.issuer !== me || record.event.type !== 'post' || record.event.expiresAt <= Date.now()) continue;
+      if (!latest.has(record.event.id)) latest.set(record.event.id, record.event);
+    }
+    return [...latest.values()].sort((a, b) => b.createdAt - a.createdAt);
+  }, [cyrusRecords, state?.identity?.ed25519Public]);
+  const moderator = Boolean(state?.identity && isOwner(state.identity, state));
+  const cyrusExtra = useMemo(() => {
+    const list = myCyrusPosts.slice(0, 24).flatMap((post) => {
+      const target = { author: state!.identity!.ed25519Public, postId: post.id };
+      return [cyrusTopics.likeSub(target), cyrusTopics.commentSub(target)];
+    });
+    if (moderator) list.push(cyrusTopics.reports());
+    return list;
+  }, [myCyrusPosts, moderator, state?.identity]);
+  const cyrusExtraRef = useRef<string[]>(cyrusExtra);
+  cyrusExtraRef.current = cyrusExtra;
+  // Global Cyrus feed engine over the public relays
+  useEffect(() => {
+    if (!meshIdentityId) { netRef.current = null; return; }
+    const net = new CyrusNet({
+      relay: () => relayRef.current,
+      identity: () => stateRef.current?.identity ?? null,
+      onRecords: (records) => setCyrusRecords((prev) => mergeCyrusRecords(prev, records)),
+      onModeration: (event: ModerationEvent) => setState((prev) =>
+        prev ? { ...prev, moderation: applyModeration(prev.moderation, event) } : prev),
+      onReport: (report) => setCyrusReports((prev) =>
+        prev.some((r) => r.sig === report.sig) ? prev : [report, ...prev].slice(0, 100)),
+      onCommentOnMine: (comment) => {
+        const cur = stateRef.current;
+        if (!cur?.settings.notifications) return;
+        const name = comment.profile.name || 'یک کاربر';
+        notify(`کامنت جدید از ${name} روی ریلز شما`);
+        if (document.hidden && cur.settings.systemNotifications !== false) {
+          void showSystemNotification('کامنت جدید در کورش بزرگ', `${name}: ${comment.text.slice(0, 80)}`, { tag: 'cyrus-comment' });
+        }
+      },
+      loadAsset: async (id) => meshRef.current?.storage.get(id),
+      saveAsset: async (item) => {
+        const local = meshRef.current;
+        if (!local) return;
+        await local.storage.put(item).catch(() => {});
+        setAssetVersion((n) => n + 1);
+      },
+      cloudFetch: (ref, onProgress, signal) => {
+        const { url } = resolveCloud(stateRef.current?.settings || { cloudUrl: '', vapidKey: '' });
+        return url ? cloudFetchAsset(url, ref, onProgress, signal) : Promise.resolve(null);
+      },
+    }, () => ownerKeySet(stateRef.current));
+    netRef.current = net;
+    return () => {
+      if (netRef.current === net) netRef.current = null;
+    };
+  }, [meshIdentityId, notify]);
+
+  // Re-register reel providers and my channel snapshot whenever the relays (re)connect
+  useEffect(() => {
+    const net = netRef.current;
+    if (!net || !relayStatus.connected) return;
+    for (const post of myCyrusPosts.slice(0, 24)) net.registerAsset(post.asset, post.mime);
+    const cur = stateRef.current;
+    if (cur) net.republishChannel(cyrusRecords.filter((r) => r.issuer === cur.identity?.ed25519Public));
+  }, [relayStatus.connected, myCyrusPosts, cyrusRecords]);
+
+  // Queue sealed DMs for peers who are offline (opaque; decrypted only on their device)
+  const cloudDeliver = useCallback(async (contact: Pick<Contact, 'ed25519Public'>, envelopeId: string, wire: string) => {
+    const cur = stateRef.current;
+    const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
+    if (!cur?.identity || !url || !navigator.onLine) return;
+    try {
+      const stored = await cloudStoreEnvelope(url, contact.ed25519Public, envelopeId, wire);
+      if (stored) void cloudNotifyPush(url, cur.identity, contact.ed25519Public);
+    } catch { /* worker unavailable: live relay + LAN mesh keep working */ }
+  }, []);
+
+  const drainInbox = useCallback(async (loud = false) => {
+    const cur = stateRef.current;
+    const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
+    if (!cur?.identity || !url || !navigator.onLine || document.visibilityState === 'hidden') return 0;
+    const pending = await cloudDrainInbox(url, cur.identity);
+    let count = 0;
+    for (const message of pending) if (ingest(message.wire, 'relay').ok) count += 1;
+    if (loud) notify(count ? `${toFaDigits(count)} پیام منتظر تحویل شد.` : 'پیام جدیدی در صندوق نبود.');
+    return count;
+  }, [ingest, notify]);
+
+  useEffect(() => {
+    if (!meshIdentityId || locked) return;
+    void drainInbox(false);
+    const timer = window.setInterval(() => void drainInbox(false), 45_000);
+    const onOnline = () => { void drainInbox(true); };
+    const onVisible = () => { if (document.visibilityState === 'visible') void drainInbox(false); };
+    const onServiceWorker = (event: MessageEvent) => { if (event.data?.type === 'INBOX_PULL') void drainInbox(false); };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
+    navigator.serviceWorker?.addEventListener('message', onServiceWorker);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisible);
+      navigator.serviceWorker?.removeEventListener('message', onServiceWorker);
+    };
+  }, [meshIdentityId, locked, drainInbox]);
+
+  const unreadTotal = state ? state.chats.reduce((sum, c) => sum + (c.id === activeChatId ? 0 : c.unreadCount || 0), 0) : 0;
+  useEffect(() => { void setAppBadge(unreadTotal); }, [unreadTotal]);
 
   const syncRelay = useCallback(
     (loud = false) => {
@@ -825,7 +1005,21 @@ export function App() {
     [state?.relays]
   );
   const brokerKey = brokerUrls.join('|');
-  const topicsKey = state ? relayTopics(state).join('|') : '';
+  const topicsKey = state ? relayTopics(state, cyrusExtra).join('|') : '';
+
+  // Persist the public feed (reels/comments are public content; DMs stay in the encrypted vault)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        const keep = cyrusRecords.filter((r) => r.event.type !== 'like' || r.event.active).slice(0, 900);
+        localStorage.setItem(CYRUS_FEED_KEY, JSON.stringify(keep));
+      } catch { /* storage full — feed cache is optional */ }
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [cyrusRecords]);
+  useEffect(() => {
+    try { localStorage.setItem(CYRUS_REPORTS_KEY, JSON.stringify(cyrusReports.slice(0, 100))); } catch { /* noop */ }
+  }, [cyrusReports]);
 
   useEffect(() => {
     if (!mqttEnabled) {
@@ -839,6 +1033,11 @@ export function App() {
         {
           onStatus: setRelayStatus,
           onMessage: (topic, payload) => {
+            // 0. Global Cyrus feed (reels, likes, comments, moderation, reel media)
+            if (isCyrusNetTopic(topic)) {
+              netRef.current?.handleMessage(topic, payload);
+              return;
+            }
             // 1. Short-link retained response
             if (topic.startsWith(SHORT_TOPIC_PREFIX)) {
               const tag = topic.slice(SHORT_TOPIC_PREFIX.length);
@@ -898,13 +1097,13 @@ export function App() {
     }
     relayRef.current.connect();
     const cur = stateRef.current;
-    if (cur) relayRef.current.setSubscriptions(relayTopics(cur));
+    if (cur) relayRef.current.setSubscriptions(relayTopics(cur, cyrusExtraRef.current));
   }, [mqttEnabled, brokerKey, locked, markDelivered, ingest]);
 
   useEffect(() => {
     if (relayRef.current && topicsKey) {
       const cur = stateRef.current;
-      if (cur) relayRef.current.setSubscriptions(relayTopics(cur));
+      if (cur) relayRef.current.setSubscriptions(relayTopics(cur, cyrusExtraRef.current));
     }
   }, [topicsKey]);
 
@@ -1056,6 +1255,7 @@ export function App() {
     setState(initial);
     setActiveChatId(initial.chats[0]?.id || null);
     notify(`خوش آمدید ${identity.displayName}!`);
+    void requestNotificationPermission();
   };
 
   const unlock = (code: string) => {
@@ -1276,6 +1476,7 @@ export function App() {
       setState(nextState);
 
       routeEnvelope(sealed.proof, dmTopic, localOnly, payload.asset);
+      if (!localOnly) void cloudDeliver(liveContact, sealed.envelope.id, sealed.wirePacket);
       // Fast single retry in case recipient was mid-subscribe (deduped silently by receiver)
       if (!localOnly) window.setTimeout(() => {
         const latest = stateRef.current;
@@ -1691,6 +1892,7 @@ export function App() {
       seen.push(sealed.envelope.id);
       seenIdsRef.current.add(sealed.envelope.id);
       routeEnvelope(sealed.proof, `${RELAY_PREFIX}/dm/${contact.mailboxTag}`, Boolean(cur.settings.meshOnly || !navigator.onLine));
+      if (!cur.settings.meshOnly && navigator.onLine) void cloudDeliver(contact, sealed.envelope.id, sealed.wirePacket);
 
       messages[dmId] = [
         ...(messages[dmId] || []),
@@ -1775,6 +1977,36 @@ export function App() {
     setAddContactOpen(true);
   };
 
+  const cyrusBlock = useCallback((pub: string, blocked: boolean) => {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(pub)) return;
+    setState((prev) => prev ? { ...prev, blocked: blocked
+      ? [...new Set([...(prev.blocked || []), pub])]
+      : (prev.blocked || []).filter((key) => key !== pub) } : prev);
+  }, []);
+  const cyrusReport = useCallback((target: { author: string; postId: string }, reason: string) => {
+    const cur = stateRef.current;
+    if (!cur?.identity) throw new Error('هویت در دسترس نیست.');
+    if (!netRef.current?.report(cur.identity, target, reason)) {
+      throw new Error('برای ارسال گزارش، اتصال به رله‌ها لازم است. کمی بعد دوباره تلاش کنید.');
+    }
+  }, []);
+  const cyrusModerate = useCallback((kind: ModerationKind, params: {
+    author?: string;
+    target?: { author: string; postId: string };
+    reason?: string;
+  }) => {
+    const cur = stateRef.current;
+    if (!cur?.identity || !isOwner(cur.identity, cur)) throw new Error('فقط مالک برنامه اجازهٔ این کار را دارد.');
+    const event = signModeration(cur.identity, kind, params);
+    if (!netRef.current?.publishModeration(event)) throw new Error('انتشار در رله‌ها ممکن نشد. اتصال را بررسی کنید.');
+    setState((prev) => prev ? { ...prev, moderation: applyModeration(prev.moderation, event) } : prev);
+  }, []);
+  const claimOwner = useCallback((key?: string) => setState((prev) => prev ? {
+    ...prev,
+    moderation: { bans: {}, takedowns: {}, ...(prev.moderation || {}), ownerKey: key || undefined },
+  } : prev), []);
+  const dismissReport = useCallback((sig: string) => setCyrusReports((prev) => prev.filter((r) => r.sig !== sig)), []);
+
   const identity = state?.identity;
   if (locked) return <LockScreen onUnlock={unlock} onWipe={wipeAll} />;
   if (!state || !identity) return <Onboarding isolatedMode={isolatedMode} onComplete={completeOnboarding} />;
@@ -1798,7 +2030,23 @@ export function App() {
     if (!mesh) throw new Error('فضای رسانه هنوز آماده نیست.');
     await mesh.publish(item);
     const record = await readCyrusRecord(item);
-    if (record) setCyrusRecords((prev) => prev.some((x) => x.meshId === record.meshId) ? prev : [...prev, record]);
+    if (!record) return;
+    const me = stateRef.current?.identity?.ed25519Public;
+    const myRecords = mergeCyrusRecords(
+      me === record.issuer ? cyrusRecordsRef.current.filter((r) => r.issuer === record.issuer) : [], [record]);
+    setCyrusRecords((prev) => mergeCyrusRecords(prev, [record]));
+    netRef.current?.publishRecord(record, myRecords);
+    if (record.event.type === 'post' && record.event.format === 'reel') {
+      const post = record.event;
+      netRef.current?.registerAsset(post.asset, post.mime);
+      relayRef.current?.addSubscription(cyrusTopics.commentSub({ author: record.issuer, postId: post.id }));
+      const cur = stateRef.current;
+      const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
+      if (cur?.identity && url && cur.settings.cloudUploadReels !== false && navigator.onLine) {
+        const asset = await mesh.storage.get(post.asset.id).catch(() => undefined);
+        if (asset) void cloudUploadAsset(url, cur.identity, post.asset, asset, post.mime).catch(() => {});
+      }
+    }
   };
 
   return (
@@ -1823,8 +2071,10 @@ export function App() {
       </header>
       {section === 'cyrus' ? (
         <CyrusHome identity={identity} library={state.cyrus || EMPTY_CYRUS} records={cyrusRecords} mesh={mesh}
-          assetVersion={assetVersion} target={cyrusTarget} connected={connectedMesh} onLibrary={updateCyrus}
-          onRecord={publishCyrus} onMesh={() => setMeshOpen(true)} notify={notify} />
+          netRef={netRef} relayLive={relayStatus.connected} blocked={state.blocked || []}
+          moderation={state.moderation} owner={moderator} onBlock={cyrusBlock} onReport={cyrusReport}
+          onModerate={cyrusModerate} assetVersion={assetVersion} target={cyrusTarget} connected={connectedMesh}
+          onLibrary={updateCyrus} onRecord={publishCyrus} onMesh={() => setMeshOpen(true)} notify={notify} />
       ) : <div className={`pas-workspace ${mobileShowChat ? 'pas-list-hidden' : ''}`}>
       <div className={`${mobileShowChat ? 'hidden md:flex' : 'flex'} w-full md:w-auto h-full shrink-0`}>
         <Sidebar
@@ -2283,11 +2533,20 @@ export function App() {
 
       <SettingsModal
         open={settingsOpen}
+        identity={identity}
         settings={state.settings}
+        blocked={state.blocked || []}
+        moderation={state.moderation}
+        reports={cyrusReports}
+        owner={moderator}
+        relayLive={relayStatus.connected}
+        onBlock={cyrusBlock}
+        onModerate={cyrusModerate}
+        onClaimOwner={claimOwner}
+        onDismissReport={dismissReport}
         theme={state.theme}
         passcodeEnabled={state.passcodeEnabled}
         vaultBytes={inspectVaultStatus().sizeBytes}
-        relayLive={relayStatus.connected}
         phoneBookCount={state.phoneBook.length}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={updateSettings}

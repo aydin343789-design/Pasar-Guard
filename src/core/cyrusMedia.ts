@@ -207,12 +207,13 @@ export async function prepareCyrusAvatar(file: File, signal?: AbortSignal) {
 }
 
 function cyrusDuration(time: number, format: CyrusPost['format']) {
-  const min = format === 'reel' ? 30 : 1;
-  // Account for container/frame rounding around 30 and 60 seconds, not shorter or longer clips.
-  if (!Number.isFinite(time) || time < min - .15 || time > 60.15) {
-    throw new MediaIssue('duration', format === 'reel' ? 'مدت ریلز باید بین ۳۰ تا ۶۰ ثانیه باشد.' : 'مدت ویدیوی استوری باید بین ۱ تا ۶۰ ثانیه باشد.');
+  const min = format === 'reel' ? 3 : 1;
+  const max = format === 'reel' ? 180 : 60;
+  // Account for container/frame rounding around the limits, not shorter or longer clips.
+  if (!Number.isFinite(time) || time < min - .15 || time > max + .15) {
+    throw new MediaIssue('duration', format === 'reel' ? 'مدت ریلز باید بین ۳ تا ۱۸۰ ثانیه باشد.' : 'مدت ویدیوی استوری باید بین ۱ تا ۶۰ ثانیه باشد.');
   }
-  return Math.max(min, Math.min(60, Math.round(time * 1000) / 1000));
+  return Math.max(min, Math.min(max, Math.round(time * 1000) / 1000));
 }
 
 async function inspectVideo(blob: Blob, format: CyrusPost['format'], signal?: AbortSignal) {
@@ -252,9 +253,12 @@ async function compressVideo(blob: Blob, format: CyrusPost['format'], notify?: P
     cyrusDuration(time, format);
     const originalWidth = await track.getDisplayWidth();
     const originalHeight = await track.getDisplayHeight();
-    const factor = Math.min(1, 1280 / Math.max(originalWidth, originalHeight));
+    // Longer reels are encoded lighter so they stay shareable through the public relays.
+    const long = format === 'reel' && time > 60;
+    const factor = Math.min(1, (long ? 960 : 1280) / Math.max(originalWidth, originalHeight));
     const width = Math.max(2, Math.round(originalWidth * factor / 2) * 2);
     const height = Math.max(2, Math.round(originalHeight * factor / 2) * 2);
+    const bitrate = long ? 1_900_000 : 3_400_000;
     const options = [
       { container: new Mp4OutputFormat({ fastStart: false }), video: 'avc', audio: 'aac', mime: 'video/mp4', copy: false },
       { container: new WebMOutputFormat(), video: 'vp8', audio: 'opus', mime: 'video/webm', copy: false },
@@ -272,7 +276,7 @@ async function compressVideo(blob: Blob, format: CyrusPost['format'], notify?: P
       try {
         conversion = await Conversion.init({ input, output, tracks: 'primary', tags: {}, showWarnings: false,
           ...(choice.copy ? { copy: { mode: 'forced' } } : {
-            video: { width, height, fit: 'contain', frameRate: 30, codec: choice.video, quality: new Quality({ bitrate: 3_400_000 }), forceTranscode: true },
+            video: { width, height, fit: 'contain', frameRate: 30, codec: choice.video, quality: new Quality({ bitrate }), forceTranscode: true },
             audio: { codec: choice.audio },
           }),
         });

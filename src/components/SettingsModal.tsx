@@ -1,25 +1,44 @@
 import React, { useRef, useState } from 'react';
 import {
   Bell,
+  BellRing,
+  Cloud,
   Database,
   Download,
+  Flag,
   Lock,
   Moon,
   Palette,
   RefreshCw,
   Shield,
+  ShieldAlert,
+  ShieldBan,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { AppSettings, ThemeMode, WallpaperStyle } from '../core/types';
+import type { AppSettings, LocalIdentity, ThemeMode, WallpaperStyle } from '../core/types';
+import type { CyrusReport, ModerationKind } from '../core/cyrusNet';
+import type { ModerationState } from '../core/moderation';
+import { enableWebPush, cloudHealth, disableWebPush, pushSupported, resolveCloud } from '../core/cloud';
+import { requestNotificationPermission } from '../core/notifications';
 import { BrandArtwork } from './Brand';
 
 interface SettingsModalProps {
   open: boolean;
+  identity: LocalIdentity;
   settings: AppSettings;
+  blocked: string[];
+  moderation?: ModerationState;
+  reports: CyrusReport[];
+  owner: boolean;
+  onBlock: (pub: string, blocked: boolean) => void;
+  onModerate: (kind: ModerationKind, params: { author?: string; target?: { author: string; postId: string }; reason?: string }) => void;
+  onClaimOwner: (key?: string) => void;
+  onDismissReport: (sig: string) => void;
   theme: ThemeMode;
   passcodeEnabled: boolean;
   vaultBytes: number;
@@ -36,7 +55,11 @@ interface SettingsModalProps {
   onNotify: (message: string) => void;
 }
 
-type SettingsTab = 'general' | 'privacy' | 'notifications' | 'data';
+type SettingsTab = 'general' | 'privacy' | 'notifications' | 'cyrus' | 'data';
+
+function shortKey(pub: string) {
+  return pub.length > 12 ? `${pub.slice(0, 6)}…${pub.slice(-4)}` : pub;
+}
 
 const WALLPAPERS: { id: WallpaperStyle; label: string; preview: string }[] = [
   { id: 'pasargad', label: 'پاسارگاد', preview: 'var(--pas-wallpaper) center 44% / cover' },
@@ -47,7 +70,16 @@ const WALLPAPERS: { id: WallpaperStyle; label: string; preview: string }[] = [
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  identity,
   settings,
+  blocked,
+  moderation,
+  reports,
+  owner,
+  onBlock,
+  onModerate,
+  onClaimOwner,
+  onDismissReport,
   theme,
   passcodeEnabled,
   vaultBytes,
@@ -67,14 +99,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [passInput, setPassInput] = useState('');
   const [backupPass, setBackupPass] = useState('');
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [ownerInput, setOwnerInput] = useState('');
+  const [banInput, setBanInput] = useState('');
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMsg, setPushMsg] = useState('');
+  const [cloudMsg, setCloudMsg] = useState('');
   const importRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
+  const cloud = resolveCloud(settings);
+  const bans = Object.entries(moderation?.bans || {});
+  const takedowns = Object.entries(moderation?.takedowns || {});
 
   const fmtBytes = (bytes: number) =>
     bytes > 1024 * 1024
       ? `${(bytes / (1024 * 1024)).toFixed(2)} مگابایت`
       : `${Math.max(1, Math.round(bytes / 1024))} کیلوبایت`;
+
+  const moderate = (kind: ModerationKind, params: Parameters<typeof onModerate>[1]) => {
+    try { onModerate(kind, params); onNotify('در فید کورش اعمال شد.'); }
+    catch (error) { onNotify((error as Error).message || 'انجام نشد.'); }
+  };
+
+  const enablePush = async () => {
+    setPushBusy(true);
+    setPushMsg('');
+    try {
+      await requestNotificationPermission();
+      const result = await enableWebPush(cloud.url, cloud.vapid, identity);
+      setPushMsg(result.message);
+      if (result.ok) onUpdateSettings({ systemNotifications: true });
+    } finally { setPushBusy(false); }
+  };
+
+  const checkCloud = async () => {
+    setCloudMsg('در حال بررسی…');
+    const health = await cloudHealth(cloud.url);
+    setCloudMsg(health?.ok ? `رله ابری در دسترس است (نسخه ${health.version})${health.push ? ' · اعلان پس‌زمینه فعال' : ' · کلیدهای VAPID روی Worker تنظیم نشده'}` : 'رله ابری در دسترس نیست. نشانی را بررسی کنید.');
+  };
 
   return (
     <div
@@ -108,6 +170,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={onClose}
+              aria-label="بستن تنظیمات"
               className="w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--tg-bg-hover)]"
               style={{ color: 'var(--tg-text-secondary)' }}
             >
@@ -116,11 +179,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 p-1.5 mx-4 mt-3 rounded-2xl" style={{ backgroundColor: 'var(--tg-search-bg)' }}>
+        <div className="grid grid-cols-5 gap-1 p-1.5 mx-4 mt-3 rounded-2xl" style={{ backgroundColor: 'var(--tg-search-bg)' }}>
           {[
             { id: 'general' as const, label: 'عمومی', icon: Palette },
             { id: 'privacy' as const, label: 'حریم خصوصی', icon: Shield },
             { id: 'notifications' as const, label: 'اعلان‌ها', icon: Bell },
+            { id: 'cyrus' as const, label: 'کورش', icon: ShieldAlert },
             { id: 'data' as const, label: 'داده', icon: Database },
           ].map((item) => {
             const Icon = item.icon;
@@ -367,18 +431,169 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onChange={(v) => onUpdateSettings({ notificationPreview: v })}
               />
               <ToggleRow
+                title="اعلان سیستمی روی گوشی"
+                subtitle="هنگام باز بودن برنامه در پس‌زمینه، پیام‌ها و کامنت‌ها روی صفحهٔ قفل و نوار اعلان نمایش داده می‌شوند"
+                checked={settings.systemNotifications !== false}
+                onChange={(v) => onUpdateSettings({ systemNotifications: v })}
+              />
+              <ToggleRow
                 title="دانلود خودکار عکس"
                 subtitle="رمزگشایی و نمایش خودکار تصاویر دریافتی"
                 checked={settings.mediaAutoDownload}
                 onChange={(v) => onUpdateSettings({ mediaAutoDownload: v })}
               />
+
+              <Section title="رله ابری پاسارگاد (Cloudflare) — اختیاری">
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
+                  با راه‌اندازی Worker (پوشهٔ cloudflare/ در مخزن) پیام‌های مخاطب آفلاین نگه داشته می‌شود و به‌محض آنلاین شدن به او تحویل داده می‌شود.
+                  همچنین اعلان «پیام جدید» حتی وقتی برنامه بسته است ارسال می‌شود. محتوای پیام‌ها همیشه رمزشده و برای Worker ناخواناست.
+                </p>
+                <input
+                  value={settings.cloudUrl || ''}
+                  onChange={(e) => onUpdateSettings({ cloudUrl: e.target.value.trim() })}
+                  placeholder="https://pasargad-relay.<name>.workers.dev"
+                  dir="ltr"
+                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
+                  style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+                />
+                <input
+                  value={settings.vapidKey || ''}
+                  onChange={(e) => onUpdateSettings({ vapidKey: e.target.value.trim() })}
+                  placeholder="کلید عمومی VAPID اعلان‌ها (Base64url)"
+                  dir="ltr"
+                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
+                  style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+                />
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => { void enablePush(); }} disabled={pushBusy || !pushSupported()}
+                    className="flex-1 py-2 rounded-xl text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    style={{ backgroundColor: 'var(--tg-accent)' }}>
+                    <BellRing size={14} /> {pushBusy ? 'در حال فعال‌سازی…' : 'فعال‌سازی اعلان پس‌زمینه'}
+                  </button>
+                  <button type="button" onClick={() => { void checkCloud(); }}
+                    className="px-3 py-2 rounded-xl text-xs font-bold border inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}>
+                    <Cloud size={14} /> بررسی رله
+                  </button>
+                  <button type="button" onClick={() => { void disableWebPush(cloud.url, identity); setPushMsg('اعلان پس‌زمینه غیرفعال شد.'); }}
+                    className="px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer"
+                    style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-text-secondary)' }}>
+                    خاموش
+                  </button>
+                </div>
+                {(pushMsg || cloudMsg) && <p className="text-[11px] leading-relaxed" role="status" style={{ color: 'var(--tg-accent)' }}>{pushMsg || cloudMsg}</p>}
+                {!pushSupported() && <p className="text-[11px]" style={{ color: 'var(--tg-warn)' }}>
+                  در مرورگر فعلی (یا WebView داخل APK) اعلان پس‌زمینهٔ وب پشتیبانی نمی‌شود؛ اعلان‌های درون‌برنامه‌ای همچنان کار می‌کنند. برای اعلان کامل، نسخهٔ وب را در Chrome نصب کنید.
+                </p>}
+              </Section>
               <div
                 className="p-3 rounded-2xl text-[11px] leading-relaxed flex items-start gap-2"
                 style={{ backgroundColor: 'var(--tg-code-bg)', color: 'var(--tg-text-secondary)' }}
               >
                 <Bell size={14} className="shrink-0 mt-0.5" style={{ color: 'var(--tg-accent)' }} />
-                <span>اعلان‌ها فقط روی همین دستگاه تولید می‌شوند و هیچ سرور اعلانی در مسیر نیست.</span>
+                <span>اعلان‌های درون‌برنامه‌ای روی همین دستگاه تولید می‌شوند. در صورت فعال‌سازی رله ابری، فقط یک پیام خالی «پیام جدید» بدون هیچ متن یا نامی ارسال می‌شود.</span>
               </div>
+            </>
+          )}
+
+          {tab === 'cyrus' && (
+            <>
+              <div className="p-3 rounded-2xl text-[11px] leading-relaxed flex items-start gap-2"
+                style={{ backgroundColor: owner ? 'var(--tg-green-soft)' : 'var(--tg-code-bg)', color: owner ? 'var(--tg-green)' : 'var(--tg-text-secondary)' }}>
+                <ShieldAlert size={14} className="shrink-0 mt-0.5" style={{ color: 'var(--tg-accent)' }} />
+                <span>هر کاربر می‌تواند پیج‌های نامناسب را شخصاً مسدود یا گزارش کند. مالک برنامه می‌تواند کاربر متخلف را برای همهٔ نصب‌کننده‌های پاسارگاد مسدود کند و ریلز خارج از عرف را حذف کند. تصمیمات مالک با امضای دیجیتال او روی رله‌ها منتشر می‌شوند.</span>
+              </div>
+
+              {owner ? <>
+                <Section title={`گزارش‌های دریافتی (${reports.length})`}>
+                  {reports.length === 0 && <p className="text-[11px]" style={{ color: 'var(--tg-text-secondary)' }}>هنوز گزارشی ثبت نشده است.</p>}
+                  {reports.map((report) => {
+                    const target = report.target;
+                    return <div key={report.sig} className="p-2.5 rounded-xl border space-y-1.5" style={{ borderColor: 'var(--tg-border)' }}>
+                      <div className="flex items-center gap-1.5 font-bold"><Flag size={13} style={{ color: 'var(--tg-warn)' }} /> {report.reason || 'بدون توضیح'}</div>
+                      <div className="text-[10.5px]" dir="ltr" style={{ color: 'var(--tg-text-secondary)' }}>
+                        author {shortKey(target.author)} · post {target.postId.slice(0, 8)} · reporter {shortKey(report.by)}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        <button type="button" className="px-2 py-1 rounded-lg text-[11px] font-bold text-white cursor-pointer" style={{ backgroundColor: 'var(--tg-danger)' }}
+                          onClick={() => moderate('takedown', { target, reason: report.reason || 'گزارش کاربران' })}>حذف ریلز</button>
+                        <button type="button" className="px-2 py-1 rounded-lg text-[11px] font-bold text-white cursor-pointer" style={{ backgroundColor: 'var(--tg-danger)' }}
+                          onClick={() => moderate('ban', { author: target.author, reason: report.reason || 'گزارش کاربران' })}>مسدودسازی کاربر</button>
+                        <button type="button" className="px-2 py-1 rounded-lg text-[11px] font-bold border cursor-pointer" style={{ borderColor: 'var(--tg-border)' }}
+                          onClick={() => onDismissReport(report.sig)}>رد گزارش</button>
+                      </div>
+                    </div>;
+                  })}
+                </Section>
+
+                <Section title="مسدودسازی با شناسهٔ کاربر">
+                  <p className="text-[11px]" style={{ color: 'var(--tg-text-secondary)' }}>کد عمومی ۴۳ کاراکتری کاربر را وارد کنید (از صفحهٔ پیج یا لینک دعوت).</p>
+                  <div className="flex gap-2">
+                    <input value={banInput} onChange={(e) => setBanInput(e.target.value.trim())} dir="ltr" placeholder="Ed25519 public key"
+                      className="flex-1 px-3 py-2 rounded-xl border outline-none text-[11px]"
+                      style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }} />
+                    <button type="button" disabled={!/^[A-Za-z0-9_-]{43}$/.test(banInput)}
+                      onClick={() => { moderate('ban', { author: banInput, reason: 'تصمیم مالک برنامه' }); setBanInput(''); }}
+                      className="px-3 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50" style={{ backgroundColor: 'var(--tg-danger)' }}>
+                      مسدودسازی برای همه
+                    </button>
+                  </div>
+                </Section>
+
+                <Section title={`کاربران مسدودشده (${bans.length})`}>
+                  {bans.length === 0 && <p className="text-[11px]" style={{ color: 'var(--tg-text-secondary)' }}>کاربر مسدودی وجود ندارد.</p>}
+                  {bans.map(([pub, entry]) => <div key={pub} className="flex items-center justify-between gap-2 text-[11px]">
+                    <span dir="ltr">{shortKey(pub)} <small style={{ color: 'var(--tg-text-secondary)' }}>{entry.reason}</small></span>
+                    <button type="button" className="px-2 py-1 rounded-lg border cursor-pointer" style={{ borderColor: 'var(--tg-border)' }}
+                      onClick={() => moderate('unban', { author: pub, reason: 'رفع مسدودی توسط مالک' })}><ShieldCheck size={12} /> رفع</button>
+                  </div>)}
+                </Section>
+
+                <Section title={`انتشارهای حذف‌شده (${takedowns.length})`}>
+                  {takedowns.length === 0 && <p className="text-[11px]" style={{ color: 'var(--tg-text-secondary)' }}>انتشار حذف‌شده‌ای وجود ندارد.</p>}
+                  {takedowns.map(([key, entry]) => <div key={key} className="flex items-center justify-between gap-2 text-[11px]">
+                    <span dir="ltr">{shortKey(key)} <small style={{ color: 'var(--tg-text-secondary)' }}>{entry.reason}</small></span>
+                    <button type="button" className="px-2 py-1 rounded-lg border cursor-pointer" style={{ borderColor: 'var(--tg-border)' }}
+                      onClick={() => { const [author, postId] = key.split(':'); moderate('untakedown', { target: { author, postId }, reason: 'بازگردانی توسط مالک' }); }}>بازگردانی</button>
+                  </div>)}
+                </Section>
+
+                <div className="p-3 rounded-2xl text-[11px] leading-relaxed" style={{ backgroundColor: 'var(--tg-code-bg)', color: 'var(--tg-text-secondary)' }}>
+                  <div className="font-bold mb-1" style={{ color: 'var(--tg-text)' }}>کلید مالک برنامه</div>
+                  <div dir="ltr" className="select-all break-all text-[10.5px] mb-1.5">{identity.ed25519Public}</div>
+                  برای اینکه مسدودسازی روی همهٔ نسخه‌های نصب‌شده اعمال شود، این کلید را در فایل <code>src/core/moderation.ts</code> (متغیر OWNER_PUBKEYS) قرار دهید و نسخهٔ جدید بسازید. تا آن زمان، مسدودی‌ها روی این دستگاه اعمال می‌شوند.
+                </div>
+              </> : <>
+                <Section title="ثبت کلید مالک برنامه (فقط برای مالک)">
+                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
+                    اگر شما سازندهٔ پاسارگاد هستید، کلید عمومی حساب خود را از «پروفایل و لینک دعوت» کپی و اینجا ثبت کنید تا پنل مدیریت کورش برای شما فعال شود.
+                  </p>
+                  <div className="flex gap-2">
+                    <input value={ownerInput} onChange={(e) => setOwnerInput(e.target.value.trim())} dir="ltr" placeholder="Ed25519 public key"
+                      className="flex-1 px-3 py-2 rounded-xl border outline-none text-[11px]"
+                      style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }} />
+                    <button type="button" onClick={() => { onClaimOwner(ownerInput); setOwnerInput(''); onNotify('حالت مالک فعال شد.'); }}
+                      disabled={ownerInput !== identity.ed25519Public}
+                      className="px-3 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50" style={{ backgroundColor: 'var(--tg-accent)' }}>
+                      ثبت
+                    </button>
+                  </div>
+                  <button type="button" onClick={() => { onClaimOwner(identity.ed25519Public); onNotify('حالت مالک روی این دستگاه فعال شد.'); }}
+                    className="w-full py-2 rounded-xl text-xs font-bold border cursor-pointer" style={{ borderColor: 'var(--tg-accent)', color: 'var(--tg-accent)' }}>
+                    من مالک برنامه هستم (ثبت حساب فعلی)
+                  </button>
+                </Section>
+                <Section title={`پیج‌های مسدودشدهٔ من (${blocked.length})`}>
+                  {blocked.length === 0 && <p className="text-[11px]" style={{ color: 'var(--tg-text-secondary)' }}>پیجی را مسدود نکرده‌اید.</p>}
+                  {blocked.map((pub) => <div key={pub} className="flex items-center justify-between gap-2 text-[11px]" dir="ltr">
+                    <span>{shortKey(pub)}</span>
+                    <button type="button" className="px-2 py-1 rounded-lg border cursor-pointer" style={{ borderColor: 'var(--tg-border)' }} onClick={() => onBlock(pub, false)}>رفع مسدودی</button>
+                  </div>)}
+                </Section>
+                {bans.length > 0 && <Section title="مسدودشده توسط مالک برنامه">
+                  {bans.map(([pub, entry]) => <div key={pub} className="text-[11px]" dir="ltr"><ShieldBan size={12} /> {shortKey(pub)} · {entry.reason}</div>)}
+                </Section>}
+              </>}
             </>
           )}
 

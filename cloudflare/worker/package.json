@@ -1,0 +1,9 @@
+{
+  "name": "pasargad-cloud-relay",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@noble/curves": "^2.5.0"
+  }
+}

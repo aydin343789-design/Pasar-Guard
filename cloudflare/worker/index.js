@@ -1,0 +1,279 @@
+/**
+ * Pasargad Cloud Relay — content-blind Cloudflare Worker.
+ *
+ * Gives the serverless messenger three optional cloud services:
+ *   1. Offline mailboxes: sealed GEREH1 ciphertext for peers who were offline.
+ *   2. Web Push: a content-free "new message" notification when the app is closed.
+ *   3. Reel media cache: encrypted (ChaCha20-Poly1305) reel chunks for کوروش.
+ *
+ * The worker never sees plaintext messages, names or phone numbers. Identities
+ * are proven with Ed25519 signatures (WebCrypto not required: @noble/curves).
+ *
+ * Bindings: DB (D1), PUSH (KV). Secrets: VAPID_PRIVATE, VAPID_PUBLIC. Var: VAPID_SUBJECT.
+ */
+import { ed25519 } from '@noble/curves/ed25519.js';
+
+const VERSION = '1.0.0';
+const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
+const AUTH_WINDOW_MS = 10 * 60 * 1000;
+const MAX_WIRE = 400 * 1024;
+const MAX_INBOX_PER_BOX = 300;
+const INBOX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const BLOB_TTL_MS = 31 * 24 * 60 * 60 * 1000;
+const MAX_BLOB = 64 * 1024 * 1024;
+const PIECE = 96 * 1024;
+const PUSH_TTL_S = 60; // KV minimum expiration TTL: 1 push per minute per mailbox
+const PUSH_EXPIRY_S = 60 * 24 * 60 * 60;
+
+const PUB = /^[A-Za-z0-9_-]{43}$/;
+const BOX = /^[A-Za-z0-9_-]{32}$/;
+const ENV_ID = /^[a-f0-9]{24}$/;
+const BLOB_ID = /^[a-f0-9]{64}$/;
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Max-Age': '86400',
+};
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
+});
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function b64urlToBytes(value) {
+  const clean = String(value || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+  const padded = clean + '='.repeat((4 - (clean.length % 4)) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+function bytesToB64url(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function boxFor(pub) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`pasargad-inbox-v1:${pub}`));
+  return bytesToB64url(new Uint8Array(digest)).slice(0, 32);
+}
+
+/** Verify { pub, ts, sig } over `pasargad-cloud-auth-v1:<ts>` signed by pub. */
+async function authenticate(source) {
+  const pub = String(source.pub || '');
+  const ts = Number(source.ts);
+  const sig = String(source.sig || '');
+  if (!PUB.test(pub) || !Number.isSafeInteger(ts) || Math.abs(Date.now() - ts) > AUTH_WINDOW_MS || !sig) return null;
+  try {
+    const ok = ed25519.verify(b64urlToBytes(sig), encoder.encode(`${AUTH_LABEL}${ts}`), b64urlToBytes(pub));
+    return ok ? pub : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readJson(request) {
+  if (Number(request.headers.get('content-length') || 0) > 512 * 1024) return null;
+  try { return await request.json(); } catch { return null; }
+}
+
+async function vapidJwt(endpoint, env) {
+  const url = new URL(endpoint);
+  const header = { typ: 'JWT', alg: 'ES256' };
+  const payload = { aud: `${url.protocol}//${url.host}`, exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: env.VAPID_SUBJECT || 'mailto:admin@pasargad.app' };
+  const unsigned = `${bytesToB64url(encoder.encode(JSON.stringify(header)))}.${bytesToB64url(encoder.encode(JSON.stringify(payload)))}`;
+  const key = await crypto.subtle.importKey('pkcs8', b64urlToBytes(env.VAPID_PRIVATE),
+    { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const signature = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, encoder.encode(unsigned));
+  return `${unsigned}.${bytesToB64url(new Uint8Array(signature))}`;
+}
+
+async function sendPush(subscription, env) {
+  const jwt = await vapidJwt(subscription.endpoint, env);
+  return fetch(subscription.endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `vapid t=${jwt}, k=${env.VAPID_PUBLIC}`,
+      TTL: '86400',
+      Urgency: 'high',
+      Topic: 'pasargad',
+    },
+    // Empty payload: the service worker shows a generic, content-free notification.
+  });
+}
+
+async function handleInboxStore(request, env) {
+  const body = await readJson(request);
+  if (!body || !BOX.test(String(body.box || '')) || !ENV_ID.test(String(body.id || ''))) return json({ error: 'bad_request' }, 400);
+  const wire = String(body.wire || '');
+  if (!wire.startsWith('GEREH1:') || wire.length > MAX_WIRE) return json({ error: 'bad_wire' }, 400);
+  const now = Date.now();
+  await env.DB.prepare('DELETE FROM inbox WHERE expires < ?').bind(now).run();
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM inbox WHERE box = ?').bind(body.box).first();
+  if (count && count.n >= MAX_INBOX_PER_BOX) {
+    await env.DB.prepare('DELETE FROM inbox WHERE box = ? AND env_id IN (SELECT env_id FROM inbox WHERE box = ? ORDER BY created ASC LIMIT ?)')
+      .bind(body.box, body.box, Math.ceil(MAX_INBOX_PER_BOX / 10)).run();
+  }
+  await env.DB.prepare('INSERT OR IGNORE INTO inbox (box, env_id, wire, created, expires) VALUES (?, ?, ?, ?, ?)')
+    .bind(body.box, body.id, wire, now, now + INBOX_TTL_MS).run();
+  return json({ ok: true, stored: true });
+}
+
+async function handleInboxDrain(request, env) {
+  const body = await readJson(request);
+  const pub = body ? await authenticate(body) : null;
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+  const box = await boxFor(pub);
+  const rows = await env.DB.prepare('SELECT env_id, wire FROM inbox WHERE box = ? AND expires > ? ORDER BY created ASC LIMIT 200')
+    .bind(box, Date.now()).all();
+  const messages = (rows.results || []).map((row) => ({ id: row.env_id, wire: row.wire }));
+  if (messages.length) {
+    await env.DB.prepare('DELETE FROM inbox WHERE box = ? AND expires > ?').bind(box, Date.now()).run();
+  }
+  return json({ ok: true, messages });
+}
+
+async function handlePushSubscribe(request, env) {
+  const body = await readJson(request);
+  const pub = body ? await authenticate(body) : null;
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+  const subscription = body.subscription || {};
+  let endpoint;
+  try { endpoint = new URL(subscription.endpoint); } catch { return json({ error: 'bad_subscription' }, 400); }
+  if (endpoint.protocol !== 'https:' || !subscription.keys || !subscription.keys.p256dh || !subscription.keys.auth) {
+    return json({ error: 'bad_subscription' }, 400);
+  }
+  const box = await boxFor(pub);
+  await env.PUSH.put(`sub:${box}`, JSON.stringify({ endpoint: subscription.endpoint,
+    keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth } }), { expirationTtl: PUSH_EXPIRY_S });
+  return json({ ok: true });
+}
+
+async function handlePushUnsubscribe(request, env) {
+  const body = await readJson(request);
+  const pub = body ? await authenticate(body) : null;
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+  await env.PUSH.delete(`sub:${await boxFor(pub)}`);
+  return json({ ok: true });
+}
+
+async function handlePushNotify(request, env) {
+  const body = await readJson(request);
+  const pub = body ? await authenticate(body) : null;
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+  const box = String(body.box || '');
+  if (!BOX.test(box)) return json({ error: 'bad_box' }, 400);
+  if (!env.VAPID_PRIVATE || !env.VAPID_PUBLIC) return json({ ok: true, delivered: false, push: false });
+  const rateKey = `rl:${box}`;
+  if (await env.PUSH.get(rateKey)) return json({ ok: true, delivered: false, rateLimited: true });
+  const raw = await env.PUSH.get(`sub:${box}`);
+  if (!raw) return json({ ok: true, delivered: false, subscribed: false });
+  await env.PUSH.put(rateKey, '1', { expirationTtl: PUSH_TTL_S });
+  try {
+    const response = await sendPush(JSON.parse(raw), env);
+    if (response.status === 404 || response.status === 410) {
+      await env.PUSH.delete(`sub:${box}`);
+      return json({ ok: true, delivered: false, expired: true });
+    }
+    return json({ ok: true, delivered: response.ok, status: response.status });
+  } catch (error) {
+    return json({ ok: false, delivered: false, error: String(error && error.message || error) }, 502);
+  }
+}
+
+async function handleBlobInit(request, env) {
+  const body = await readJson(request);
+  const pub = body ? await authenticate(body) : null;
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+  const size = Number(body.size);
+  const total = Number(body.total);
+  if (!BLOB_ID.test(String(body.id || '')) || !Number.isSafeInteger(size) || size <= 0 || size > MAX_BLOB
+    || total !== Math.ceil(size / PIECE)) return json({ error: 'bad_blob' }, 400);
+  const now = Date.now();
+  await env.DB.prepare('DELETE FROM blob_meta WHERE expires < ?').bind(now).run();
+  await env.DB.prepare('INSERT OR REPLACE INTO blob_meta (id, size, total, mime, by, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(body.id, size, total, String(body.mime || 'application/octet-stream').slice(0, 64), pub, now, now + BLOB_TTL_MS).run();
+  return json({ ok: true });
+}
+
+async function handleBlobPut(request, env, id, index, url) {
+  const pub = await authenticate(Object.fromEntries(url.searchParams));
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+  if (!BLOB_ID.test(id) || !/^\d{1,6}$/.test(index)) return json({ error: 'bad_blob' }, 400);
+  const meta = await env.DB.prepare('SELECT size, total FROM blob_meta WHERE id = ? AND expires > ?').bind(id, Date.now()).first();
+  const idx = Number(index);
+  if (!meta || idx >= meta.total) return json({ error: 'unknown_blob' }, 404);
+  const expected = Math.min(PIECE, meta.size - idx * PIECE);
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength !== expected) return json({ error: 'bad_chunk_size', expected }, 400);
+  await env.DB.prepare('INSERT OR REPLACE INTO blob_chunk (id, idx, data) VALUES (?, ?, ?)').bind(id, idx, bytes).run();
+  return json({ ok: true });
+}
+
+async function handleBlobMeta(env, id) {
+  if (!BLOB_ID.test(id)) return json({ error: 'bad_blob' }, 400);
+  const meta = await env.DB.prepare('SELECT size, total, mime FROM blob_meta WHERE id = ? AND expires > ?').bind(id, Date.now()).first();
+  return meta ? json({ ok: true, size: meta.size, total: meta.total, mime: meta.mime }) : json({ error: 'not_cached' }, 404);
+}
+
+async function handleBlobGet(env, id, index) {
+  if (!BLOB_ID.test(id) || !/^\d{1,6}$/.test(index)) return json({ error: 'bad_blob' }, 400);
+  const row = await env.DB.prepare('SELECT data FROM blob_chunk c JOIN blob_meta m ON m.id = c.id WHERE c.id = ? AND c.idx = ? AND m.expires > ?')
+    .bind(id, Number(index), Date.now()).first();
+  if (!row || !row.data) return new Response(null, { status: 404, headers: CORS });
+  const value = row.data;
+  const bytes = value instanceof ArrayBuffer ? new Uint8Array(value)
+    : ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+      : Array.isArray(value) ? Uint8Array.from(value)
+        : String(value || '');
+  return new Response(bytes, { headers: { 'Content-Type': 'application/octet-stream',
+    'Cache-Control': 'public, max-age=2592000, immutable', ...CORS } });
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    const url = new URL(request.url);
+    const path = url.pathname;
+    try {
+      if (path === '/api/v1/health' && request.method === 'GET') {
+        return json({ ok: true, version: VERSION, push: Boolean(env.VAPID_PRIVATE && env.VAPID_PUBLIC) });
+      }
+      if (path === '/api/v1/inbox/store' && request.method === 'POST') return handleInboxStore(request, env);
+      if (path === '/api/v1/inbox/drain' && request.method === 'POST') return handleInboxDrain(request, env);
+      if (path === '/api/v1/push/subscribe' && request.method === 'POST') return handlePushSubscribe(request, env);
+      if (path === '/api/v1/push/unsubscribe' && request.method === 'POST') return handlePushUnsubscribe(request, env);
+      if (path === '/api/v1/push/notify' && request.method === 'POST') return handlePushNotify(request, env);
+      if (path === '/api/v1/blob/init' && request.method === 'POST') return handleBlobInit(request, env);
+      const blob = /^\/api\/v1\/blob\/([a-f0-9]{64})\/(meta|\d{1,6})$/.exec(path);
+      if (blob) {
+        const [, id, part] = blob;
+        if (part === 'meta' && request.method === 'GET') return handleBlobMeta(env, id);
+        if (part !== 'meta' && request.method === 'PUT') return handleBlobPut(request, env, id, part, url);
+        if (part !== 'meta' && request.method === 'GET') return handleBlobGet(env, id, part);
+      }
+      return json({ error: 'not_found' }, 404);
+    } catch (error) {
+      return json({ error: 'server_error', detail: String(error && error.message || error).slice(0, 200) }, 500);
+    }
+  },
+
+  async scheduled(_event, env) {
+    const now = Date.now();
+    await env.DB.prepare('DELETE FROM inbox WHERE expires < ?').bind(now).run();
+    await env.DB.prepare('DELETE FROM blob_meta WHERE expires < ?').bind(now).run();
+    await env.DB.prepare('DELETE FROM blob_chunk WHERE id NOT IN (SELECT id FROM blob_meta)').run();
+  },
+};
