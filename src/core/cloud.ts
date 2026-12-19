@@ -24,8 +24,15 @@ import type { MeshItem } from './meshStorage';
 import type { AppSettings, LargeMediaReference, LocalIdentity } from './types';
 
 const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
-export const DEFAULT_CLOUD_URL = String(import.meta.env.VITE_CLOUD_URL || '').trim();
-export const DEFAULT_VAPID_PUBLIC = String(import.meta.env.VITE_VAPID_PUBLIC || '').trim();
+/** Production relay deployed by the app owner (Cloudflare account aydin34378). */
+export const DEFAULT_CLOUD_URL = String(
+  import.meta.env.VITE_CLOUD_URL || 'https://pasargad-relay.aydin34378.workers.dev',
+).trim();
+/** Web Push application server key that matches the worker's VAPID secret. */
+export const DEFAULT_VAPID_PUBLIC = String(
+  import.meta.env.VITE_VAPID_PUBLIC ||
+    'BN2tbFoDYRQjMmN1kH3Ot7MOoiCg1whYwQ5xHU-10dVjqOXFc54w_j5Xnq5IEs0UlYDAn2grn827Odc6np4Tii0',
+).trim();
 const MAX_UPLOAD = 64 * 1024 * 1024;
 
 export function normalizeCloudUrl(url: string | undefined | null) {

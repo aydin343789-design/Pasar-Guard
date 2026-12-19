@@ -14,7 +14,10 @@
 import type { GerehAppState } from './types';
 import type { ModerationEvent } from './cyrusNet';
 
-export const OWNER_PUBKEYS: string[] = [];
+export const OWNER_PUBKEYS: string[] = [
+  // آیدین (app owner) — key from his own invite card, shown in پروفایل و لینک دعوت.
+  '2Oi-qhUNAI9CJyHfrUSqhcG9_4UIWAw6Y298_aHnlI4',
+];
 
 export interface ModerationEntry {
   reason: string;
