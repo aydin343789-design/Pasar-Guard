@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import { Check, Copy, Share2, ShieldCheck, User, X } from 'lucide-react';
 import { encodeContactCard, identityToCard } from '../core/crypto';
-import { buildCompactWebLink, makeShortCode } from '../core/shortLinks';
+import { buildCompactWebLink, buildShortWebLink, makeShortCode } from '../core/shortLinks';
 import type { LocalIdentity } from '../core/types';
 import { AvatarPicker } from './AvatarPicker';
 
@@ -37,9 +37,18 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
     () => makeShortCode('u', identity.ed25519Public),
     [identity.ed25519Public]
   );
+  const shareableAvatar = typeof identity.avatarUrl === 'string'
+    && identity.avatarUrl.startsWith('data:image/')
+    && identity.avatarUrl.length <= 180_000;
 
-  // Primary invite link: short, 100% self-contained, instant recognition (no relay lookup needed)
-  const inviteWebLink = useMemo(() => buildCompactWebLink(compactCard), [compactCard]);
+  const sharePayload = useMemo(
+    () => shareableAvatar ? encodeContactCard(identityToCard(identity)) : compactCard,
+    [shareableAvatar, identity, compactCard]
+  );
+  const inviteWebLink = useMemo(
+    () => shareableAvatar ? buildShortWebLink(shortCode) : buildCompactWebLink(compactCard),
+    [shareableAvatar, shortCode, compactCard]
+  );
 
   useEffect(() => {
     setEditingName(identity.displayName);
@@ -48,8 +57,8 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
   // Also register the 8-char alias in the background for anyone typing it manually
   useEffect(() => {
     if (!open) return;
-    onPublishShortLink(shortCode, compactCard);
-  }, [open, shortCode, compactCard, onPublishShortLink]);
+    onPublishShortLink(shortCode, sharePayload);
+  }, [open, shortCode, sharePayload, onPublishShortLink]);
 
   useEffect(() => {
     if (!open) return;
@@ -71,7 +80,7 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
   if (!open) return null;
 
   const copyValue = (value: string, kind: 'link' | 'code', label: string) => {
-    onPublishShortLink(shortCode, compactCard);
+    onPublishShortLink(shortCode, sharePayload);
     navigator.clipboard?.writeText(value).catch(() => {});
     setCopied(kind);
     onNotify(label);
@@ -79,7 +88,7 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
   };
 
   const handleShare = async () => {
-    onPublishShortLink(shortCode, compactCard);
+    onPublishShortLink(shortCode, sharePayload);
     if (navigator.share && /^https?:\/\//i.test(inviteWebLink)) {
       try {
         await navigator.share({
@@ -187,7 +196,7 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold" style={{ color: 'var(--tg-text-secondary)' }}>
-                لینک دعوت کوتاه و مستقیم شما
+                {shareableAvatar ? 'لینک دعوت همراه عکس پروفایل' : 'لینک دعوت کوتاه و مستقیم شما'}
               </span>
               <span className="text-[10px] font-semibold" style={{ color: 'var(--tg-green)' }}>
                 فوری و همیشه فعال
@@ -200,7 +209,9 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
               {inviteWebLink}
             </div>
             <p className="text-[10.5px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
-              هر کسی این لینک را باز کند یا در «افزودن مخاطب» بگذارد، بلافاصله شما را می‌شناسد و می‌تواند مستقیم پیام بدهد.
+              {shareableAvatar
+                ? 'این لینک و QR عکس پروفایل را هم برای مخاطب نمایش می‌دهند؛ برای انتقال عکس، دستگاه فرستنده باید هنگام بازکردن لینک به رله دسترسی داشته باشد.'
+                : 'هر کسی این لینک را باز کند یا در «افزودن مخاطب» بگذارد، بلافاصله شما را می‌شناسد و می‌تواند مستقیم پیام بدهد.'}
             </p>
           </div>
 
@@ -231,7 +242,7 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
             className="w-full py-1.5 text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer opacity-75 hover:opacity-100"
             style={{ color: 'var(--tg-text-secondary)' }}
           >
-            {copied === 'code' ? <Check size={12} /> : <Copy size={12} />}
+            {copied === 'code' ? <Check size={14} /> : <Copy size={14} />}
             {copied === 'code' ? 'کد فشرده کپی شد' : 'کپی فقط کد مخاطب (بدون آدرس سایت)'}
           </button>
         </div>

@@ -37,7 +37,6 @@ interface SettingsModalProps {
   owner: boolean;
   onBlock: (pub: string, blocked: boolean) => void;
   onModerate: (kind: ModerationKind, params: { author?: string; target?: { author: string; postId: string }; reason?: string }) => void;
-  onClaimOwner: (key?: string) => void;
   onDismissReport: (sig: string) => void;
   theme: ThemeMode;
   passcodeEnabled: boolean;
@@ -78,7 +77,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   owner,
   onBlock,
   onModerate,
-  onClaimOwner,
   onDismissReport,
   theme,
   passcodeEnabled,
@@ -99,7 +97,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [passInput, setPassInput] = useState('');
   const [backupPass, setBackupPass] = useState('');
   const [confirmWipe, setConfirmWipe] = useState(false);
-  const [ownerInput, setOwnerInput] = useState('');
   const [banInput, setBanInput] = useState('');
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMsg, setPushMsg] = useState('');
@@ -561,27 +558,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="p-3 rounded-2xl text-[11px] leading-relaxed" style={{ backgroundColor: 'var(--tg-code-bg)', color: 'var(--tg-text-secondary)' }}>
                   <div className="font-bold mb-1" style={{ color: 'var(--tg-text)' }}>کلید مالک برنامه</div>
                   <div dir="ltr" className="select-all break-all text-[10.5px] mb-1.5">{identity.ed25519Public}</div>
-                  برای اینکه مسدودسازی روی همهٔ نسخه‌های نصب‌شده اعمال شود، این کلید را در فایل <code>src/core/moderation.ts</code> (متغیر OWNER_PUBKEYS) قرار دهید و نسخهٔ جدید بسازید. تا آن زمان، مسدودی‌ها روی این دستگاه اعمال می‌شوند.
+                  این کلید مالک رسمیِ تعبیه‌شده در برنامه است. اقدامات فقط پس از امضای دیجیتال و انتشار موفق روی رله‌ها برای نسخه‌های دیگر اعمال می‌شوند؛ در صورت قطع رله، پیام خطا نمایش داده می‌شود.
                 </div>
               </> : <>
-                <Section title="ثبت کلید مالک برنامه (فقط برای مالک)">
+                <Section title="مدیریت سراسری کورش">
                   <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
-                    اگر شما سازندهٔ پاسارگاد هستید، کلید عمومی حساب خود را از «پروفایل و لینک دعوت» کپی و اینجا ثبت کنید تا پنل مدیریت کورش برای شما فعال شود.
+                    این پنل فقط برای هویت مالک رسمیِ مورد اعتمادِ داخل نسخهٔ برنامه فعال است. واردکردن کلید عمومی یا ثبت حساب شخصی، مالکیت ایجاد نمی‌کند؛ برای گزارش یا پنهان‌کردن پیج‌ها از ابزارهای شخصی استفاده کنید.
                   </p>
-                  <div className="flex gap-2">
-                    <input value={ownerInput} onChange={(e) => setOwnerInput(e.target.value.trim())} dir="ltr" placeholder="Ed25519 public key"
-                      className="flex-1 px-3 py-2 rounded-xl border outline-none text-[11px]"
-                      style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }} />
-                    <button type="button" onClick={() => { onClaimOwner(ownerInput); setOwnerInput(''); onNotify('حالت مالک فعال شد.'); }}
-                      disabled={ownerInput !== identity.ed25519Public}
-                      className="px-3 py-2 rounded-xl text-xs font-bold text-white cursor-pointer disabled:opacity-50" style={{ backgroundColor: 'var(--tg-accent)' }}>
-                      ثبت
-                    </button>
-                  </div>
-                  <button type="button" onClick={() => { onClaimOwner(identity.ed25519Public); onNotify('حالت مالک روی این دستگاه فعال شد.'); }}
-                    className="w-full py-2 rounded-xl text-xs font-bold border cursor-pointer" style={{ borderColor: 'var(--tg-accent)', color: 'var(--tg-accent)' }}>
-                    من مالک برنامه هستم (ثبت حساب فعلی)
-                  </button>
                 </Section>
                 <Section title={`پیج‌های مسدودشدهٔ من (${blocked.length})`}>
                   {blocked.length === 0 && <p className="text-[11px]" style={{ color: 'var(--tg-text-secondary)' }}>پیجی را مسدود نکرده‌اید.</p>}

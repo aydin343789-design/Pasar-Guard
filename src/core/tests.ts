@@ -1,9 +1,16 @@
 import {
   createChannelKeyPair,
   createSenderKey,
+  decodeChannelInvite,
+  decodeContactCard,
+  decodeGroupInvite,
   decodeWirePacket,
+  encodeChannelInvite,
+  encodeContactCard,
+  encodeGroupInvite,
   encodeWirePacket,
   generateIdentity,
+  identityToCard,
   initDoubleRatchet,
   ratchetDecrypt,
   sealDirectMessage,
@@ -376,6 +383,38 @@ export function runAllSecurityTests(): SecurityTestResult[] {
         `کلید عمومی کانال: ${bytesToHex(base64UrlToBytes(channel.publicKey), 10)}…`,
         `پست امضاشده اصلی: ${verifiedValid.ok ? 'امضا تأیید شد' : 'خطا'}`,
         `پست دست‌کاری‌شده رله: ${verifiedForged.ok ? 'خطا! پذیرفته شد' : `${verifiedForged.code} — رد شد`}`,
+      ],
+    });
+  }
+
+  // Avatar sharing regression: avatars must survive all invite/card codecs.
+  {
+    const t0 = performance.now();
+    const avatarUrl = 'data:image/jpeg;base64,' + 'A'.repeat(96);
+    const identity = generateIdentity('عکس‌آزمایی');
+    const profile = decodeContactCard(encodeContactCard({ ...identityToCard(identity), avatarUrl }));
+    const group = decodeGroupInvite(encodeGroupInvite({
+      v: 1, kind: 'group-invite', groupId: 'grp-123456789abc', title: 'گروه آزمایشی',
+      avatarColor: '#123456', avatarUrl, senderKey: createSenderKey('آزمایش'), members: [],
+    }));
+    const channelKeys = createChannelKeyPair();
+    const channel = decodeChannelInvite(encodeChannelInvite({
+      v: 1, kind: 'channel-invite', channelId: channelKeys.channelId, title: 'کانال آزمایشی',
+      avatarColor: '#123456', avatarUrl, channelPubKey: channelKeys.publicKey,
+      estimatedSubscribers: 1,
+    }));
+    const passed = profile?.avatarUrl === avatarUrl && group?.avatarUrl === avatarUrl && channel?.avatarUrl === avatarUrl;
+    results.push({
+      id: 'avatar-invite-codecs',
+      stage: 'مرحله ۵ · اشتراک‌گذاری',
+      title: 'انتقال عکس پروفایل و گروه/کانال',
+      description: 'کدک‌های کارت مخاطب و دعوت گروه و کانال باید عکسِ محدودشده را بدون حذف به گیرنده برسانند.',
+      passed,
+      durationMs: Math.max(0.2, Number((performance.now() - t0).toFixed(2))),
+      details: [
+        `پروفایل: ${profile?.avatarUrl === avatarUrl ? 'عکس حفظ شد' : 'عکس گم شد'}`,
+        `گروه: ${group?.avatarUrl === avatarUrl ? 'عکس حفظ شد' : 'عکس گم شد'}`,
+        `کانال: ${channel?.avatarUrl === avatarUrl ? 'عکس حفظ شد' : 'عکس گم شد'}`,
       ],
     });
   }

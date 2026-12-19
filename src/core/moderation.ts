@@ -6,10 +6,7 @@
  * - Owner bans / takedowns are signed by the owner key and published as
  *   retained records on the public relays, so every installed app applies them.
  *
- * IMPORTANT: to enforce moderation for everyone, put the owner's Ed25519
- * public key (base64url, 43 chars — visible in پروفایل و لینک دعوت) in
- * OWNER_PUBKEYS and rebuild. While it is empty, the owner can still claim the
- * role locally for testing (Settings → مدیریت کوروش).
+ * Only keys embedded in OWNER_PUBKEYS are trusted for global moderation.
  */
 import type { GerehAppState } from './types';
 import type { ModerationEvent } from './cyrusNet';
@@ -36,10 +33,8 @@ export const EMPTY_MODERATION: ModerationState = { bans: {}, takedowns: {} };
 export type ModerationContext = Pick<GerehAppState, 'blocked' | 'moderation'>;
 
 export function ownerKeySet(context: Pick<GerehAppState, 'moderation'> | null | undefined): Set<string> {
-  const keys = new Set(OWNER_PUBKEYS);
-  const local = context?.moderation?.ownerKey;
-  if (local && /^[A-Za-z0-9_-]{43}$/.test(local)) keys.add(local);
-  return keys;
+  void context; // Legacy persisted ownerKey values are intentionally not trusted.
+  return new Set(OWNER_PUBKEYS);
 }
 
 export function isOwner(identity: { ed25519Public: string } | null | undefined,

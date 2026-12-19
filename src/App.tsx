@@ -55,6 +55,7 @@ import { PublicMqttRelay, type RelayConnectionSnapshot } from './core/mqttRelay'
 import { buildInitialState, upgradeStateIfNeeded } from './core/seed';
 import {
   buildCompactWebLink,
+  buildShortWebLink,
   clearInviteFromLocation,
   extractInviteToken,
   makeShortCode,
@@ -180,7 +181,7 @@ function detectIsolated(): boolean {
 function buildOwnedShortLinks(state: GerehAppState): Array<{ code: string; payload: string }> {
   if (!state.identity) return [];
   const entries: Array<{ code: string; payload: string }> = [];
-  const myCard = encodeContactCard({ ...identityToCard(state.identity), avatarUrl: undefined });
+  const myCard = encodeContactCard(identityToCard(state.identity));
   entries.push({ code: makeShortCode('u', state.identity.ed25519Public), payload: myCard });
 
   for (const chat of state.chats) {
@@ -191,6 +192,7 @@ function buildOwnedShortLinks(state: GerehAppState): Array<{ code: string; paylo
         channelId: chat.channelId,
         title: chat.title,
         avatarColor: chat.avatarColor,
+        avatarUrl: chat.avatarUrl,
         channelPubKey: chat.channelPubKey,
         channelHandle: chat.channelHandle,
         estimatedSubscribers: chat.estimatedSubscribers || 1,
@@ -205,6 +207,7 @@ function buildOwnedShortLinks(state: GerehAppState): Array<{ code: string; paylo
         groupId: chat.id,
         title: chat.title,
         avatarColor: chat.avatarColor,
+        avatarUrl: chat.avatarUrl,
         senderKey: chat.senderKey,
         members: [],
         inviteApproval: chat.inviteApproval,
@@ -251,12 +254,14 @@ function buildChatInvite(chat: Chat): { code: string; payload: string; linkUrl: 
       groupId: chat.id,
       title: chat.title,
       avatarColor: chat.avatarColor,
+      avatarUrl: chat.avatarUrl,
       senderKey: chat.senderKey,
       members: [],
       inviteApproval: chat.inviteApproval,
     });
     const code = makeShortCode('g', `${chat.id}:${chat.senderKey.keyId}`);
-    return { code, payload, linkUrl: buildCompactWebLink(payload) };
+    const hasShareableAvatar = typeof chat.avatarUrl === 'string' && chat.avatarUrl.startsWith('data:image/') && chat.avatarUrl.length <= 180_000;
+    return { code, payload, linkUrl: hasShareableAvatar ? buildShortWebLink(code) : buildCompactWebLink(payload) };
   }
   if (chat.kind === 'channel' && chat.channelId && chat.channelPubKey) {
     const payload = encodeChannelInvite({
@@ -265,6 +270,7 @@ function buildChatInvite(chat: Chat): { code: string; payload: string; linkUrl: 
       channelId: chat.channelId,
       title: chat.title,
       avatarColor: chat.avatarColor,
+      avatarUrl: chat.avatarUrl,
       channelPubKey: chat.channelPubKey,
       channelHandle: chat.channelHandle,
       estimatedSubscribers: chat.estimatedSubscribers || 1,
@@ -272,7 +278,8 @@ function buildChatInvite(chat: Chat): { code: string; payload: string; linkUrl: 
       allowMemberPosts: chat.channelSettings?.onlyAdminsPost === false,
     });
     const code = makeShortCode('c', chat.channelPubKey);
-    return { code, payload, linkUrl: buildCompactWebLink(payload) };
+    const hasShareableAvatar = typeof chat.avatarUrl === 'string' && chat.avatarUrl.startsWith('data:image/') && chat.avatarUrl.length <= 180_000;
+    return { code, payload, linkUrl: hasShareableAvatar ? buildShortWebLink(code) : buildCompactWebLink(payload) };
   }
   return null;
 }
@@ -1330,6 +1337,26 @@ export function App() {
     if (card.ed25519Public === cur.identity.ed25519Public) return;
     const existing = cur.contacts.find((c) => c.ed25519Public === card.ed25519Public);
     if (existing) {
+      const nextState: GerehAppState = {
+        ...cur,
+        contacts: cur.contacts.map((c) => c.id === existing.id ? {
+          ...c,
+          displayName: card.displayName || c.displayName,
+          handle: card.handle || c.handle,
+          avatarColor: card.avatarColor || c.avatarColor,
+          avatarUrl: card.avatarUrl || c.avatarUrl,
+          x25519Public: card.x25519Public || c.x25519Public,
+        } : c),
+        chats: cur.chats.map((c) => c.contactId === existing.id ? {
+          ...c,
+          title: card.displayName || c.title,
+          subtitle: card.handle || c.subtitle,
+          avatarColor: card.avatarColor || c.avatarColor,
+          avatarUrl: card.avatarUrl || c.avatarUrl,
+        } : c),
+      };
+      stateRef.current = nextState;
+      setState(nextState);
       selectChat(`dm-${existing.id}`);
       return;
     }
@@ -1771,7 +1798,21 @@ export function App() {
   const joinGroupInvite = (invite: GroupInvitePayload) => {
     const cur = stateRef.current;
     if (!cur?.identity) return;
-    if (cur.chats.some((c) => c.id === invite.groupId)) return selectChat(invite.groupId);
+    const existingChat = cur.chats.find((c) => c.id === invite.groupId);
+    if (existingChat) {
+      if (invite.avatarUrl || invite.title || invite.description) {
+        const nextState = { ...cur, chats: cur.chats.map((c) => c.id === invite.groupId ? {
+          ...c,
+          title: invite.title || c.title,
+          description: invite.description ?? c.description,
+          avatarColor: invite.avatarColor || c.avatarColor,
+          avatarUrl: invite.avatarUrl || c.avatarUrl,
+        } : c) };
+        stateRef.current = nextState;
+        setState(nextState);
+      }
+      return selectChat(invite.groupId);
+    }
     const me = cur.identity;
     const members = invite.members.some((m) => m.id === me.id)
       ? invite.members
@@ -1795,6 +1836,7 @@ export function App() {
       title: invite.title,
       description: invite.description,
       avatarColor: invite.avatarColor || pickAvatarColor(invite.groupId),
+      avatarUrl: invite.avatarUrl,
       senderKey: invite.senderKey,
       members,
       inviteApproval: invite.inviteApproval,
@@ -1814,7 +1856,21 @@ export function App() {
   const joinChannelInvite = (invite: ChannelInvitePayload) => {
     const cur = stateRef.current;
     if (!cur?.identity) return;
-    if (cur.chats.some((c) => c.id === invite.channelId)) return selectChat(invite.channelId);
+    const existingChat = cur.chats.find((c) => c.id === invite.channelId);
+    if (existingChat) {
+      if (invite.avatarUrl || invite.title || invite.description) {
+        const nextState = { ...cur, chats: cur.chats.map((c) => c.id === invite.channelId ? {
+          ...c,
+          title: invite.title || c.title,
+          description: invite.description ?? c.description,
+          avatarColor: invite.avatarColor || c.avatarColor,
+          avatarUrl: invite.avatarUrl || c.avatarUrl,
+        } : c) };
+        stateRef.current = nextState;
+        setState(nextState);
+      }
+      return selectChat(invite.channelId);
+    }
     const allowMemberPosts = Boolean(invite.allowMemberPosts || invite.channelRole === 'broadcast');
     const chat: Chat = {
       id: invite.channelId,
@@ -1823,6 +1879,7 @@ export function App() {
       channelHandle: invite.channelHandle,
       description: invite.description,
       avatarColor: invite.avatarColor || pickAvatarColor(invite.channelId),
+      avatarUrl: invite.avatarUrl,
       channelId: invite.channelId,
       channelPubKey: invite.channelPubKey,
       isOwner: false,
@@ -2037,10 +2094,6 @@ export function App() {
     if (!netRef.current?.publishModeration(event)) throw new Error('انتشار در رله‌ها ممکن نشد. اتصال را بررسی کنید.');
     setState((prev) => prev ? { ...prev, moderation: applyModeration(prev.moderation, event) } : prev);
   }, []);
-  const claimOwner = useCallback((key?: string) => setState((prev) => prev ? {
-    ...prev,
-    moderation: { bans: {}, takedowns: {}, ...(prev.moderation || {}), ownerKey: key || undefined },
-  } : prev), []);
   const dismissReport = useCallback((sig: string) => setCyrusReports((prev) => prev.filter((r) => r.sig !== sig)), []);
 
   const identity = state?.identity;
@@ -2048,8 +2101,9 @@ export function App() {
   if (!state || !identity) return <Onboarding isolatedMode={isolatedMode} onComplete={completeOnboarding} />;
 
   const myShortCode = makeShortCode('u', identity.ed25519Public);
-  const myCompactCard = encodeContactCard({ ...identityToCard(identity), avatarUrl: undefined });
-  const myShortLink = buildCompactWebLink(myCompactCard);
+  const myCompactCard = encodeContactCard(identityToCard(identity));
+  const myShortLink = typeof identity.avatarUrl === 'string' && identity.avatarUrl.startsWith('data:image/') && identity.avatarUrl.length <= 180_000
+    ? buildShortWebLink(myShortCode) : buildCompactWebLink(myCompactCard);
   const connectedMesh = meshStatus.peers.filter((peer) => peer.state === 'connected').length;
   const displayTransport = { ...state.transport, online: state.transport.online && browserOnline && !state.settings.meshOnly };
   const navigate = (target: 'chats' | 'cyrus') => {
@@ -2616,7 +2670,6 @@ export function App() {
         relayLive={relayStatus.connected}
         onBlock={cyrusBlock}
         onModerate={cyrusModerate}
-        onClaimOwner={claimOwner}
         onDismissReport={dismissReport}
         theme={state.theme}
         passcodeEnabled={state.passcodeEnabled}

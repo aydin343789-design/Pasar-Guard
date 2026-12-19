@@ -171,6 +171,9 @@ export function identityToCard(identity: LocalIdentity): ContactCard {
  * - v2 (65B + name): [0x02, edPub(32B), xPub(32B), nameUtf8] — for legacy independent x25519 keys
  */
 export function encodeContactCard(card: ContactCard): string {
+  if (typeof card.avatarUrl === 'string' && card.avatarUrl.startsWith('data:image/') && card.avatarUrl.length <= 180_000) {
+    return CARD_PREFIX + bytesToBase64Url(utf8ToBytes(JSON.stringify(card)));
+  }
   const edBytes = base64UrlToBytes(card.ed25519Public);
   const nameBytes = utf8ToBytes((card.displayName || 'کاربر').trim().slice(0, 32));
   if (isDerivedX25519(card.ed25519Public, card.x25519Public)) {
@@ -263,6 +266,9 @@ export function decodeContactCard(raw: string): ContactCard | null {
  *   [0x02, version(1B), chainKey(32B), keyIdLen(1B), keyId, idLen(1B), groupId, titleUtf8]
  */
 export function encodeGroupInvite(payload: GroupInvitePayload): string {
+  if (typeof payload.avatarUrl === 'string' && payload.avatarUrl.startsWith('data:image/') && payload.avatarUrl.length <= 180_000) {
+    return GROUP_INVITE_PREFIX + bytesToBase64Url(utf8ToBytes(JSON.stringify(payload)));
+  }
   const chainBytes = base64UrlToBytes(payload.senderKey.chainKey);
   const titleBytes = utf8ToBytes((payload.title || 'گروه').trim().slice(0, 40));
   const verByte = Math.max(1, Math.min(255, payload.senderKey.version || 1));
@@ -354,7 +360,12 @@ export function decodeGroupInvite(raw: string): GroupInvitePayload | null {
     if (parsed.v !== 1 || parsed.kind !== 'group-invite' || !parsed.groupId || !parsed.senderKey?.chainKey) {
       return null;
     }
-    return parsed;
+    return {
+      ...parsed,
+      avatarUrl: typeof parsed.avatarUrl === 'string' && parsed.avatarUrl.startsWith('data:image/') && parsed.avatarUrl.length <= 180_000
+        ? parsed.avatarUrl
+        : undefined,
+    };
   } catch {
     return null;
   }
@@ -367,6 +378,9 @@ export function decodeGroupInvite(raw: string): GroupInvitePayload | null {
  * - v3 (custom id): [0x03, flags(1B), pubKey(32B), idLen(1B), idUtf8, titleUtf8]
  */
 export function encodeChannelInvite(payload: ChannelInvitePayload): string {
+  if (typeof payload.avatarUrl === 'string' && payload.avatarUrl.startsWith('data:image/') && payload.avatarUrl.length <= 180_000) {
+    return CHANNEL_INVITE_PREFIX + bytesToBase64Url(utf8ToBytes(JSON.stringify(payload)));
+  }
   const pubBytes = base64UrlToBytes(payload.channelPubKey);
   const titleBytes = utf8ToBytes((payload.title || 'کانال').trim().slice(0, 40));
   const flags = payload.allowMemberPosts || payload.channelRole === 'broadcast' ? 1 : 0;
@@ -443,7 +457,12 @@ export function decodeChannelInvite(raw: string): ChannelInvitePayload | null {
       return null;
     }
     if (base64UrlToBytes(parsed.channelPubKey).length !== 32) return null;
-    return parsed;
+    return {
+      ...parsed,
+      avatarUrl: typeof parsed.avatarUrl === 'string' && parsed.avatarUrl.startsWith('data:image/') && parsed.avatarUrl.length <= 180_000
+        ? parsed.avatarUrl
+        : undefined,
+    };
   } catch {
     return null;
   }

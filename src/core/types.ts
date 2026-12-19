@@ -305,6 +305,7 @@ export interface GroupInvitePayload {
   title: string;
   description?: string;
   avatarColor: string;
+  avatarUrl?: string;
   senderKey: SenderKeyState;
   members: GroupMember[];
   inviteApproval?: boolean;
@@ -317,6 +318,7 @@ export interface ChannelInvitePayload {
   title: string;
   description?: string;
   avatarColor: string;
+  avatarUrl?: string;
   channelPubKey: string;
   channelHandle?: string;
   estimatedSubscribers: number;

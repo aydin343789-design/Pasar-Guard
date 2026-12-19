@@ -2,7 +2,7 @@ import React, { useRef, useState } from 'react';
 import { Camera, Loader2, Trash2 } from 'lucide-react';
 import { Avatar } from './Avatar';
 
-const AVATAR_MAX_BYTES = 260 * 1024;
+const AVATAR_MAX_DATA_URL_CHARS = 140_000;
 
 export async function compressAvatarFile(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) throw new Error('فقط تصویر مجاز است');
@@ -18,17 +18,23 @@ export async function compressAvatarFile(file: File): Promise<string> {
     image.onerror = () => reject(new Error('تصویر نامعتبر است'));
     image.src = raw;
   });
-  const size = 320;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
   const ctx = canvas.getContext('2d');
-  if (!ctx) return raw.slice(0, AVATAR_MAX_BYTES);
+  if (!ctx) throw new Error('امکان فشرده‌سازی تصویر نیست');
   const minSide = Math.min(img.width, img.height);
   const sx = (img.width - minSide) / 2;
   const sy = (img.height - minSide) / 2;
-  ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-  return canvas.toDataURL('image/jpeg', 0.82);
+  for (const size of [320, 256, 192, 160]) {
+    canvas.width = size;
+    canvas.height = size;
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+    for (const quality of [0.78, 0.68, 0.58, 0.48]) {
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrl.length <= AVATAR_MAX_DATA_URL_CHARS) return dataUrl;
+    }
+  }
+  throw new Error('حجم تصویر برای اشتراک‌گذاری بیش از حد است');
 }
 
 interface AvatarPickerProps {
@@ -63,7 +69,7 @@ export const AvatarPicker: React.FC<AvatarPickerProps> = ({
     try {
       const dataUrl = await compressAvatarFile(file);
       onChange(dataUrl);
-      onNotify?.('عکس پروفایل روی همین دستگاه ذخیره شد.');
+      onNotify?.('عکس فشرده و ذخیره شد؛ در لینک دعوت مخاطبان هم نمایش داده می‌شود.');
     } catch {
       onNotify?.('خواندن عکس ناموفق بود؛ تصویر دیگری انتخاب کنید.');
     } finally {
