@@ -187,6 +187,27 @@ export async function cloudPublishReel(url: string, identity: LocalIdentity, rec
   return Boolean(res?.ok);
 }
 
+/** Store a signed channel packet for subscribers who were offline or missed MQTT. */
+export async function cloudPublishChannelMessage(url: string, identity: LocalIdentity, channelId: string, envelopeId: string, wire: string) {
+  if (!url || !channelId || !envelopeId || !wire.startsWith('GEREH1:')) return false;
+  const safe = encodeURIComponent(channelId);
+  const res = await call(url, `/api/v1/channel/${safe}/messages`, { ...auth(identity), id: envelopeId, wire }, 10_000);
+  return Boolean(res?.ok);
+}
+
+/** Load signed channel packets; the app verifies channel signatures before display. */
+export async function cloudListChannelMessages(url: string, channelId: string, limit = 100): Promise<Array<{ id: string; wire: string }>> {
+  if (!url || !channelId) return [];
+  const res = await call(url, `/api/v1/channel/${encodeURIComponent(channelId)}/messages?limit=${Math.min(100, Math.max(1, limit))}`, null, 10_000, 'GET');
+  if (!res?.ok) return [];
+  try {
+    const data = await res.json() as { messages?: Array<{ env_id?: string; wire?: string }> };
+    return (data.messages || []).filter((item): item is { env_id: string; wire: string } =>
+      typeof item.env_id === 'string' && typeof item.wire === 'string' && item.wire.startsWith('GEREH1:'))
+      .map((item) => ({ id: item.env_id, wire: item.wire }));
+  } catch { return []; }
+}
+
 /** Load and cryptographically validate public reel records from the D1 index. */
 export async function cloudListReels(url: string, limit = 30): Promise<CyrusRecord[]> {
   const res = await call(url, `/api/v1/reels?limit=${Math.min(50, Math.max(1, limit))}`, null, 10_000, 'GET');
@@ -216,14 +237,21 @@ export async function cloudFetchAsset(url: string, ref: LargeMediaReference, onP
   let done = 0;
   const fetchPart = async (index: number) => {
     if (signal?.aborted) return true;
-    const res = await fetch(`${url}/api/v1/blob/${ref.id}/${index}`, { signal, credentials: 'omit' }).catch(() => null);
-    if (!res?.ok) return false;
-    const bytes = await res.arrayBuffer().catch(() => null);
-    if (!bytes) return false;
-    parts[index] = bytes;
-    done += 1;
-    onProgress(done / total);
-    return true;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (signal?.aborted) return true;
+      const res = await fetch(`${url}/api/v1/blob/${ref.id}/${index}`, { signal, credentials: 'omit' }).catch(() => null);
+      if (res?.ok) {
+        const bytes = await res.arrayBuffer().catch(() => null);
+        if (bytes) {
+          parts[index] = bytes;
+          done += 1;
+          onProgress(done / total);
+          return true;
+        }
+      }
+      if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 350 * (attempt + 1)));
+    }
+    return false;
   };
   for (let i = 0; i < total; i += 3) {
     const results = await Promise.all([fetchPart(i), fetchPart(i + 1), fetchPart(i + 2)].slice(0, Math.min(3, total - i)));

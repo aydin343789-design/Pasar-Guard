@@ -42,6 +42,8 @@ import {
   cloudStoreEnvelope,
   cloudUploadAsset,
   cloudPublishReel,
+  cloudPublishChannelMessage,
+  cloudListChannelMessages,
   cloudListReels,
   resolveCloud,
 } from './core/cloud';
@@ -1603,6 +1605,10 @@ export function App() {
       stateRef.current = nextState;
       setState(nextState);
       routeEnvelope(signed.proof, `${RELAY_PREFIX}/ch/${signed.envelope.mb}`, localOnly, payload.asset);
+      if (!localOnly) {
+        const { url } = resolveCloud(cur.settings || { cloudUrl: '', vapidKey: '' });
+        if (url) void cloudPublishChannelMessage(url, identity, activeChat.channelId, signed.envelope.id, signed.wirePacket);
+      }
     }
   };
 
@@ -2093,6 +2099,28 @@ export function App() {
     });
     return () => { cancelled = true; };
   }, [section, relayStatus.connected, state?.settings?.cloudUrl]);
+
+  // Pull channel packets missed while MQTT was unavailable. Each packet is still
+  // verified by ingest/verifyChannelPost before it can enter the local state.
+  useEffect(() => {
+    if (!state?.identity || !navigator.onLine || locked) return;
+    const channels = state.chats.filter((chat) => chat.kind === 'channel' && chat.channelId);
+    if (!channels.length) return;
+    const { url } = resolveCloud(state.settings || { cloudUrl: '', vapidKey: '' });
+    if (!url) return;
+    let cancelled = false;
+    const sync = async () => {
+      for (const chat of channels) {
+        if (cancelled || !chat.channelId) continue;
+        const messages = await cloudListChannelMessages(url, chat.channelId, 100);
+        if (cancelled) return;
+        for (const message of messages) ingest(message.wire, 'relay');
+      }
+    };
+    void sync();
+    const timer = window.setInterval(() => void sync(), 45_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [ingest, locked, state?.identity, state?.chats, state?.settings?.cloudUrl]);
 
   return (
     <div

@@ -29,7 +29,9 @@ const PUB = /^[A-Za-z0-9_-]{43}$/;
 const BOX = /^[A-Za-z0-9_-]{32}$/;
 const ENV_ID = /^[a-f0-9]{24}$/;
 const BLOB_ID = /^[a-f0-9]{64}$/;
+const CHANNEL_ID = /^[A-Za-z0-9_-]{1,96}$/;
 const MAX_REEL_WIRE = 240 * 1024;
+const MAX_CHANNEL_WIRE = 240 * 1024;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -230,6 +232,37 @@ async function handleReelPublish(request, env) {
   return json({ ok: true, id });
 }
 
+async function handleChannelMessagesList(url, env, channelId) {
+  if (!CHANNEL_ID.test(channelId)) return json({ error: 'bad_channel' }, 400);
+  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+  const before = Number(url.searchParams.get('before') || 0);
+  const now = Date.now();
+  const query = before > 0
+    ? 'SELECT channel_id, env_id, author_pub, wire, created FROM channel_messages WHERE channel_id = ? AND expires > ? AND created < ? ORDER BY created DESC LIMIT ?'
+    : 'SELECT channel_id, env_id, author_pub, wire, created FROM channel_messages WHERE channel_id = ? AND expires > ? ORDER BY created DESC LIMIT ?';
+  const rows = before > 0
+    ? await env.DB.prepare(query).bind(channelId, now, before, limit).all()
+    : await env.DB.prepare(query).bind(channelId, now, limit).all();
+  return json({ ok: true, messages: rows.results || [] });
+}
+
+async function handleChannelMessagePublish(request, env, channelId) {
+  if (!CHANNEL_ID.test(channelId)) return json({ error: 'bad_channel' }, 400);
+  const body = await readJson(request);
+  const pub = body ? await authenticate(body) : null;
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+  const id = String(body.id || '');
+  const wire = String(body.wire || '');
+  if (!ENV_ID.test(id) || !wire.startsWith('GEREH1:') || wire.length > MAX_CHANNEL_WIRE) {
+    return json({ error: 'bad_channel_message' }, 400);
+  }
+  const now = Date.now();
+  await env.DB.prepare(
+    'INSERT OR REPLACE INTO channel_messages (channel_id, env_id, author_pub, wire, created, expires) VALUES (?, ?, ?, ?, ?, ?)'
+  ).bind(channelId, id, pub, wire, now, now + INBOX_TTL_MS).run();
+  return json({ ok: true, id });
+}
+
 async function handleBlobInit(request, env) {
   const body = await readJson(request);
   const pub = body ? await authenticate(body) : null;
@@ -295,6 +328,12 @@ export default {
       if (path === '/api/v1/push/notify' && request.method === 'POST') return handlePushNotify(request, env);
       if (path === '/api/v1/reels' && request.method === 'GET') return handleReelsList(url, env);
       if (path === '/api/v1/reels' && request.method === 'POST') return handleReelPublish(request, env);
+      const channelMessage = /^\/api\/v1\/channel\/([^/]+)\/messages$/.exec(path);
+      if (channelMessage) {
+        const [, channelId] = channelMessage;
+        if (request.method === 'GET') return handleChannelMessagesList(url, env, channelId);
+        if (request.method === 'POST') return handleChannelMessagePublish(request, env, channelId);
+      }
       if (path === '/api/v1/blob/init' && request.method === 'POST') return handleBlobInit(request, env);
       const blob = /^\/api\/v1\/blob\/([a-f0-9]{64})\/(meta|\d{1,6})$/.exec(path);
       if (blob) {
@@ -313,6 +352,7 @@ export default {
     const now = Date.now();
     await env.DB.prepare('DELETE FROM inbox WHERE expires < ?').bind(now).run();
     await env.DB.prepare('DELETE FROM reels WHERE expires < ?').bind(now).run();
+    await env.DB.prepare('DELETE FROM channel_messages WHERE expires < ?').bind(now).run();
     await env.DB.prepare('DELETE FROM blob_meta WHERE expires < ?').bind(now).run();
     await env.DB.prepare('DELETE FROM blob_chunk WHERE id NOT IN (SELECT id FROM blob_meta)').run();
   },
