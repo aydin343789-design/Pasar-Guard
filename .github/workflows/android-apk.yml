@@ -17,6 +17,7 @@ on:
 permissions:
   contents: write
 
+# Every release rebuild includes the latest client fixes and update notice.
 env:
   CI: true
 
