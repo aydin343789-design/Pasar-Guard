@@ -139,3 +139,6 @@ RELAY_TEST_URL=http://localhost:4174 CLOUD_TEST_URL=http://localhost:8787 npx pl
 <img width="720" height="1462" alt="1000493049" src="https://github.com/user-attachments/assets/66b236a8-10bb-4e0b-ab2c-c38cf87f303e" />
 
 ت APK آماده شده، اما تا زمانی که GitHub Actions و سپس APK روی گوشی واقعی اجرا نشوند، نباید آن را نسخهٔ نهایی یا کاملاً تأییدشده دانست. موارد مهم آزمایش: ورود و بازیابی هویت، ارسال پیام بین دو گوشی، عملکرد بروکرهای عمومی از شبکهٔ ایران، جفت‌سازی محلی بدون اینترنت، ضبط پیام صوتی، انتخاب/پخش رسانه و انتشار ریلز در کوروش.
+## پل اختیاری آینه‌های عمومی (Python)
+
+سرویس فقط‌خواندنی برای آینهٔ کانال عمومی تلگرام و RSS در `bridge/` قرار دارد. برای اجرا: `cd bridge && pip install -r requirements.txt && uvicorn pasargad_bridge:app --host 0.0.0.0 --port 8000`. سلامت سرویس در `/health` و دریافت آینه در `/api/v1/mirror?platform=telegram&handle=telegram` قابل بررسی است. پیش از انتشار عمومی، سرویس را پشت HTTPS و سیاست دسترسی مناسب قرار دهید؛ endpoint ارسال دستی فقط در صورت ارسال توکن در درخواست فعال است.
