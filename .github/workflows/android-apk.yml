@@ -51,6 +51,8 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Build web app
+        env:
+          VITE_RELEASE_NUMBER: ${{ github.run_number }}
         run: npm run build
 
       - name: Generate Android project

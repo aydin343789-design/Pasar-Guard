@@ -115,8 +115,11 @@ import { Sidebar } from './components/Sidebar';
 import { BrandLogo, brandAsset, PASARGAD_WALLPAPER } from './components/Brand';
 import { MeshPanel } from './components/MeshPanel';
 import { CyrusHome } from './components/CyrusHome';
+import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
 
 const RELAY_PREFIX = 'gereh/v2';
+const APP_RELEASE_NUMBER = Number(import.meta.env.VITE_RELEASE_NUMBER || 16);
+const RELEASES_API = 'https://api.github.com/repos/aydin343789-design/Pasar-Guard/releases/latest';
 const EMPTY_MESH: MeshSnapshot = { peers: [], pending: 0, sent: 0, received: 0 };
 const CYRUS_FEED_KEY = 'pasargad_cyrus_feed_v1';
 const CYRUS_REPORTS_KEY = 'pasargad_cyrus_reports_v1';
@@ -335,6 +338,7 @@ export function App() {
   const [relayStatus, setRelayStatus] = useState<RelayConnectionSnapshot>(EMPTY_RELAY);
   const [dupDetected, setDupDetected] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
   const [pendingInvite, setPendingInvite] = useState<string | null>(() => readInviteFromLocation());
   const toastTimer = useRef<number | null>(null);
 
@@ -342,6 +346,27 @@ export function App() {
     setToast(message);
     if (toastTimer.current) window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 3000);
+  }, []);
+
+  // Check the public GitHub Release whenever the app opens. The APK stays hosted
+  // by GitHub; Android shows its own security confirmation before installation.
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit' })
+      .then((res) => res.ok ? res.json() as Promise<{ tag_name?: string; name?: string; html_url?: string; assets?: Array<{ name?: string; browser_download_url?: string }> }> : null)
+      .then((release) => {
+        if (cancelled || !release?.tag_name) return;
+        const match = release.tag_name.match(/(\d+)$/);
+        const number = match ? Number(match[1]) : 0;
+        const apk = release.assets?.find((asset) => asset.name?.toLowerCase().endsWith('.apk') && asset.browser_download_url);
+        if (number > APP_RELEASE_NUMBER && apk?.browser_download_url) {
+          setAppUpdate({ tag: release.tag_name, name: release.name || release.tag_name,
+            apkUrl: apk.browser_download_url,
+            releaseUrl: release.html_url || 'https://github.com/aydin343789-design/Pasar-Guard/releases' });
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, []);
 
   // Publish a short-link record locally and as a retained MQTT message
@@ -2075,6 +2100,7 @@ export function App() {
       style={{ backgroundColor: 'var(--tg-bg)', color: 'var(--tg-text)' }}
       dir="rtl"
     >
+      {appUpdate && <UpdateNotice update={appUpdate} onClose={() => setAppUpdate(null)} />}
       <header className={`pas-topbar ${mobileShowChat && section === 'chats' ? 'hidden md:flex' : 'flex'}`}>
         <button type="button" className="pas-brand-button" onClick={() => navigate('chats')}>
           <BrandLogo src={state.settings.artwork?.logo} size={41} />
