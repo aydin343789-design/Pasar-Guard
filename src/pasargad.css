@@ -94,6 +94,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .pas-welcome-entry input::placeholder { color: #c4ccd5; }
 .pas-welcome-entry button { border-radius: 9px; background: #ebbc7c; color: #21201e; white-space: nowrap; display: inline-flex; align-items: center; gap: 10px; padding: 13px 17px; font-size: 13px; font-weight: 850; cursor: pointer; transition: background .2s, transform .2s; }
 .pas-welcome-entry button:hover { background: #ffe0af; transform: translateY(-2px); }
+.pas-welcome-entry button:disabled { opacity: .68; cursor: wait; transform: none; }
+.pas-welcome-error { color: #ffd0c8; background: #6b2a2a66; border: 1px solid #f39a8c66; border-radius: 9px; padding: 10px 12px; margin: 12px 0 0; font-size: 12px; line-height: 1.8; }
 .pas-welcome-form small { color: #c9d0d8; font-size: 11px; display: block; margin-top: 12px; }
 .pas-welcome-foot { gap: 16px; font-size: 11px; color: #f7ecdcc2; padding-block: 20px 24px; }
 .pas-welcome-foot span[dir='ltr'] { font: 9px system-ui,sans-serif; letter-spacing: .22em; }
