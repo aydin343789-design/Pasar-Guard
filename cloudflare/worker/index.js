@@ -29,6 +29,7 @@ const PUB = /^[A-Za-z0-9_-]{43}$/;
 const BOX = /^[A-Za-z0-9_-]{32}$/;
 const ENV_ID = /^[a-f0-9]{24}$/;
 const BLOB_ID = /^[a-f0-9]{64}$/;
+const MAX_REEL_WIRE = 240 * 1024;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -193,6 +194,42 @@ async function handlePushNotify(request, env) {
   }
 }
 
+
+async function handleReelsList(url, env) {
+  const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 30)));
+  const before = Number(url.searchParams.get('before') || 0);
+  const now = Date.now();
+  const query = before > 0
+    ? 'SELECT id, author_pub, blob_id, mime, caption, wire, created, expires FROM reels WHERE expires > ? AND created < ? ORDER BY created DESC LIMIT ?'
+    : 'SELECT id, author_pub, blob_id, mime, caption, wire, created, expires FROM reels WHERE expires > ? ORDER BY created DESC LIMIT ?';
+  const rows = before > 0
+    ? await env.DB.prepare(query).bind(now, before, limit).all()
+    : await env.DB.prepare(query).bind(now, limit).all();
+  return json({ ok: true, reels: rows.results || [] });
+}
+
+async function handleReelPublish(request, env) {
+  const body = await readJson(request);
+  const pub = body ? await authenticate(body) : null;
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+  const id = String(body.id || '');
+  const blobId = String(body.blobId || '');
+  const wire = String(body.wire || '');
+  if (!ENV_ID.test(id) || !BLOB_ID.test(blobId) || !wire.startsWith('GEREH1:') || wire.length > MAX_REEL_WIRE) {
+    return json({ error: 'bad_reel' }, 400);
+  }
+  const blob = await env.DB.prepare('SELECT id FROM blob_meta WHERE id = ? AND expires > ? AND by = ?')
+    .bind(blobId, Date.now(), pub).first();
+  if (!blob) return json({ error: 'blob_not_owned' }, 403);
+  const mime = String(body.mime || 'video/mp4').slice(0, 64);
+  const caption = String(body.caption || '').slice(0, 500);
+  const now = Date.now();
+  await env.DB.prepare(
+    'INSERT OR REPLACE INTO reels (id, author_pub, blob_id, mime, caption, wire, created, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+  ).bind(id, pub, blobId, mime, caption, wire, now, now + BLOB_TTL_MS).run();
+  return json({ ok: true, id });
+}
+
 async function handleBlobInit(request, env) {
   const body = await readJson(request);
   const pub = body ? await authenticate(body) : null;
@@ -256,6 +293,8 @@ export default {
       if (path === '/api/v1/push/subscribe' && request.method === 'POST') return handlePushSubscribe(request, env);
       if (path === '/api/v1/push/unsubscribe' && request.method === 'POST') return handlePushUnsubscribe(request, env);
       if (path === '/api/v1/push/notify' && request.method === 'POST') return handlePushNotify(request, env);
+      if (path === '/api/v1/reels' && request.method === 'GET') return handleReelsList(url, env);
+      if (path === '/api/v1/reels' && request.method === 'POST') return handleReelPublish(request, env);
       if (path === '/api/v1/blob/init' && request.method === 'POST') return handleBlobInit(request, env);
       const blob = /^\/api\/v1\/blob\/([a-f0-9]{64})\/(meta|\d{1,6})$/.exec(path);
       if (blob) {
@@ -273,6 +312,7 @@ export default {
   async scheduled(_event, env) {
     const now = Date.now();
     await env.DB.prepare('DELETE FROM inbox WHERE expires < ?').bind(now).run();
+    await env.DB.prepare('DELETE FROM reels WHERE expires < ?').bind(now).run();
     await env.DB.prepare('DELETE FROM blob_meta WHERE expires < ?').bind(now).run();
     await env.DB.prepare('DELETE FROM blob_chunk WHERE id NOT IN (SELECT id FROM blob_meta)').run();
   },

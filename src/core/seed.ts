@@ -1,9 +1,9 @@
 import {
-  createChannelKeyPair,
   sealLocalNoteProof,
   signChannelPost,
 } from './crypto';
 import { bytesToHex, randomBytes } from './encoding';
+import { OWNER_PUBKEYS } from './moderation';
 import { DEFAULT_RELAYS } from './transport';
 import type {
   AppSettings,
@@ -17,6 +17,9 @@ import type {
 export const OFFICIAL_PUBLIC_TITLE = 'کانال عمومی پاسارگاد';
 export const OFFICIAL_NEWS_TITLE = 'کانال رسمی پاسارگاد';
 const REBRAND_MIGRATION = 'v7-pasargad';
+const OFFICIAL_OWNER_PUBKEY = OWNER_PUBKEYS[0];
+const OFFICIAL_PUBLIC_ID = 'ch-pasargad-public';
+const OFFICIAL_NEWS_ID = 'ch-pasargad-official';
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   textSize: 14,
@@ -44,6 +47,7 @@ const CURRENT_MIGRATIONS = [
   'v5-simplified',
   'v6-only-two-channels-no-arash',
   REBRAND_MIGRATION,
+  'v8-fixed-system-channel-owner',
 ];
 
 function createOfficialChannelBundle(
@@ -51,8 +55,12 @@ function createOfficialChannelBundle(
   kind: 'public' | 'official',
   timestamp: number
 ): { chat: Chat; message: ChatMessage; envelopeId: string } {
-  const keys = createChannelKeyPair();
   const isPublic = kind === 'public';
+  // System channels use one stable publisher identity on every device. Only the
+  // owner device has the matching private key and can create official posts.
+  const systemChannelId = isPublic ? OFFICIAL_PUBLIC_ID : OFFICIAL_NEWS_ID;
+  const systemPubKey = OFFICIAL_OWNER_PUBKEY;
+  const systemPrivKey = identity.ed25519Public === OFFICIAL_OWNER_PUBKEY ? identity.ed25519Private : undefined;
   const title = isPublic ? OFFICIAL_PUBLIC_TITLE : OFFICIAL_NEWS_TITLE;
   const handle = isPublic ? 'pasargad_public' : 'pasargad_official';
   const description = isPublic
@@ -62,19 +70,19 @@ function createOfficialChannelBundle(
     ? `به ${OFFICIAL_PUBLIC_TITLE} خوش آمدید.\n\nاینجا فضای گفتگوی همهٔ اعضاست. برای ارتباط بدون اینترنت، از نوار بالا «شبکهٔ مش» را باز کنید.`
     : `به ${OFFICIAL_NEWS_TITLE} خوش آمدید.\n\nاطلاعیه‌ها و پیام‌های مهم فقط توسط ${identity.displayName} (مالک) و مدیران منتخب در این کانال منتشر می‌شود.`;
 
-  const signed = signChannelPost({
-    channelId: keys.channelId,
-    channelPubKey: keys.publicKey,
-    channelPrivKey: keys.privateKey,
+  const signed = systemPrivKey ? signChannelPost({
+    channelId: systemChannelId,
+    channelPubKey: systemPubKey,
+    channelPrivKey: systemPrivKey,
     msgId: `seed-${kind}-${bytesToHex(randomBytes(4))}`,
     timestamp,
     text,
     senderName: title,
     transport: 'relay',
-  });
+  }) : null;
 
   const chat: Chat = {
-    id: keys.channelId,
+    id: systemChannelId,
     kind: 'channel',
     title,
     channelHandle: handle,
@@ -83,10 +91,10 @@ function createOfficialChannelBundle(
       ? 'linear-gradient(135deg, #34c77b 0%, #1b9b8e 100%)'
       : 'linear-gradient(135deg, #3390ec 0%, #1c6cc0 100%)',
     avatarUrl: isPublic ? '/images/channel-public.jpg' : '/images/channel-announcement.jpg',
-    channelId: keys.channelId,
-    channelPubKey: keys.publicKey,
-    channelPrivKey: keys.privateKey,
-    isOwner: true,
+    channelId: systemChannelId,
+    channelPubKey: systemPubKey,
+    ...(systemPrivKey ? { channelPrivKey: systemPrivKey } : {}),
+    isOwner: identity.ed25519Public === OFFICIAL_OWNER_PUBKEY,
     pinned: true,
     channelRole: isPublic ? 'broadcast' : 'announcement',
     adminIds: [],
@@ -105,8 +113,8 @@ function createOfficialChannelBundle(
 
   const message: ChatMessage = {
     id: `seed-${kind}-msg-${bytesToHex(randomBytes(4))}`,
-    chatId: keys.channelId,
-    senderId: keys.channelId,
+    chatId: systemChannelId,
+    senderId: systemChannelId,
     senderName: title,
     outgoing: true,
     text,
@@ -114,10 +122,10 @@ function createOfficialChannelBundle(
     status: 'delivered',
     transport: 'relay',
     views: 1,
-    proof: signed.proof,
+    ...(signed ? { proof: signed.proof } : {}),
   };
 
-  return { chat, message, envelopeId: signed.envelope.id };
+  return { chat, message, envelopeId: signed?.envelope.id || `${systemChannelId}-seed` };
 }
 
 export function buildInitialState(
@@ -210,7 +218,7 @@ export function upgradeStateIfNeeded(input: GerehAppState): GerehAppState {
   const applied = new Set(state.migrations || []);
   const rebrand = !applied.has(REBRAND_MIGRATION);
 
-  if (!applied.has('v6-only-two-channels-no-arash')) {
+  if (!applied.has('v6-only-two-channels-no-arash') || !applied.has('v8-fixed-system-channel-owner')) {
     // 1. Remove Arash & Maryam contacts and their simulated peer secrets
     const removedContactIds = new Set(
       state.contacts
@@ -370,12 +378,25 @@ export function upgradeStateIfNeeded(input: GerehAppState): GerehAppState {
       messages['saved-local'] = messages['saved-local'] || [];
     }
 
+    const publicMessageHistory = keptPublic ? (messages[keptPublic.id] || []) : [];
+    const officialMessageHistory = keptOfficial ? (messages[keptOfficial.id] || []) : [];
+    const normalizeOfficial = (chat: Chat, kind: 'public' | 'official'): Chat => {
+      const systemId = kind === 'public' ? OFFICIAL_PUBLIC_ID : OFFICIAL_NEWS_ID;
+      const owner = identity.ed25519Public === OFFICIAL_OWNER_PUBKEY;
+      return { ...chat, id: systemId, channelId: systemId, channelPubKey: OFFICIAL_OWNER_PUBKEY,
+        ...(owner ? { channelPrivKey: identity.ed25519Private } : { channelPrivKey: undefined }),
+        isOwner: owner };
+    };
+    keptPublic = normalizeOfficial(keptPublic, 'public');
+    keptOfficial = normalizeOfficial(keptOfficial, 'official');
+    const remappedMessages: Record<string, ChatMessage[]> = { ...messages,
+      [keptPublic.id]: publicMessageHistory, [keptOfficial.id]: officialMessageHistory };
     state = {
       ...state,
       contacts,
       simPeers,
       chats: [keptPublic, keptOfficial, ...otherChats],
-      messages,
+      messages: remappedMessages,
       seenEnvelopeIds: seen,
     };
 

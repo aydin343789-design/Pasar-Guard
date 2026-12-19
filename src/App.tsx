@@ -34,13 +34,15 @@ import {
   type ModerationEvent,
   type ModerationKind,
 } from './core/cyrusNet';
-import { applyModeration, isOwner, ownerKeySet } from './core/moderation';
+import { applyModeration, isOwner, ownerKeySet, OWNER_PUBKEYS } from './core/moderation';
 import {
   cloudDrainInbox,
   cloudFetchAsset,
   cloudNotifyPush,
   cloudStoreEnvelope,
   cloudUploadAsset,
+  cloudPublishReel,
+  cloudListReels,
   resolveCloud,
 } from './core/cloud';
 import { requestNotificationPermission, setAppBadge, showSystemNotification } from './core/notifications';
@@ -710,7 +712,8 @@ export function App() {
         const adminPubKeys = (chat.adminIds || [])
           .map((id) => current.contacts.find((c) => c.id === id)?.ed25519Public)
           .filter((k): k is string => Boolean(k));
-        const allowAnySigner = chat.channelSettings?.onlyAdminsPost === false;
+        const isOfficialAnnouncements = chat.channelRole === 'announcement' && (chat.channelHandle === 'pasargad_official' || chat.title === 'کانال رسمی پاسارگاد');
+        const allowAnySigner = !isOfficialAnnouncements && chat.channelSettings?.onlyAdminsPost === false;
 
         const res = verifyChannelPost({
           expectedPubKey: chat.channelPubKey,
@@ -1529,7 +1532,8 @@ export function App() {
     }
 
     if (activeChat.kind === 'channel' && activeChat.channelId) {
-      const isOwner = Boolean(activeChat.isOwner && activeChat.channelPrivKey && activeChat.channelPubKey);
+      const isOwner = Boolean(activeChat.isOwner && activeChat.channelPrivKey && activeChat.channelPubKey
+        && (activeChat.channelPubKey === OWNER_PUBKEYS[0] ? identity.ed25519Public === OWNER_PUBKEYS[0] : true));
       const isAdmin = Boolean(activeChat.adminIds?.includes(identity.id));
       const isOpen = activeChat.channelSettings?.onlyAdminsPost === false;
       if (!isOwner && !isAdmin && !isOpen) return;
@@ -1603,7 +1607,8 @@ export function App() {
     stateRef.current = nextState;
     setState(nextState);
 
-    const isOwner = Boolean(chat.isOwner && chat.channelPrivKey && chat.channelPubKey);
+    const isOwner = Boolean(chat.isOwner && chat.channelPrivKey && chat.channelPubKey
+      && (chat.channelPubKey === OWNER_PUBKEYS[0] ? identity.ed25519Public === OWNER_PUBKEYS[0] : true));
     const signerPub = isOwner ? chat.channelPubKey! : identity.ed25519Public;
     const signerPriv = isOwner ? chat.channelPrivKey! : identity.ed25519Private;
     const localOnly = Boolean(cur.settings.meshOnly || !cur.transport.online || !navigator.onLine);
@@ -2044,10 +2049,25 @@ export function App() {
       const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
       if (cur?.identity && url && cur.settings.cloudUploadReels !== false && navigator.onLine) {
         const asset = await mesh.storage.get(post.asset.id).catch(() => undefined);
-        if (asset) void cloudUploadAsset(url, cur.identity, post.asset, asset, post.mime).catch(() => {});
+        if (asset) {
+          const uploaded = await cloudUploadAsset(url, cur.identity, post.asset, asset, post.mime).catch(() => false);
+          if (uploaded) await cloudPublishReel(url, cur.identity, record, item).catch(() => false);
+        }
       }
     }
   };
+
+
+  useEffect(() => {
+    if (section !== 'cyrus' || !state?.identity || !navigator.onLine) return;
+    const { url } = resolveCloud(state.settings || { cloudUrl: '', vapidKey: '' });
+    if (!url) return;
+    let cancelled = false;
+    void cloudListReels(url, 50).then((records) => {
+      if (!cancelled && records.length) setCyrusRecords((prev) => mergeCyrusRecords(prev, records));
+    });
+    return () => { cancelled = true; };
+  }, [section, relayStatus.connected, state?.settings?.cloudUrl]);
 
   return (
     <div

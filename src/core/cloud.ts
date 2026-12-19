@@ -20,6 +20,7 @@ import {
   utf8ToBytes,
 } from './encoding';
 import { encryptedAssetSize, CYRUS_MEDIA_PIECE } from './cyrusNet';
+import { readCyrusRecord, type CyrusRecord } from './cyrus';
 import type { MeshItem } from './meshStorage';
 import type { AppSettings, LargeMediaReference, LocalIdentity } from './types';
 
@@ -172,6 +173,33 @@ export async function cloudUploadAsset(url: string, identity: LocalIdentity, ref
     if (batch.includes(false)) return false;
   }
   return true;
+}
+
+
+/** Publish the signed reel wire into the public D1 index after its blob is cached. */
+export async function cloudPublishReel(url: string, identity: LocalIdentity, record: CyrusRecord, item: MeshItem) {
+  if (record.event.type !== 'post' || record.event.format !== 'reel') return false;
+  const wire = await item.body.text().catch(() => '');
+  const res = await call(url, '/api/v1/reels', {
+    ...auth(identity), id: record.event.id, blobId: record.event.asset.id,
+    mime: record.event.mime, caption: record.event.caption, wire,
+  }, 10_000);
+  return Boolean(res?.ok);
+}
+
+/** Load and cryptographically validate public reel records from the D1 index. */
+export async function cloudListReels(url: string, limit = 30): Promise<CyrusRecord[]> {
+  const res = await call(url, `/api/v1/reels?limit=${Math.min(50, Math.max(1, limit))}`, null, 10_000, 'GET');
+  if (!res?.ok) return [];
+  try {
+    const data = await res.json() as { reels?: Array<{ id?: string; wire?: string }> };
+    const records = await Promise.all((data.reels || []).map(async (row) => {
+      if (!row.wire || !row.id) return null;
+      return readCyrusRecord({ id: row.id, kind: 'social', bytes: row.wire.length,
+        expiresAt: Date.now() + CYRUS_MEDIA_PIECE, body: new Blob([row.wire], { type: 'application/json' }) });
+    }));
+    return records.filter((record): record is CyrusRecord => Boolean(record));
+  } catch { return []; }
 }
 
 /** Download a cached reel from the worker. Returns null when it is not cached. */
