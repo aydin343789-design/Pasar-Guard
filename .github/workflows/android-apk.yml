@@ -80,8 +80,8 @@ jobs:
 
       - name: Apply Pasargad and TheFeed Android integration
         run: |
-          ./scripts-prepare-android.sh
-          ./scripts-install-thefeed-android.sh
+          bash ./scripts-prepare-android.sh
+          bash ./scripts-install-thefeed-android.sh
 
       - name: Build debug APK
         working-directory: android
