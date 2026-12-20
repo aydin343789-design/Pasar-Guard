@@ -3,23 +3,26 @@ name: Build and Release Signed Pasargad APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, feature/thefeed-messenger-integration]
     paths:
       - 'src/**'
+      - 'android-native/**'
       - 'public/**'
       - 'index.html'
       - 'package.json'
       - 'package-lock.json'
       - 'capacitor.config.ts'
       - 'scripts-prepare-android.sh'
+      - 'scripts-install-thefeed-android.sh'
+      - 'scripts-build-thefeed-aar.sh'
       - '.github/workflows/android-apk.yml'
 
 permissions:
   contents: write
 
-# Every release rebuild includes the latest client fixes and update notice.
 env:
   CI: true
+  ANDROID_VERSION_CODE: ${{ github.run_number }}
 
 jobs:
   build:
@@ -40,13 +43,19 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+
+      - name: Set up Android SDK and NDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018'
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Type check
         run: npx tsc --noEmit
@@ -59,17 +68,22 @@ jobs:
       - name: Generate Android project
         run: npx cap add android
 
+      - name: Build pinned TheFeed Android library
+        run: ./scripts-build-thefeed-aar.sh
+
       - name: Sync Capacitor assets
         run: npx cap sync android
 
-      - name: Apply Pasargad Android icon and permissions
-        run: ./scripts-prepare-android.sh
+      - name: Apply Pasargad and TheFeed Android integration
+        run: |
+          ./scripts-prepare-android.sh
+          ./scripts-install-thefeed-android.sh
 
       - name: Build debug APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug
 
-      - name: Sign APK with supplied release keystore
+      - name: Sign APK with existing Pasargad release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -87,11 +101,8 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           chmod 600 "$KEYSTORE_PATH"
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$APKSIGNER" sign \
-            --ks "$KEYSTORE_PATH" \
-            --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-            --key-pass env:ANDROID_KEY_PASSWORD \
+          "$APKSIGNER" sign --ks "$KEYSTORE_PATH" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
             --out android/app/build/outputs/apk/debug/pasargad-release.apk \
             android/app/build/outputs/apk/debug/app-debug.apk
           "$APKSIGNER" verify --verbose android/app/build/outputs/apk/debug/pasargad-release.apk
@@ -100,7 +111,7 @@ jobs:
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Pasargad-signed-release-apk
+          name: Pasargad-TheFeed-signed-release-apk
           path: android/app/build/outputs/apk/debug/pasargad-release.apk
           if-no-files-found: error
           retention-days: 30
