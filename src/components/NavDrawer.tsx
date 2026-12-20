@@ -1,7 +1,7 @@
 import React from 'react';
 import {
   Copy,
-  KeyRound,
+  KeyRound,\n  BookOpen,\n  MessageCircle,
   Lock,
   Megaphone,
   Moon,
@@ -29,7 +29,7 @@ interface NavDrawerProps {
   onOpenAddContact: () => void;
   onOpenCreateGroup: () => void;
   onOpenCreateChannel: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings: () => void;\n  onOpenTheFeed: () => void;\n  onOpenHelp: () => void;
   onLockNow: () => void;
 }
 
