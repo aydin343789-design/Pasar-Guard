@@ -33,4 +33,20 @@ PY
 # Capacitor creates a default drawable-v24 foreground vector during `cap add`.
 # Remove it so the repository's Pasargad foreground bitmap is used by adaptive icons.
 rm -f "$RES/drawable-v24/ic_launcher_foreground.xml"
-echo "Pasargad launcher icons and Android permissions are ready."
+python - "$ROOT/android/app/build.gradle" "${ANDROID_VERSION_CODE:-17}" <<'PY'
+from pathlib import Path
+import re, sys
+p=Path(sys.argv[1])
+s=p.read_text()
+code=int(sys.argv[2])
+if code < 1:
+    raise SystemExit('ANDROID_VERSION_CODE must be positive')
+s, n = re.subn(r'versionCode\\s+\\d+', f'versionCode {code}', s, count=1)
+if n != 1:
+    raise SystemExit('Could not locate generated Android versionCode')
+s, n = re.subn(r'versionName\\s+"[^"]+"', f'versionName "1.0.{code}"', s, count=1)
+if n != 1:
+    raise SystemExit('Could not locate generated Android versionName')
+p.write_text(s)
+PY
+echo "Pasargad launcher icons, permissions and update version $ANDROID_VERSION_CODE are ready."
