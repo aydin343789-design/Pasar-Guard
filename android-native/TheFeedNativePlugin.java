@@ -7,7 +7,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
+import java.io.InputStream;\nimport java.io.File;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -31,11 +31,11 @@ public class TheFeedNativePlugin extends Plugin {
                     active = server;
                     if (active == null) {
                         active = Mobile.newAndroidServer(
-                            getContext().getFilesDir().toPath().resolve("thefeed-messenger").toString(), 0);
+                            new File(getContext().getFilesDir(), "thefeed-messenger").getAbsolutePath(), 0);
                         server = active;
                     }
                 }
-                call.resolve(new JSObject().put("ready", true).put("port", active.getPort()));
+                call.resolve(new JSObject().put("ready", true).put("port", active.port()));
             } catch (Throwable e) {
                 call.reject("TheFeed engine failed to start", e);
             }
@@ -61,7 +61,7 @@ public class TheFeedNativePlugin extends Plugin {
                 c.setRequestMethod(method);
                 c.setConnectTimeout(12000);
                 c.setReadTimeout(25000);
-                String raw = "thefeed:" + active.getPassword();
+                String raw = "thefeed:" + active.password();
                 c.setRequestProperty("Authorization", "Basic " +
                     Base64.encodeToString(raw.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP));
                 c.setRequestProperty("Accept", "application/json");
