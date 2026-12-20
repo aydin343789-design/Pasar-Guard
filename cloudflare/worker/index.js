@@ -36,6 +36,7 @@ const CONNECT_ID = /^[a-z0-9][a-z0-9_-]{3,63}$/i;
 const CONNECT_POST_ID = /^[A-Za-z0-9:_-]{1,160}$/;
 const CONNECT_SYNC_LOCK_MS = 30 * 1000;
 const CONNECT_MAX_POSTS = 100;
+const CONNECT_DIRECT_FALLBACK = true;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -282,7 +283,8 @@ function connectPost(row) {
   return { id: row.id, channelId: row.channel_id, externalId: row.external_id, text: row.text, caption: row.caption, publishedAt: row.published, media };
 }
 async function handleConnectStatus(env) {
-  return json({ ok: true, status: { enabled: Boolean(env.CONNECT_INGEST_URL && env.CONNECT_INGEST_TOKEN), source: env.CONNECT_INGEST_URL ? 'configured-ingest' : 'not-configured' } });
+  const configured = Boolean(env.CONNECT_INGEST_URL && env.CONNECT_INGEST_TOKEN);
+  return json({ ok: true, status: { enabled: configured || CONNECT_DIRECT_FALLBACK, source: configured ? 'configured-ingest' : 'telegram-public-fallback' } });
 }
 async function handleConnectChannels(url, env) {
   const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 50)));
@@ -306,17 +308,47 @@ async function handleConnectPosts(url, env, channelId) {
   const rows = before > 0 ? await env.DB.prepare(query).bind(channelId, before, limit).all() : await env.DB.prepare(query).bind(channelId, limit).all(); const result = rows.results || [];
   return json({ ok: true, posts: result.map(connectPost), nextBefore: result.length === limit ? result[result.length - 1].published : undefined });
 }
+
+function stripTelegramHtml(value) {
+  return String(value || '').replace(/<br\s*\/?>(?=.)/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').trim();
+}
+
+async function fetchTelegramPublicFallback(username) {
+  const response = await fetch(`https://t.me/s/${encodeURIComponent(username)}`, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PasargadRelay/1.0)' } });
+  if (!response.ok) throw new Error(`telegram_http_${response.status}`);
+  const html = await response.text();
+  const titleMatch = /<meta\s+property="og:title"\s+content="([^"]*)"/i.exec(html);
+  const title = titleMatch ? stripTelegramHtml(titleMatch[1]) : `@${username}`;
+  const posts = [];
+  for (const block of html.split('data-post="').slice(1).slice(-CONNECT_MAX_POSTS)) {
+    const ref = /^([^"]+)"/.exec(block)?.[1];
+    if (!ref) continue;
+    const externalId = ref.split('/').pop();
+    if (!externalId) continue;
+    const textMatch = /<div class="tgme_widget_message_text[^>]*>([\s\S]*?)<\/div>/i.exec(block);
+    const text = stripTelegramHtml(textMatch?.[1] || '');
+    const media = [];
+    const photo = /background-image:url\('([^']+)'\)/i.exec(block)?.[1];
+    if (photo) media.push({ kind: 'photo', url: photo });
+    const time = /<time[^>]+datetime="([^"]+)"/i.exec(block)?.[1];
+    const publishedAt = time ? Date.parse(time) : Date.now();
+    if (text || media.length) posts.push({ id: externalId, text: text.slice(0, 12000), caption: '', publishedAt: Number.isFinite(publishedAt) ? publishedAt : Date.now(), media });
+  }
+  return { title, posts };
+}
+
 async function handleConnectSync(request, env, channelId) {
   if (!/^tg_[a-z0-9][a-z0-9_-]{3,63}$/i.test(channelId)) return json({ error: 'bad_channel' }, 400);
   const body = await readJson(request); if (!body || !(await authenticate(body))) return json({ error: 'unauthorized' }, 401);
-  if (!env.CONNECT_INGEST_URL || !env.CONNECT_INGEST_TOKEN) return json({ error: 'connect_not_configured', message: 'منبع دریافت Connect در Cloudflare تنظیم نشده است.' }, 503);
   const channel = await env.DB.prepare('SELECT * FROM connect_channels WHERE id = ?').bind(channelId).first(); if (!channel) return json({ error: 'not_found' }, 404);
   const now = Date.now(); const lock = await env.DB.prepare('SELECT locked_until FROM connect_sync_locks WHERE channel_id = ?').bind(channelId).first();
   if (lock?.locked_until > now) return json({ error: 'sync_busy', message: 'همگام‌سازی این کانال در حال انجام است.' }, 429);
   await env.DB.prepare('INSERT OR REPLACE INTO connect_sync_locks (channel_id, locked_until) VALUES (?, ?)').bind(channelId, now + CONNECT_SYNC_LOCK_MS).run();
   try {
-    const response = await fetch(env.CONNECT_INGEST_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.CONNECT_INGEST_TOKEN}` }, body: JSON.stringify({ channel: channel.username, limit: CONNECT_MAX_POSTS }), signal: AbortSignal.timeout(12000) });
-    if (!response.ok) throw new Error(`ingest_http_${response.status}`); const payload = await response.json(); const items = Array.isArray(payload?.posts) ? payload.posts.slice(0, CONNECT_MAX_POSTS) : []; let imported = 0;
+    const payload = env.CONNECT_INGEST_URL && env.CONNECT_INGEST_TOKEN
+      ? await (async () => { const response = await fetch(env.CONNECT_INGEST_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.CONNECT_INGEST_TOKEN}` }, body: JSON.stringify({ channel: channel.username, limit: CONNECT_MAX_POSTS }), signal: AbortSignal.timeout(12000) }); if (!response.ok) throw new Error(`ingest_http_${response.status}`); return response.json(); })()
+      : await fetchTelegramPublicFallback(channel.username);
+    const items = Array.isArray(payload?.posts) ? payload.posts.slice(0, CONNECT_MAX_POSTS) : []; let imported = 0;
     for (const item of items) { const externalId = String(item?.id || '').slice(0, 160); if (!CONNECT_POST_ID.test(externalId)) continue; const published = Number.isSafeInteger(item?.publishedAt) ? item.publishedAt : now; await env.DB.prepare('INSERT OR REPLACE INTO connect_posts (id, channel_id, external_id, text, caption, published, media_json, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(await sha256Hex(`${channelId}:${externalId}`), channelId, externalId, String(item?.text || '').slice(0, 12000), String(item?.caption || '').slice(0, 4000), published, JSON.stringify(validConnectMedia(item?.media)), now).run(); imported += 1; }
     await env.DB.prepare('UPDATE connect_channels SET last_sync = ?, last_error = NULL, status = \'active\', post_count = (SELECT COUNT(*) FROM connect_posts WHERE channel_id = ?), updated = ? WHERE id = ?').bind(now, channelId, now, channelId).run(); return json({ ok: true, imported });
   } catch (error) { await env.DB.prepare('UPDATE connect_channels SET status = \'error\', last_error = ?, updated = ? WHERE id = ?').bind(String(error?.message || error).slice(0, 240), now, channelId).run(); return json({ error: 'connect_sync_failed', message: 'دریافت از منبع Connect انجام نشد.' }, 502); }

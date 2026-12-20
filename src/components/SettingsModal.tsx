@@ -10,6 +10,7 @@ import {
   Moon,
   Palette,
   RefreshCw,
+  Send,
   Shield,
   ShieldAlert,
   ShieldBan,
@@ -25,6 +26,7 @@ import type { CyrusReport, ModerationKind } from '../core/cyrusNet';
 import type { ModerationState } from '../core/moderation';
 import { enableWebPush, cloudHealth, disableWebPush, pushSupported, resolveCloud } from '../core/cloud';
 import { requestNotificationPermission } from '../core/notifications';
+import { sendBotMessage } from '../core/bots';
 import { BrandArtwork } from './Brand';
 
 interface SettingsModalProps {
@@ -54,7 +56,7 @@ interface SettingsModalProps {
   onNotify: (message: string) => void;
 }
 
-type SettingsTab = 'general' | 'privacy' | 'notifications' | 'cyrus' | 'data';
+type SettingsTab = 'general' | 'privacy' | 'notifications' | 'bots' | 'cyrus' | 'data';
 
 function shortKey(pub: string) {
   return pub.length > 12 ? `${pub.slice(0, 6)}…${pub.slice(-4)}` : pub;
@@ -101,6 +103,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [pushBusy, setPushBusy] = useState(false);
   const [pushMsg, setPushMsg] = useState('');
   const [cloudMsg, setCloudMsg] = useState('');
+  const [botMsg, setBotMsg] = useState('');
+  const [botBusy, setBotBusy] = useState(false);
   const importRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
@@ -176,11 +180,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-5 gap-1 p-1.5 mx-4 mt-3 rounded-2xl" style={{ backgroundColor: 'var(--tg-search-bg)' }}>
+        <div className="grid grid-cols-6 gap-1 p-1.5 mx-4 mt-3 rounded-2xl" style={{ backgroundColor: 'var(--tg-search-bg)' }}>
           {[
             { id: 'general' as const, label: 'عمومی', icon: Palette },
             { id: 'privacy' as const, label: 'حریم خصوصی', icon: Shield },
             { id: 'notifications' as const, label: 'اعلان‌ها', icon: Bell },
+            { id: 'bots' as const, label: 'ربات‌ها', icon: Send },
             { id: 'cyrus' as const, label: 'کورش', icon: ShieldAlert },
             { id: 'data' as const, label: 'داده', icon: Database },
           ].map((item) => {
@@ -489,6 +494,74 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 <Bell size={14} className="shrink-0 mt-0.5" style={{ color: 'var(--tg-accent)' }} />
                 <span>اعلان‌های درون‌برنامه‌ای روی همین دستگاه تولید می‌شوند. در صورت فعال‌سازی رله ابری، فقط یک پیام خالی «پیام جدید» بدون هیچ متن یا نامی ارسال می‌شود.</span>
+              </div>
+            </>
+          )}
+
+          {tab === 'bots' && (
+            <>
+              <Section title="ارسال چندسکویی با ربات شخصی">
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
+                  token فقط داخل state رمزگذاری‌شدهٔ vault همین دستگاه ذخیره می‌شود و در Git، APK یا log قرار نمی‌گیرد. bridge نیز token را نگه‌داری نمی‌کند.
+                </p>
+                <input
+                  value={settings.bridgeUrl || ''}
+                  onChange={(e) => onUpdateSettings({ bridgeUrl: e.target.value.trim() })}
+                  placeholder="https://bridge.example.com"
+                  dir="ltr"
+                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
+                  style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+                />
+                <select
+                  value={settings.botPlatform || 'telegram'}
+                  onChange={(e) => onUpdateSettings({ botPlatform: e.target.value as 'telegram' | 'bale' | 'rubika' })}
+                  dir="ltr"
+                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
+                  style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+                >
+                  <option value="telegram">Telegram</option>
+                  <option value="bale">Bale</option>
+                  <option value="rubika">Rubika</option>
+                </select>
+                <input
+                  type="password"
+                  value={settings.botToken || ''}
+                  onChange={(e) => onUpdateSettings({ botToken: e.target.value })}
+                  placeholder="توکن ربات را اینجا وارد کنید"
+                  dir="ltr"
+                  autoComplete="off"
+                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
+                  style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+                />
+                <input
+                  value={settings.botChatId || ''}
+                  onChange={(e) => onUpdateSettings({ botChatId: e.target.value.trim() })}
+                  placeholder="Chat ID یا شناسهٔ مقصد"
+                  dir="ltr"
+                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
+                  style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+                />
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={botBusy}
+                    onClick={() => {
+                      setBotBusy(true); setBotMsg('در حال ارسال آزمایشی…');
+                      void sendBotMessage(settings, 'پیام آزمایشی پاسارگاد').then((result) => {
+                        setBotMsg(result.ok ? 'پیام آزمایشی ارسال شد.' : (result.error || 'ارسال انجام نشد.'));
+                      }).finally(() => setBotBusy(false));
+                    }}
+                    className="flex-1 py-2 rounded-xl text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                    style={{ backgroundColor: 'var(--tg-accent)' }}
+                  ><Send size={14} /> {botBusy ? 'در حال ارسال…' : 'تست ارسال'}</button>
+                  <button type="button" onClick={() => { onUpdateSettings({ botToken: '', botChatId: '' }); setBotMsg('اطلاعات ربات از vault حذف شد.'); }}
+                    className="px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer"
+                    style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-danger)' }}>حذف token</button>
+                </div>
+                {botMsg && <p className="text-[11px]" role="status" style={{ color: 'var(--tg-accent)' }}>{botMsg}</p>}
+              </Section>
+              <div className="p-3 rounded-2xl text-[11px] leading-relaxed" style={{ backgroundColor: 'var(--tg-code-bg)', color: 'var(--tg-text-secondary)' }}>
+                ارسال خودکار بین سکوها پیش‌فرض خاموش است؛ هر ارسال باید با انتخاب و اقدام صریح کاربر انجام شود.
               </div>
             </>
           )}

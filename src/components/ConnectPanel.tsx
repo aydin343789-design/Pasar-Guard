@@ -5,7 +5,7 @@ import { resolveCloud } from '../core/cloud';
 import type { AppSettings, LocalIdentity } from '../core/types';
 
 export function ConnectPanel({ identity, settings, notify }: { identity: LocalIdentity; settings: AppSettings; notify: (message: string) => void }) {
-  const cloud = resolveCloud(settings).url;
+  const cloud = resolveCloud(settings).url || 'https://pasargad-relay.aydin34378.workers.dev';
   const [status, setStatus] = useState<ConnectStatus | null>(null);
   const [channels, setChannels] = useState<ConnectChannel[]>([]);
   const [posts, setPosts] = useState<Record<string, ConnectPost[]>>({});

@@ -36,6 +36,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   archiveKeepMedia: true,
   acceptNewChats: true,
   meshForward: true,
+  cloudUrl: 'https://pasargad-relay.aydin34378.workers.dev',
+  botPlatform: 'telegram',
 };
 
 const CURRENT_MIGRATIONS = [

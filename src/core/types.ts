@@ -242,6 +242,10 @@ export interface AppSettings {
   cloudUrl?: string; // optional Cloudflare Worker relay (offline inbox + web push + reel cache)
   vapidKey?: string; // VAPID public key of the worker push service
   cloudUploadReels?: boolean; // cache my reels on the worker so they stay available
+  bridgeUrl?: string; // optional self-hosted bridge for bot sending
+  botPlatform?: 'telegram' | 'bale' | 'rubika';
+  botToken?: string; // encrypted inside the vault; never bundled in the APK
+  botChatId?: string;
   artwork?: { logo?: string; wallpaper?: string };
 }
 
