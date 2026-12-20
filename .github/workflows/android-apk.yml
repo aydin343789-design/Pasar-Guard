@@ -17,6 +17,10 @@ on:
       - 'scripts-build-thefeed-aar.sh'
       - '.github/workflows/android-apk.yml'
 
+concurrency:
+  group: pasargad-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
