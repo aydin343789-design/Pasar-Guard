@@ -140,6 +140,9 @@ export const NavDrawer: React.FC<NavDrawerProps> = ({
 
           <div className="my-2 border-t" style={{ borderColor: 'var(--tg-border)' }} />
 
+          <DrawerRow icon={<MessageCircle size={19} />} label="پیام‌رسان TheFeed" onClick={() => run(onOpenTheFeed)} />
+          <DrawerRow icon={<BookOpen size={19} />} label="راهنما و آموزش برنامه" onClick={() => run(onOpenHelp)} />
+
           <DrawerRow
             icon={<Settings size={19} />}
             label="تنظیمات"
