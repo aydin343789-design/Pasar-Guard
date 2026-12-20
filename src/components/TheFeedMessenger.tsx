@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Copy, KeyRound, MessageCircle, Plus, RefreshCw, Send, ShieldCheck, UserRoundPlus, X } from 'lucide-react';
+import { Copy, KeyRound, MessageCircle, RefreshCw, Send, ShieldCheck, UserRoundPlus, X } from 'lucide-react';
 import { theFeedNative } from '../core/thefeedNative';
 import type { TheFeedChatClient, TheFeedContact, TheFeedMessages, TheFeedThread } from '../core/thefeedChat';
 
