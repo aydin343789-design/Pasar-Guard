@@ -8,25 +8,33 @@ WebSite: https://github.com/aydin343789-design/Pasar-Guard
 SourceCode: https://github.com/aydin343789-design/Pasar-Guard
 IssueTracker: https://github.com/aydin343789-design/Pasar-Guard/issues
 Changelog: https://github.com/aydin343789-design/Pasar-Guard/releases
-Summary: Private Persian messenger with channels and local mesh
+Summary: Private Persian messenger with channels, groups and encrypted storage
 Description: |
   Pasargad is a Persian privacy-focused messenger with encrypted local storage,
-  groups, signed channels, public Telegram channel media, offline relay and
-  local mesh transfer.
+  groups, signed channels, public Telegram channel media, optional cloud relay
+  and local network transfer.
+
+  The app does not require a proprietary account or Google Play Services.
+  Some features use public network services and require internet access.
+  Review the privacy and network settings before use.
+AntiFeatures:
+  - NonFreeNet
 RepoType: git
 Repo: https://github.com/aydin343789-design/Pasar-Guard.git
 Builds:
-  - versionName: '1.0.0'
-    versionCode: 49
-    commit: 8373eeca161c8e3bf8ed74eb81c00f73b08dc00c
-    output: android/app/build/outputs/apk/debug/app-debug.apk
-    build: |
-      npm install --ignore-scripts --no-audit --no-fund
+  - versionName: '1.0'
+    versionCode: 1
+    commit: f4176369b3b220f446061ca3af1b94c202215082
+    sudo:
+      - apt-get update
+      - apt-get install -y nodejs npm
+    init: |
+      export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+      npm ci --no-audit --no-fund
       npm run build
       npx cap add android
       npx cap sync android
       ./scripts-prepare-android.sh
-      cd android && ./gradlew assembleDebug
-    ndk: 27.2.12479018
-    antifeatures:
-      - NonFreeNet
+    subdir: android
+    gradle: yes
+    output: app/build/outputs/apk/release/app-release-unsigned.apk
