@@ -19,7 +19,7 @@ let clientPromise: Promise<TheFeedChatClient> | null = null;
 async function createClient(): Promise<TheFeedChatClient> {
   if (!clientPromise) {
     clientPromise = Native.start().then(() => {
-      const request: TheFeedRequest = async <T>(path, options) => {
+      const request: TheFeedRequest = async <T>(path: string, options?: { method?: 'GET' | 'POST'; body?: unknown; signal?: AbortSignal }) => {
         const response = await Native.request({
           path,
           method: options?.method ?? 'GET',
