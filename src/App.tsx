@@ -118,7 +118,9 @@ import { Sidebar } from './components/Sidebar';
 import { BrandLogo, brandAsset, PASARGAD_WALLPAPER } from './components/Brand';
 import { MeshPanel } from './components/MeshPanel';
 import { CyrusHome } from './components/CyrusHome';
-import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';\nimport { TheFeedMessenger } from './components/TheFeedMessenger';\nimport { HelpCenter } from './components/HelpCenter';
+import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
+import { TheFeedMessenger } from './components/TheFeedMessenger';
+import { HelpCenter } from './components/HelpCenter';
 
 const RELAY_PREFIX = 'gereh/v2';
 const APP_RELEASE_NUMBER = Number(import.meta.env.VITE_RELEASE_NUMBER || 16);
@@ -332,7 +334,9 @@ export function App() {
   const cyrusRecordsRef = useRef(cyrusRecords);
   cyrusRecordsRef.current = cyrusRecords;
   const [assetVersion, setAssetVersion] = useState(0);
-  const [drawerOpen, setDrawerOpen] = useState(false);\n  const [theFeedOpen, setTheFeedOpen] = useState(false);\n  const [helpOpen, setHelpOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [theFeedOpen, setTheFeedOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
   const [identityOpen, setIdentityOpen] = useState(false);
   const [addContactOpen, setAddContactOpen] = useState(false);
@@ -1942,8 +1946,10 @@ export function App() {
     publishShortLink(meta.code, meta.payload);
     const inviteText =
       target.kind === 'group'
-        ? `دعوت به گروه «${target.title}»\n${meta.linkUrl}`
-        : `دعوت به کانال «${target.title}»\n${meta.linkUrl}`;
+        ? `دعوت به گروه «${target.title}»
+${meta.linkUrl}`
+        : `دعوت به کانال «${target.title}»
+${meta.linkUrl}`;
 
     let chats = [...cur.chats];
     let contacts = [...cur.contacts];
@@ -2520,7 +2526,9 @@ export function App() {
         }}
         onOpenCreateGroup={() => setCreateMode('group')}
         onOpenCreateChannel={() => setCreateMode('channel')}
-        onOpenSettings={() => setSettingsOpen(true)}\n        onOpenTheFeed={() => setTheFeedOpen(true)}\n        onOpenHelp={() => setHelpOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenTheFeed={() => setTheFeedOpen(true)}
+        onOpenHelp={() => setHelpOpen(true)}
         onLockNow={() => {
           passcodeRef.current = undefined;
           setLocked(true);
