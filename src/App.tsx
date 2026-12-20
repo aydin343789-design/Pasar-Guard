@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Film, MessageCircle, Network, Settings, Users } from 'lucide-react';
+import { Film, MessageCircle, Network, Radio, Settings, Users } from 'lucide-react';
 import {
   createChannelKeyPair,
   createSenderKey,
@@ -119,6 +119,7 @@ import { BrandLogo, brandAsset, PASARGAD_WALLPAPER } from './components/Brand';
 import { MeshPanel } from './components/MeshPanel';
 import { CyrusHome } from './components/CyrusHome';
 import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
+import { ConnectPanel } from './components/ConnectPanel';
 
 const RELAY_PREFIX = 'gereh/v2';
 const APP_RELEASE_NUMBER = Number(import.meta.env.VITE_RELEASE_NUMBER || 16);
@@ -320,7 +321,7 @@ export function App() {
   const activeChatIdRef = useRef<string | null>(null);
   activeChatIdRef.current = activeChatId;
   const [mobileShowChat, setMobileShowChat] = useState(false);
-  const [section, setSection] = useState<'chats' | 'cyrus'>(() => window.location.hash.startsWith('#cyrus') ? 'cyrus' : 'chats');
+  const [section, setSection] = useState<'chats' | 'cyrus' | 'connect'>(() => window.location.hash.startsWith('#connect') ? 'connect' : window.location.hash.startsWith('#cyrus') ? 'cyrus' : 'chats');
   const [cyrusTarget, setCyrusTarget] = useState(() => window.location.hash.match(/^#cyrus\/([a-f0-9]{24})$/)?.[1]);
   const [mesh, setMesh] = useState<LanMesh | null>(null);
   const [meshStatus, setMeshStatus] = useState<MeshSnapshot>(EMPTY_MESH);
@@ -2106,13 +2107,13 @@ export function App() {
     ? buildShortWebLink(myShortCode) : buildCompactWebLink(myCompactCard);
   const connectedMesh = meshStatus.peers.filter((peer) => peer.state === 'connected').length;
   const displayTransport = { ...state.transport, online: state.transport.online && browserOnline && !state.settings.meshOnly };
-  const navigate = (target: 'chats' | 'cyrus') => {
+  const navigate = (target: 'chats' | 'cyrus' | 'connect') => {
     setSection(target);
     setContactsOpen(false);
     setSettingsOpen(false);
     if (target === 'chats') { setMobileShowChat(false); setCyrusTarget(undefined); }
     const url = new URL(window.location.href);
-    url.hash = target === 'cyrus' ? 'cyrus' : '';
+    url.hash = target === 'cyrus' ? 'cyrus' : target === 'connect' ? 'connect' : '';
     window.history.replaceState(null, '', url);
   };
   const updateCyrus = (patch: Partial<CyrusSettings>) => setState((prev) => prev ? { ...prev, cyrus: { ...(prev.cyrus || EMPTY_CYRUS), ...patch } } : prev);
@@ -2190,14 +2191,15 @@ export function App() {
         </button>
         <nav className="pas-desktop-nav" aria-label="بخش‌های پاسارگاد">
           <button type="button" className={section === 'chats' ? 'is-active' : ''} onClick={() => navigate('chats')}><MessageCircle size={17} /> گفتگوها</button>
-          <button type="button" className={section === 'cyrus' ? 'is-active' : ''} onClick={() => navigate('cyrus')}><Film size={17} /> کورش بزرگ</button>
+              <button type="button" className={section === 'cyrus' ? 'is-active' : ''} onClick={() => navigate('cyrus')}><Film size={17} /> کورش بزرگ</button>
+              <button type="button" className={section === 'connect' ? 'is-active' : ''} onClick={() => navigate('connect')}><Radio size={17} /> Connect</button>
         </nav>
         <div className="pas-top-actions">
           <button type="button" className="pas-mesh-button" onClick={() => setMeshOpen(true)} aria-label="شبکه مش"><Network size={17} /><span>شبکهٔ مش</span><i className={`pas-live-dot ${connectedMesh ? 'is-live' : ''}`} /></button>
           <button type="button" className="pas-me" aria-label="پروفایل و لینک دعوت" onClick={() => setIdentityOpen(true)}>{identity.avatarUrl ? <img src={identity.avatarUrl} alt="" /> : <span>{identity.displayName.slice(0, 1)}</span>}</button>
         </div>
       </header>
-      {section === 'cyrus' ? (
+      {section === 'connect' ? <ConnectPanel identity={identity} settings={state.settings} notify={notify} /> : section === 'cyrus' ? (
         <CyrusHome identity={identity} library={state.cyrus || EMPTY_CYRUS} records={cyrusRecords} mesh={mesh}
           netRef={netRef} relayLive={relayStatus.connected} blocked={state.blocked || []}
           moderation={state.moderation} owner={moderator} onBlock={cyrusBlock} onReport={cyrusReport}
@@ -2233,7 +2235,7 @@ export function App() {
 
       {/* Telegram-style mobile bottom navigation */}
       </div>}
-      {(!mobileShowChat || section === 'cyrus') && (
+      {(!mobileShowChat || section === 'cyrus' || section === 'connect') && (
         <nav
           className="md:hidden fixed bottom-0 inset-x-0 z-30 flex items-center justify-around border-t backdrop-blur-sm"
           style={{
@@ -2265,6 +2267,13 @@ export function App() {
               active: section === 'cyrus' && !contactsOpen && !settingsOpen,
               icon: <Film size={21} strokeWidth={1.9} />,
               onClick: () => navigate('cyrus'),
+            },
+            {
+              id: 'connect',
+              label: 'Connect',
+              active: section === 'connect' && !contactsOpen && !settingsOpen,
+              icon: <Radio size={21} strokeWidth={1.9} />,
+              onClick: () => navigate('connect'),
             },
             {
               id: 'settings',

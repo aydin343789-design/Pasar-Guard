@@ -13,7 +13,7 @@
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0-connect';
 const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
 const AUTH_WINDOW_MS = 10 * 60 * 1000;
 const MAX_WIRE = 400 * 1024;
@@ -32,6 +32,10 @@ const BLOB_ID = /^[a-f0-9]{64}$/;
 const CHANNEL_ID = /^[A-Za-z0-9_-]{1,96}$/;
 const MAX_REEL_WIRE = 240 * 1024;
 const MAX_CHANNEL_WIRE = 240 * 1024;
+const CONNECT_ID = /^[a-z0-9][a-z0-9_-]{3,63}$/i;
+const CONNECT_POST_ID = /^[A-Za-z0-9:_-]{1,160}$/;
+const CONNECT_SYNC_LOCK_MS = 30 * 1000;
+const CONNECT_MAX_POSTS = 100;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -263,6 +267,62 @@ async function handleChannelMessagePublish(request, env, channelId) {
   return json({ ok: true, id });
 }
 
+function connectChannelId(username) { return `tg_${username.toLowerCase()}`; }
+function validConnectMedia(value) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 8).map((item) => ({
+    kind: ['photo', 'video', 'file'].includes(item?.kind) ? item.kind : 'file',
+    url: typeof item?.url === 'string' && item.url.startsWith('https://') ? item.url.slice(0, 2048) : undefined,
+    name: String(item?.name || '').slice(0, 160), mime: String(item?.mime || '').slice(0, 96),
+    size: Number.isSafeInteger(item?.size) ? item.size : undefined,
+  }));
+}
+function connectPost(row) {
+  let media = []; try { media = JSON.parse(row.media_json || '[]'); } catch { /* ignore malformed cache */ }
+  return { id: row.id, channelId: row.channel_id, externalId: row.external_id, text: row.text, caption: row.caption, publishedAt: row.published, media };
+}
+async function handleConnectStatus(env) {
+  return json({ ok: true, status: { enabled: Boolean(env.CONNECT_INGEST_URL && env.CONNECT_INGEST_TOKEN), source: env.CONNECT_INGEST_URL ? 'configured-ingest' : 'not-configured' } });
+}
+async function handleConnectChannels(url, env) {
+  const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+  const rows = await env.DB.prepare('SELECT id, username, title, description, status, last_sync, last_error, post_count FROM connect_channels ORDER BY updated DESC LIMIT ?').bind(limit).all();
+  return json({ ok: true, channels: (rows.results || []).map((row) => ({ id: row.id, username: row.username, title: row.title, description: row.description, status: row.status, lastSyncAt: row.last_sync || undefined, lastError: row.last_error || undefined, postCount: row.post_count || 0 })) });
+}
+async function handleConnectAdd(request, env) {
+  const body = await readJson(request); const pub = body ? await authenticate(body) : null;
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+  const username = String(body.username || '').trim().replace(/^@/, '').toLowerCase();
+  if (!CONNECT_ID.test(username)) return json({ error: 'bad_channel_username', message: 'شناسهٔ کانال عمومی نامعتبر است.' }, 400);
+  const now = Date.now(); const id = connectChannelId(username);
+  await env.DB.prepare('INSERT OR IGNORE INTO connect_channels (id, username, title, created, updated) VALUES (?, ?, ?, ?, ?)').bind(id, username, `@${username}`, now, now).run();
+  const row = await env.DB.prepare('SELECT id, username, title, description, status, last_sync, last_error, post_count FROM connect_channels WHERE id = ?').bind(id).first();
+  return json({ ok: true, channel: { id: row.id, username: row.username, title: row.title, description: row.description, status: row.status, lastSyncAt: row.last_sync || undefined, lastError: row.last_error || undefined, postCount: row.post_count || 0 } });
+}
+async function handleConnectPosts(url, env, channelId) {
+  if (!/^tg_[a-z0-9][a-z0-9_-]{3,63}$/i.test(channelId)) return json({ error: 'bad_channel' }, 400);
+  const limit = Math.min(CONNECT_MAX_POSTS, Math.max(1, Number(url.searchParams.get('limit') || 30))); const before = Number(url.searchParams.get('before') || 0);
+  const query = before > 0 ? 'SELECT * FROM connect_posts WHERE channel_id = ? AND published < ? ORDER BY published DESC LIMIT ?' : 'SELECT * FROM connect_posts WHERE channel_id = ? ORDER BY published DESC LIMIT ?';
+  const rows = before > 0 ? await env.DB.prepare(query).bind(channelId, before, limit).all() : await env.DB.prepare(query).bind(channelId, limit).all(); const result = rows.results || [];
+  return json({ ok: true, posts: result.map(connectPost), nextBefore: result.length === limit ? result[result.length - 1].published : undefined });
+}
+async function handleConnectSync(request, env, channelId) {
+  if (!/^tg_[a-z0-9][a-z0-9_-]{3,63}$/i.test(channelId)) return json({ error: 'bad_channel' }, 400);
+  const body = await readJson(request); if (!body || !(await authenticate(body))) return json({ error: 'unauthorized' }, 401);
+  if (!env.CONNECT_INGEST_URL || !env.CONNECT_INGEST_TOKEN) return json({ error: 'connect_not_configured', message: 'منبع دریافت Connect در Cloudflare تنظیم نشده است.' }, 503);
+  const channel = await env.DB.prepare('SELECT * FROM connect_channels WHERE id = ?').bind(channelId).first(); if (!channel) return json({ error: 'not_found' }, 404);
+  const now = Date.now(); const lock = await env.DB.prepare('SELECT locked_until FROM connect_sync_locks WHERE channel_id = ?').bind(channelId).first();
+  if (lock?.locked_until > now) return json({ error: 'sync_busy', message: 'همگام‌سازی این کانال در حال انجام است.' }, 429);
+  await env.DB.prepare('INSERT OR REPLACE INTO connect_sync_locks (channel_id, locked_until) VALUES (?, ?)').bind(channelId, now + CONNECT_SYNC_LOCK_MS).run();
+  try {
+    const response = await fetch(env.CONNECT_INGEST_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.CONNECT_INGEST_TOKEN}` }, body: JSON.stringify({ channel: channel.username, limit: CONNECT_MAX_POSTS }), signal: AbortSignal.timeout(12000) });
+    if (!response.ok) throw new Error(`ingest_http_${response.status}`); const payload = await response.json(); const items = Array.isArray(payload?.posts) ? payload.posts.slice(0, CONNECT_MAX_POSTS) : []; let imported = 0;
+    for (const item of items) { const externalId = String(item?.id || '').slice(0, 160); if (!CONNECT_POST_ID.test(externalId)) continue; const published = Number.isSafeInteger(item?.publishedAt) ? item.publishedAt : now; await env.DB.prepare('INSERT OR REPLACE INTO connect_posts (id, channel_id, external_id, text, caption, published, media_json, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(await sha256Hex(`${channelId}:${externalId}`), channelId, externalId, String(item?.text || '').slice(0, 12000), String(item?.caption || '').slice(0, 4000), published, JSON.stringify(validConnectMedia(item?.media)), now).run(); imported += 1; }
+    await env.DB.prepare('UPDATE connect_channels SET last_sync = ?, last_error = NULL, status = \'active\', post_count = (SELECT COUNT(*) FROM connect_posts WHERE channel_id = ?), updated = ? WHERE id = ?').bind(now, channelId, now, channelId).run(); return json({ ok: true, imported });
+  } catch (error) { await env.DB.prepare('UPDATE connect_channels SET status = \'error\', last_error = ?, updated = ? WHERE id = ?').bind(String(error?.message || error).slice(0, 240), now, channelId).run(); return json({ error: 'connect_sync_failed', message: 'دریافت از منبع Connect انجام نشد.' }, 502); }
+  finally { await env.DB.prepare('DELETE FROM connect_sync_locks WHERE channel_id = ?').bind(channelId).run(); }
+}
+
 async function handleBlobInit(request, env) {
   const body = await readJson(request);
   const pub = body ? await authenticate(body) : null;
@@ -328,6 +388,13 @@ export default {
       if (path === '/api/v1/push/notify' && request.method === 'POST') return handlePushNotify(request, env);
       if (path === '/api/v1/reels' && request.method === 'GET') return handleReelsList(url, env);
       if (path === '/api/v1/reels' && request.method === 'POST') return handleReelPublish(request, env);
+      if (path === '/api/v1/connect/status' && request.method === 'GET') return handleConnectStatus(env);
+      if (path === '/api/v1/connect/channels' && request.method === 'GET') return handleConnectChannels(url, env);
+      if (path === '/api/v1/connect/channels' && request.method === 'POST') return handleConnectAdd(request, env);
+      const connectPosts = /^\/api\/v1\/connect\/channels\/([^/]+)\/posts$/.exec(path);
+      if (connectPosts && request.method === 'GET') return handleConnectPosts(url, env, connectPosts[1]);
+      const connectSync = /^\/api\/v1\/connect\/channels\/([^/]+)\/sync$/.exec(path);
+      if (connectSync && request.method === 'POST') return handleConnectSync(request, env, connectSync[1]);
       const channelMessage = /^\/api\/v1\/channel\/([^/]+)\/messages$/.exec(path);
       if (channelMessage) {
         const [, channelId] = channelMessage;
@@ -352,8 +419,9 @@ export default {
     const now = Date.now();
     await env.DB.prepare('DELETE FROM inbox WHERE expires < ?').bind(now).run();
     await env.DB.prepare('DELETE FROM reels WHERE expires < ?').bind(now).run();
-    await env.DB.prepare('DELETE FROM channel_messages WHERE expires < ?').bind(now).run();
-    await env.DB.prepare('DELETE FROM blob_meta WHERE expires < ?').bind(now).run();
+      await env.DB.prepare('DELETE FROM channel_messages WHERE expires < ?').bind(now).run();
+      await env.DB.prepare('DELETE FROM connect_sync_locks WHERE locked_until < ?').bind(now).run();
+      await env.DB.prepare('DELETE FROM blob_meta WHERE expires < ?').bind(now).run();
     await env.DB.prepare('DELETE FROM blob_chunk WHERE id NOT IN (SELECT id FROM blob_meta)').run();
   },
 };
