@@ -142,3 +142,9 @@ RELAY_TEST_URL=http://localhost:4174 CLOUD_TEST_URL=http://localhost:8787 npx pl
 ## پل اختیاری آینه‌های عمومی (Python)
 
 سرویس فقط‌خواندنی برای آینهٔ کانال عمومی تلگرام و RSS در `bridge/` قرار دارد. برای اجرا: `cd bridge && pip install -r requirements.txt && uvicorn pasargad_bridge:app --host 0.0.0.0 --port 8000`. سلامت سرویس در `/health` و دریافت آینه در `/api/v1/mirror?platform=telegram&handle=telegram` قابل بررسی است. پیش از انتشار عمومی، سرویس را پشت HTTPS و سیاست دسترسی مناسب قرار دهید؛ endpoint ارسال دستی فقط در صورت ارسال توکن در درخواست فعال است.
+
+## F-Droid and in-app help
+
+The repository now includes the GPL-3.0-or-later license, Fastlane metadata under `fastlane/metadata/android/en-US/`, an upstream metadata proposal under `metadata/ir.pasargad.messenger.yml`, and the F-Droid preparation notes in `fdroid/README.md`. F-Droid must build and sign the app from source; the GitHub Release APK is a separately signed convenience build.
+
+The three-line menu contains «آموزش همهٔ بخش‌ها» and «تماس با سازنده · آیدین». The contact page includes the creator Telegram QR, `https://t.me/AYDIN_SAIDI_PYTHON`, and the Pasargad invitation link supplied by the creator.

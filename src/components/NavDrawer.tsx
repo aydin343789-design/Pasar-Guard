@@ -1,9 +1,11 @@
 import React from 'react';
 import {
+  BookOpen,
   Copy,
   KeyRound,
   Lock,
   Megaphone,
+  MessageCircle,
   Moon,
   Settings,
   Sun,
@@ -31,6 +33,8 @@ interface NavDrawerProps {
   onOpenCreateChannel: () => void;
   onOpenSettings: () => void;
   onLockNow: () => void;
+  onOpenHelp: () => void;
+  onOpenContact: () => void;
 }
 
 export const NavDrawer: React.FC<NavDrawerProps> = ({
@@ -50,6 +54,8 @@ export const NavDrawer: React.FC<NavDrawerProps> = ({
   onOpenCreateChannel,
   onOpenSettings,
   onLockNow,
+  onOpenHelp,
+  onOpenContact,
 }) => {
   if (!open) return null;
 
@@ -138,6 +144,17 @@ export const NavDrawer: React.FC<NavDrawerProps> = ({
             icon={<Settings size={19} />}
             label="تنظیمات"
             onClick={() => run(onOpenSettings)}
+          />
+          <DrawerRow
+            icon={<BookOpen size={19} />}
+            label="آموزش همهٔ بخش‌ها"
+            onClick={() => run(onOpenHelp)}
+          />
+          <DrawerRow
+            icon={<MessageCircle size={19} />}
+            label="تماس با سازنده · آیدین"
+            hint="Telegram"
+            onClick={() => run(onOpenContact)}
           />
           
           {passcodeEnabled && (

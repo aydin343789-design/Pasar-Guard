@@ -1,0 +1,32 @@
+Categories:
+  - Connectivity
+  - Internet
+License: GPL-3.0-or-later
+AuthorName: Aydin Saidi
+AuthorWebSite: https://github.com/aydin343789-design
+WebSite: https://github.com/aydin343789-design/Pasar-Guard
+SourceCode: https://github.com/aydin343789-design/Pasar-Guard
+IssueTracker: https://github.com/aydin343789-design/Pasar-Guard/issues
+Changelog: https://github.com/aydin343789-design/Pasar-Guard/releases
+Summary: Private Persian messenger with channels and local mesh
+Description: |
+  Pasargad is a Persian privacy-focused messenger with encrypted local storage,
+  groups, signed channels, public Telegram channel media, offline relay and
+  local mesh transfer.
+RepoType: git
+Repo: https://github.com/aydin343789-design/Pasar-Guard.git
+Builds:
+  - versionName: '1.0.0'
+    versionCode: 49
+    commit: 1be98c1
+    output: android/app/build/outputs/apk/debug/app-debug.apk
+    build: |
+      npm install --ignore-scripts --no-audit --no-fund
+      npm run build
+      npx cap add android
+      npx cap sync android
+      ./scripts-prepare-android.sh
+      cd android && ./gradlew assembleDebug
+    ndk: 27.2.12479018
+    antifeatures:
+      - NonFreeNet

@@ -121,6 +121,7 @@ import { MeshPanel } from './components/MeshPanel';
 import { CyrusHome } from './components/CyrusHome';
 import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
 import { ConnectPanel } from './components/ConnectPanel';
+import { HelpContactModal } from './components/HelpContactModal';
 import type { ConnectChannel } from './core/connect';
 
 const RELAY_PREFIX = 'gereh/v2';
@@ -343,6 +344,7 @@ export function App() {
   const [addContactTab, setAddContactTab] = useState<'code' | 'nearby' | 'phone'>('code');
   const [createMode, setCreateMode] = useState<'group' | 'channel' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpContact, setHelpContact] = useState<'help' | 'contact' | null>(null);
   const [contactsOpen, setContactsOpen] = useState(false);
   const [shareInviteChatId, setShareInviteChatId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ media: MediaAttachment; caption: string } | null>(null);
@@ -2590,6 +2592,8 @@ export function App() {
           setLocked(true);
           setState(null);
         }}
+        onOpenHelp={() => setHelpContact('help')}
+        onOpenContact={() => setHelpContact('contact')}
       />
 
       <ContactsModal
@@ -2722,6 +2726,8 @@ export function App() {
           notify('لینک دعوت کپی شد.');
         }}
       />
+
+      <HelpContactModal mode={helpContact} onClose={() => setHelpContact(null)} />
 
       <SettingsModal
         open={settingsOpen}
