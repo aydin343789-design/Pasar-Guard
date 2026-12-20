@@ -2536,6 +2536,9 @@ ${meta.linkUrl}`;
         }}
       />
 
+      <TheFeedMessenger open={theFeedOpen} onClose={() => setTheFeedOpen(false)} onNotify={notify} />
+      <HelpCenter open={helpOpen} onClose={() => setHelpOpen(false)} />
+
       <ContactsModal
         open={contactsOpen}
         contacts={state.contacts}
