@@ -21,12 +21,12 @@ export const TheFeedMessenger: React.FC<Props> = ({ open, onClose, onNotify }) =
   const [recovery, setRecovery] = useState('');
   const [showRecovery, setShowRecovery] = useState(false);
 
-  const refresh = useCallback(async (c: TheFeedChatClient, selected = peer) => {
+  const refresh = useCallback(async (c: TheFeedChatClient, selected = '') => {
     const [i, cs, ts] = await Promise.all([c.info(), c.contacts(), c.threads()]);
     setInfo(i); setContacts(cs); setThreads(ts);
     if (selected && i?.exists) setMessages(await c.messages(selected, true));
     else setMessages(null);
-  }, [peer]);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -44,10 +44,10 @@ export const TheFeedMessenger: React.FC<Props> = ({ open, onClose, onNotify }) =
   useEffect(() => {
     if (!open || !client || !info?.exists) return;
     const timer = window.setInterval(() => {
-      void client.poll().then(() => refresh(client)).catch(() => {});
+      void client.poll().then(() => refresh(client, peer)).catch(() => {});
     }, 25000);
     return () => window.clearInterval(timer);
-  }, [open, client, info?.exists, refresh]);
+  }, [open, client, info?.exists, peer, refresh]);
 
   const selectedName = useMemo(() => contacts.find(c => c.addr === peer)?.name || threads.find(t => t.addr === peer)?.name || peer, [contacts, threads, peer]);
 
