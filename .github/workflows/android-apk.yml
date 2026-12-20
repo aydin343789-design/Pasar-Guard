@@ -73,7 +73,7 @@ jobs:
         run: npx cap add android
 
       - name: Build pinned TheFeed Android library
-        run: ./scripts-build-thefeed-aar.sh
+        run: bash ./scripts-build-thefeed-aar.sh
 
       - name: Sync Capacitor assets
         run: npx cap sync android
