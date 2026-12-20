@@ -30,7 +30,7 @@ if dep not in g:
     marker='dependencies {'
     if marker not in g:
         raise SystemExit('Gradle dependencies block not found')
-    g=g.replace(marker, marker+'\\n    '+dep,1)
+    g=g.replace(marker, marker+'\n    '+dep,1)
 gradle.write_text(g)
 PY
 test -s "$APP/libs/thefeed-mobile.aar"
