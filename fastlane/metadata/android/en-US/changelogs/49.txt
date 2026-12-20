@@ -1,0 +1,1 @@
+Added Telegram video and file media parsing, Telegram-style connected channel rows, in-app help, creator contact and F-Droid metadata preparation.

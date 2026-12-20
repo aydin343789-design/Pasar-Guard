@@ -1,0 +1,15 @@
+Pasargad is a Persian, privacy-focused messenger with encrypted local storage and peer-to-peer features.
+
+Features:
+• Private conversations with local identities and encrypted vault storage
+• Groups and signed channels with Telegram-style chat navigation
+• Public Telegram channel Connect with text, photos, videos and files
+• Offline relay and local mesh transfer for messages and large media
+• Cyrus public reels and stories
+• Encrypted backup, passcode lock, notifications and theme controls
+• Optional user-configured bot bridge; no API token is bundled in the app
+
+Pasargad does not require a proprietary account or Google Play Services. Public channels and optional relays require network access. Review the privacy and network settings before use.
+
+Creator contact: Aydin Saidi
+Telegram: https://t.me/AYDIN_SAIDI_PYTHON
