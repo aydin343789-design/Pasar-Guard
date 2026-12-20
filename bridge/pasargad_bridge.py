@@ -116,12 +116,16 @@ async def _fetch_telegram_public_channel(handle: str) -> Dict[str, Any]:
 
         media_url = None
         media_kind = None
-        photo_match = re.search(
-            r"background-image:url\('([^']+)'\)", block, flags=re.IGNORECASE
-        )
-        if photo_match:
-            media_url = photo_match.group(1)
-            media_kind = "image"
+        # Telegram public HTML exposes CDN URLs for video and thumbnails for photos.
+        video_match = re.search(r'<video[^>]+src="([^"]+)"', block, flags=re.IGNORECASE)
+        photo_match = re.search(r"background-image:url\(\'([^\']+)\'\)", block, flags=re.IGNORECASE)
+        document_match = re.search(r'<a[^>]+href="(https?://[^"]+)"[^>]*class="[^"]*(?:document|file)[^"]*"', block, flags=re.IGNORECASE)
+        if video_match:
+            media_url, media_kind = html.unescape(video_match.group(1)), "video"
+        elif photo_match:
+            media_url, media_kind = html.unescape(photo_match.group(1)), "image"
+        elif document_match:
+            media_url, media_kind = html.unescape(document_match.group(1)), "file"
 
         time_match = re.search(
             r'<time[^>]+datetime="([^"]+)"', block, flags=re.IGNORECASE
@@ -282,6 +286,19 @@ async def mirror_get(
             "error": "mirror_unavailable",
             "detail": str(exc)[:120],
         }
+
+
+@app.post("/api/v1/bot/check")
+async def bot_check(req: ManualSendRequest):
+    """Validate a bot token and return the bot identity without sending a message."""
+    if not req.token or req.platform != "telegram":
+        return {"ok": False, "error": "only_telegram_check_supported"}
+    timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.get(f"https://api.telegram.org/bot{req.token}/getMe") as resp:
+            data = await resp.json(content_type=None)
+            return {"ok": bool(resp.status == 200 and data.get("ok")), "status": resp.status,
+                    "bot": data.get("result"), "error": data.get("description")}
 
 
 @app.post("/api/v1/send-manual")

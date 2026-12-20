@@ -4,6 +4,11 @@ import { connectAddChannel, connectListChannels, connectListPosts, connectStatus
 import { resolveCloud } from '../core/cloud';
 import type { AppSettings, LocalIdentity } from '../core/types';
 
+const CONNECT_CHANNELS_KEY = 'pasargad_connect_channels_v1';
+function publishChannels(channels: ConnectChannel[]) {
+  try { localStorage.setItem(CONNECT_CHANNELS_KEY, JSON.stringify(channels)); window.dispatchEvent(new CustomEvent('pasargad-connect-channels', { detail: channels })); } catch { /* storage can be unavailable */ }
+}
+
 export function ConnectPanel({ identity, settings, notify }: { identity: LocalIdentity; settings: AppSettings; notify: (message: string) => void }) {
   const cloud = resolveCloud(settings).url || 'https://pasargad-relay.aydin34378.workers.dev';
   const [status, setStatus] = useState<ConnectStatus | null>(null);
@@ -19,7 +24,7 @@ export function ConnectPanel({ identity, settings, notify }: { identity: LocalId
     setLoading(true); setError('');
     try {
       const [s, c] = await Promise.all([connectStatus(cloud), connectListChannels(cloud)]);
-      setStatus(s.status); setChannels(c.channels);
+      setStatus(s.status); setChannels(c.channels); publishChannels(c.channels);
       const entries = await Promise.all(c.channels.map(async (channel) => [channel.id, (await connectListPosts(cloud, channel.id)).posts] as const));
       setPosts(Object.fromEntries(entries));
     } catch (e) { setError((e as Error).message || 'اتصال به Connect ممکن نشد.'); }

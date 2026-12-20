@@ -121,6 +121,7 @@ import { MeshPanel } from './components/MeshPanel';
 import { CyrusHome } from './components/CyrusHome';
 import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
 import { ConnectPanel } from './components/ConnectPanel';
+import type { ConnectChannel } from './core/connect';
 
 const RELAY_PREFIX = 'gereh/v2';
 const APP_RELEASE_NUMBER = Number(import.meta.env.VITE_RELEASE_NUMBER || 16);
@@ -351,6 +352,9 @@ export function App() {
   const [dupDetected, setDupDetected] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
+  const [externalChannels, setExternalChannels] = useState<ConnectChannel[]>(() => {
+    try { return JSON.parse(localStorage.getItem('pasargad_connect_channels_v1') || '[]') as ConnectChannel[]; } catch { return []; }
+  });
   const [pendingInvite, setPendingInvite] = useState<string | null>(() => readInviteFromLocation());
   const toastTimer = useRef<number | null>(null);
 
@@ -483,6 +487,12 @@ export function App() {
       setAddContactOpen(true);
     }
   }, [state?.identity, pendingInvite]);
+
+  useEffect(() => {
+    const onConnectChannels = (event: Event) => setExternalChannels(((event as CustomEvent<ConnectChannel[]>).detail || []) as ConnectChannel[]);
+    window.addEventListener('pasargad-connect-channels', onConnectChannels);
+    return () => window.removeEventListener('pasargad-connect-channels', onConnectChannels);
+  }, []);
 
   useEffect(() => {
     const onHash = () => {
@@ -2273,6 +2283,8 @@ export function App() {
             dismissedDupRef.current = true;
             setDupDetected(false);
           }}
+          externalChannels={externalChannels}
+          onOpenExternalChannels={() => navigate('connect')}
         />
       </div>
 

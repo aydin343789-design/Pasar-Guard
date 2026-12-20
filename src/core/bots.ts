@@ -27,7 +27,7 @@ export async function sendBotMessage(settings: Pick<AppSettings, 'bridgeUrl' | '
       body: JSON.stringify({ platform, token, chat_id: chatId, text: text.trim().slice(0, 4000) }),
     });
     const data = await response.json().catch(() => ({})) as BotSendResult;
-    return response.ok ? data : { ok: false, error: data.error || `HTTP ${response.status}` };
+    return response.ok && data.ok ? data : { ok: false, error: data.error || data.status || `HTTP ${response.status}` };
   } catch {
     return { ok: false, error: 'اتصال به bridge برقرار نشد.' };
   }

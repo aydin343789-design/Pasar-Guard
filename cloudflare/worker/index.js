@@ -328,8 +328,12 @@ async function fetchTelegramPublicFallback(username) {
     const textMatch = /<div class="tgme_widget_message_text[^>]*>([\s\S]*?)<\/div>/i.exec(block);
     const text = stripTelegramHtml(textMatch?.[1] || '');
     const media = [];
+    const video = /<video[^>]+src="([^"]+)"/i.exec(block)?.[1];
     const photo = /background-image:url\('([^']+)'\)/i.exec(block)?.[1];
-    if (photo) media.push({ kind: 'photo', url: photo });
+    const document = /<a[^>]+href="(https?:[^"]+)"[^>]*class="[^"]*(?:document|file)[^"]*"/i.exec(block)?.[1];
+    if (video) media.push({ kind: 'video', url: video });
+    else if (photo) media.push({ kind: 'photo', url: photo });
+    else if (document) media.push({ kind: 'file', url: document });
     const time = /<time[^>]+datetime="([^"]+)"/i.exec(block)?.[1];
     const publishedAt = time ? Date.parse(time) : Date.now();
     if (text || media.length) posts.push({ id: externalId, text: text.slice(0, 12000), caption: '', publishedAt: Number.isFinite(publishedAt) ? publishedAt : Date.now(), media });

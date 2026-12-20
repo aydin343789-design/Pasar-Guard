@@ -502,12 +502,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <>
               <Section title="ارسال چندسکویی با ربات شخصی">
                 <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
-                  token فقط داخل state رمزگذاری‌شدهٔ vault همین دستگاه ذخیره می‌شود و در Git، APK یا log قرار نمی‌گیرد. bridge نیز token را نگه‌داری نمی‌کند.
+                  این بخش پیام را از پاسارگاد به یک گفتگوی تلگرام می‌فرستد. bridge URL آدرس سرویس واسطی است که باید خودتان روی HTTPS اجرا کنید؛ <span dir="ltr">bridge.example.com</span> فقط نمونه و placeholder است و آدرس واقعی نیست. پیام تست در همان Chat ID واردشده در تلگرام دریافت می‌شود. توکن فقط داخل vault رمزگذاری‌شدهٔ همین دستگاه می‌ماند.
                 </p>
                 <input
                   value={settings.bridgeUrl || ''}
                   onChange={(e) => onUpdateSettings({ bridgeUrl: e.target.value.trim() })}
-                  placeholder="https://bridge.example.com"
+                  placeholder="https://YOUR-BRIDGE-DOMAIN.example"
                   dir="ltr"
                   className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
                   style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
@@ -548,7 +548,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => {
                       setBotBusy(true); setBotMsg('در حال ارسال آزمایشی…');
                       void sendBotMessage(settings, 'پیام آزمایشی پاسارگاد').then((result) => {
-                        setBotMsg(result.ok ? 'پیام آزمایشی ارسال شد.' : (result.error || 'ارسال انجام نشد.'));
+                        setBotMsg(result.ok ? 'پیام آزمایشی به مقصد مشخص‌شده در تلگرام ارسال شد؛ همان چت را در تلگرام باز کنید.' : (result.error || 'ارسال انجام نشد.'));
                       }).finally(() => setBotBusy(false));
                     }}
                     className="flex-1 py-2 rounded-xl text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
