@@ -41,10 +41,10 @@ s=p.read_text()
 code=int(sys.argv[2])
 if code < 1:
     raise SystemExit('ANDROID_VERSION_CODE must be positive')
-s, n = re.subn(r'versionCode\\s+\\d+', f'versionCode {code}', s, count=1)
+s, n = re.subn(r'versionCode\s+\d+', f'versionCode {code}', s, count=1)
 if n != 1:
     raise SystemExit('Could not locate generated Android versionCode')
-s, n = re.subn(r'versionName\\s+"[^"]+"', f'versionName "1.0.{code}"', s, count=1)
+s, n = re.subn(r'versionName\s+"[^"]+"', f'versionName "1.0.{code}"', s, count=1)
 if n != 1:
     raise SystemExit('Could not locate generated Android versionName')
 p.write_text(s)
