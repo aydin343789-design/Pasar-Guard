@@ -100,6 +100,7 @@ export interface MediaAttachment {
   chunkSize: number;
   sha256Hex: string;
   dataUrl: string; // decrypted data URI stored inside the encrypted local vault
+  externalUrl?: string; // public HTTPS media URL from Pasargad Connect (not stored as a data URI)
   transfer?: LargeMediaReference;
   width?: number;
   height?: number;
@@ -200,6 +201,11 @@ export interface Chat {
   channelRole?: ChannelRole;
   channelSettings?: ChannelSettings;
   adminIds?: string[];
+  // Read-only public channel imported through Pasargad Connect (for example Telegram).
+  // Deliberately separate from channelId: imported posts must not enter native relay signing.
+  connectChannelId?: string;
+  // Local chat dedicated to a platform bot (Telegram / Bale / Rubika).
+  botPlatform?: 'telegram' | 'bale' | 'rubika';
 }
 
 export interface ChannelSettings {
@@ -246,6 +252,7 @@ export interface AppSettings {
   botPlatform?: 'telegram' | 'bale' | 'rubika';
   botToken?: string; // encrypted inside the vault; never bundled in the APK
   botChatId?: string;
+  botConfigs?: Partial<Record<'telegram' | 'bale' | 'rubika', { token?: string; chatId?: string }>>;
   artwork?: { logo?: string; wallpaper?: string };
 }
 

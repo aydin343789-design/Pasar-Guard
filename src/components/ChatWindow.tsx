@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BadgeCheck,
+  Bot,
+  LoaderCircle,
   Check,
   CheckCheck,
   Clock,
@@ -16,6 +18,7 @@ import {
   MoreVertical,
   Paperclip,
   Pin,
+  RefreshCw,
   Reply,
   Search,
   SendHorizontal,
@@ -80,6 +83,7 @@ interface ChatWindowProps {
   onPreviewImage: (media: MediaAttachment, caption: string) => void;
   onJoinInvite: (payload: string) => void;
   onNotify: (msg: string) => void;
+  onRefreshChannel?: (connectChannelId: string) => Promise<number>;
 }
 
 const QUICK_REACTIONS = ['👍', '❤️', '🔥', '😂', '👏', '🔐'];
@@ -159,6 +163,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onPreviewImage,
   onJoinInvite,
   onNotify,
+  onRefreshChannel,
 }) => {
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<MessageReplyRef | null>(null);
@@ -173,6 +178,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Voice recording state
   const [recording, setRecording] = useState(false);
@@ -272,6 +278,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     isOpenPublicChannel;
 
   const headerSubtitle = () => {
+    if (chat.botPlatform) return `${chat.subtitle || 'ربات'} · ارتباط مستقیم بدون سرور`;
     if (chat.kind === 'saved') return 'یادداشت‌های شخصی';
     if (chat.kind === 'direct') {
       if (isPeerTyping) return 'در حال نوشتن…';
@@ -284,6 +291,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       const count = chat.members?.length || 1;
       return `${toFaDigits(count)} عضو`;
     }
+    if (chat.connectChannelId) return `@${chat.channelHandle || ''} · کانال تلگرام`;
     const subs = chat.estimatedSubscribers || 1;
     return isOpenPublicChannel
       ? `${toFaDigits(subs.toLocaleString('en-US'))} عضو · کانال عمومی`
@@ -531,6 +539,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const triggerDownload = (media: MediaAttachment) => {
     if (media.transfer) { onDownloadLarge(media); return; }
+    if (media.externalUrl) {
+      window.open(media.externalUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const a = document.createElement('a');
     a.href = media.dataUrl;
     a.download = media.name;
@@ -574,9 +586,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              {chat.kind === 'direct' && (
-                <Lock size={13} style={{ color: 'var(--tg-green)' }} className="shrink-0" />
-              )}
+               {chat.botPlatform ? (
+                 <Bot size={13} style={{ color: 'var(--tg-accent)' }} className="shrink-0" />
+               ) : chat.kind === 'direct' && (
+                 <Lock size={13} style={{ color: 'var(--tg-green)' }} className="shrink-0" />
+               )}
               <h2 className="text-[15px] font-bold truncate" style={{ color: 'var(--tg-text)' }}>
                 {chat.title}
               </h2>
@@ -1005,19 +1019,31 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     {msg.media?.kind === 'image' && (
                       <div className="mb-1.5 -mx-1 -mt-0.5 overflow-hidden rounded-xl relative">
                         <img
-                          src={msg.media.dataUrl}
+                          src={msg.media.externalUrl || msg.media.dataUrl}
                           alt={msg.media.name}
                           onClick={() => onPreviewImage(msg.media!, msg.text)}
                           className="max-h-72 w-full object-cover cursor-pointer block"
                         />
-                        <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/55 text-white backdrop-blur-xs">
-                          {formatBytesFa(msg.media.sizeBytes)}
-                        </span>
+                        {msg.media.sizeBytes > 0 && (
+                          <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/55 text-white backdrop-blur-xs">
+                            {formatBytesFa(msg.media.sizeBytes)}
+                          </span>
+                        )}
                       </div>
                     )}
 
+                    {/* Media payload: Video imported from a public channel */}
+                    {msg.media?.kind === 'file' && msg.media.mimeType.startsWith('video/') && (
+                      <video
+                        controls
+                        preload="metadata"
+                        src={msg.media.externalUrl || msg.media.dataUrl}
+                        className="mb-1.5 max-h-72 w-full rounded-xl bg-black"
+                      />
+                    )}
+
                     {/* Media payload: File */}
-                    {msg.media?.kind === 'file' && (
+                    {msg.media?.kind === 'file' && !msg.media.mimeType.startsWith('video/') && (
                       <button
                         type="button"
                         onClick={() => triggerDownload(msg.media!)}
@@ -1284,7 +1310,24 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       {/* Bottom Composer or Read-Only Channel Mute Footer */}
       <div className="relative z-20 px-2.5 sm:px-6 pb-3 pt-1">
         <div className="max-w-3xl mx-auto">
-          {!canWrite ? (
+          {chat.connectChannelId ? (
+            <button
+              type="button"
+              disabled={refreshing || !onRefreshChannel}
+              onClick={() => {
+                if (!onRefreshChannel || refreshing || !chat.connectChannelId) return;
+                setRefreshing(true);
+                void onRefreshChannel(chat.connectChannelId)
+                  .catch(() => onNotify('دریافت پستهای تازه انجام نشد.'))
+                  .finally(() => setRefreshing(false));
+              }}
+              className="w-full h-12 rounded-2xl shadow-md border flex items-center justify-center gap-2 text-sm font-bold cursor-pointer transition-colors hover:bg-[var(--tg-bg-hover)] disabled:opacity-60"
+              style={{ backgroundColor: 'var(--tg-input-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-accent)' }}
+            >
+              {refreshing ? <LoaderCircle size={18} className="spin" /> : <RefreshCw size={18} />}
+              <span>{refreshing ? 'در حال دریافت پستهای تازه…' : 'تازه کردن'}</span>
+            </button>
+          ) : !canWrite ? (
             <button
               type="button"
               onClick={() => onToggleMute(chat.id)}

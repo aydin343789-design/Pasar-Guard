@@ -45,7 +45,7 @@ export const Avatar: React.FC<AvatarProps> = ({
       aria-hidden="true"
     >
       {src ? (
-        <img src={src} alt="" className="w-full h-full object-cover" />
+        <img src={src} alt="" className="w-full h-full object-cover" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
       ) : kind === 'saved' ? (
         <Bookmark size={ICON_SIZE[size]} fill="currentColor" strokeWidth={1.8} />
       ) : kind === 'channel' ? (

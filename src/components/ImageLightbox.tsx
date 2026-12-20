@@ -12,6 +12,10 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ item, onClose }) =
   if (!item) return null;
 
   const handleDownload = () => {
+    if (item.media.externalUrl) {
+      window.open(item.media.externalUrl, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const a = document.createElement('a');
     a.href = item.media.dataUrl;
     a.download = item.media.name;
@@ -55,7 +59,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ item, onClose }) =
       </div>
 
       <img
-        src={item.media.dataUrl}
+        src={item.media.externalUrl || item.media.dataUrl}
         alt={item.media.name}
         className="max-h-[78vh] max-w-full rounded-2xl object-contain shadow-2xl"
         onClick={(e) => e.stopPropagation()}

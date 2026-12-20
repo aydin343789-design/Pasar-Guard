@@ -122,7 +122,28 @@ import { CyrusHome } from './components/CyrusHome';
 import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
 import { ConnectPanel } from './components/ConnectPanel';
 import { HelpContactModal } from './components/HelpContactModal';
-import type { ConnectChannel } from './core/connect';
+import { connectListSnapshot, connectRefreshChannel, type ConnectChannel, type ConnectPostsByChannel } from './core/connect';
+import {
+  channelsFromState,
+  mergeConnectPosts,
+  mergeConnectSnapshot,
+  readConnectSnapshot,
+  writeConnectSnapshot,
+} from './core/connectChat';
+import { fetchBotUpdates, resolveBotConfig, sendBotMessage, type BotPlatform } from './core/bots';
+import {
+  appendBotMessages,
+  appendBotOutgoing,
+  BOT_PLATFORMS,
+  botChatId,
+  botIncomingMessage,
+  botOutgoingMessage,
+  botReplyMessage,
+  ensureBotChats,
+  markBotChatRead,
+  readBotOffsets,
+  writeBotOffsets,
+} from './core/botChat';
 
 const RELAY_PREFIX = 'gereh/v2';
 const APP_RELEASE_NUMBER = Number(import.meta.env.VITE_RELEASE_NUMBER || 16);
@@ -320,6 +341,7 @@ export function App() {
   const seenIdsRef = useRef<Set<string>>(new Set(state?.seenEnvelopeIds || []));
   const envSenderMailboxRef = useRef<Map<string, string>>(new Map());
   const agentRef = useRef<PasargadAgent | null>(null);
+  const connectCacheAppliedRef = useRef(false);
 
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const activeChatIdRef = useRef<string | null>(null);
@@ -354,9 +376,6 @@ export function App() {
   const [dupDetected, setDupDetected] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
-  const [externalChannels, setExternalChannels] = useState<ConnectChannel[]>(() => {
-    try { return JSON.parse(localStorage.getItem('pasargad_connect_channels_v1') || '[]') as ConnectChannel[]; } catch { return []; }
-  });
   const [pendingInvite, setPendingInvite] = useState<string | null>(() => readInviteFromLocation());
   const toastTimer = useRef<number | null>(null);
 
@@ -490,11 +509,42 @@ export function App() {
     }
   }, [state?.identity, pendingInvite]);
 
-  useEffect(() => {
-    const onConnectChannels = (event: Event) => setExternalChannels(((event as CustomEvent<ConnectChannel[]>).detail || []) as ConnectChannel[]);
-    window.addEventListener('pasargad-connect-channels', onConnectChannels);
-    return () => window.removeEventListener('pasargad-connect-channels', onConnectChannels);
+  const applyConnectSnapshot = useCallback((channels: ConnectChannel[], posts: ConnectPostsByChannel) => {
+    const current = stateRef.current;
+    if (!current) return;
+    writeConnectSnapshot(channels, posts);
+    const next = mergeConnectSnapshot(current, channels, posts);
+    stateRef.current = next;
+    setState(next);
   }, []);
+
+  // Imported Telegram channels live in the same chats/messages store as every
+  // other chat. This also makes their posts available from the normal ChatWindow.
+  useEffect(() => {
+    const current = stateRef.current;
+    if (!current?.identity || locked) return;
+
+    if (!connectCacheAppliedRef.current) {
+      connectCacheAppliedRef.current = true;
+      const cached = readConnectSnapshot();
+      if (cached) {
+        const next = mergeConnectSnapshot(current, cached.channels, cached.posts);
+        stateRef.current = next;
+        setState(next);
+      }
+    }
+
+    if (!browserOnline || !navigator.onLine) return;
+    const { url } = resolveCloud(current.settings || { cloudUrl: '', vapidKey: '' });
+    if (!url) return;
+    let cancelled = false;
+    void connectListSnapshot(url)
+      .then((snapshot) => {
+        if (!cancelled) applyConnectSnapshot(snapshot.channels, snapshot.posts);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [applyConnectSnapshot, browserOnline, locked, state?.identity?.id, state?.settings?.cloudUrl]);
 
   useEffect(() => {
     const onHash = () => {
@@ -1456,6 +1506,27 @@ export function App() {
 
   const sendMessage = async (payload: { text: string; media?: MediaAttachment; replyTo?: MessageReplyRef; asset?: MeshItem }) => {
     const chatId = activeChatIdRef.current;
+    const botStart = stateRef.current;
+    const botChat = botStart?.chats.find((c) => c.id === chatId);
+    if (botChat?.botPlatform) {
+      const platform = botChat.botPlatform;
+      const outgoing = botOutgoingMessage(platform, payload.text);
+      const withOutgoing = appendBotOutgoing(botStart!, platform, outgoing);
+      stateRef.current = withOutgoing;
+      setState(withOutgoing);
+      const result = await sendBotMessage(withOutgoing.settings, platform, payload.text);
+      const latest = stateRef.current || withOutgoing;
+      const appended = appendBotMessages(
+        latest,
+        platform,
+        [botReplyMessage(platform, result.ok ? `ارسال شد به ${BOT_PLATFORMS.find((p) => p.id === platform)?.handle}.` : result.error || 'ارسال انجام نشد.')]
+      );
+      const next = activeChatIdRef.current === botChatId(platform) ? markBotChatRead(appended, platform) : appended;
+      stateRef.current = next;
+      setState(next);
+      notify(result.ok ? 'پیام مستقیم به ربات ارسال شد.' : (result.error || 'ارسال انجام نشد.'));
+      return result.ok;
+    }
     const ownerId = stateRef.current?.identity?.id;
     if (payload.asset) {
       const local = meshRef.current;
@@ -1470,6 +1541,7 @@ export function App() {
     }
     const cur = stateRef.current;
     const activeChat = cur?.chats.find((c) => c.id === chatId) || null;
+    if (activeChat?.connectChannelId) return false;
     if (!cur?.identity || cur.identity.id !== ownerId || !activeChat) return false;
     const identity = cur.identity;
     const localOnly = Boolean(cur.settings.meshOnly || payload.media?.transfer || !cur.transport.online || !navigator.onLine);
@@ -1699,7 +1771,7 @@ export function App() {
     const cur = stateRef.current;
     const chat = cur?.chats.find((item) => item.id === chatId);
     const target = cur?.messages[chatId]?.find((item) => item.id === msgId);
-    if (!cur?.identity || !chat || chat.kind !== 'channel' || !target) return;
+    if (!cur?.identity || !chat || chat.kind !== 'channel' || chat.connectChannelId || !target) return;
     const identity = cur.identity;
     const currentUsers = target.reactions?.[emoji] || [];
     const remove = currentUsers.includes(identity.id);
@@ -2152,6 +2224,95 @@ export function App() {
   }, []);
   const dismissReport = useCallback((sig: string) => setCyrusReports((prev) => prev.filter((r) => r.sig !== sig)), []);
 
+  // One local chat per platform bot, kept inside the encrypted vault like other chats.
+  useEffect(() => {
+    const current = stateRef.current;
+    if (!current?.identity || locked) return;
+    const next = ensureBotChats(current);
+    if (next !== current) {
+      stateRef.current = next;
+      setState(next);
+    }
+  }, [locked, state?.identity?.id, state?.chats]);
+
+  // Direct getUpdates polling; no bridge server and no shared cross-platform chat.
+  useEffect(() => {
+    if (!state?.identity || locked || !browserOnline) return;
+    let cancelled = false;
+    let inFlight = false;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const offsets = readBotOffsets();
+        for (const meta of BOT_PLATFORMS) {
+          if (cancelled || !navigator.onLine) break;
+          const current = stateRef.current;
+          if (!current) break;
+          const config = resolveBotConfig(current.settings, meta.id);
+          if (!config.token) continue;
+          const result = await fetchBotUpdates(current.settings, meta.id, offsets[meta.id] || 0);
+          if (cancelled) return;
+          if (!result.ok) continue;
+          const updates = config.chatId
+            ? result.updates.filter((update) => !update.chatId || update.chatId === config.chatId)
+            : result.updates;
+          const latest = stateRef.current;
+          if (latest) {
+            const appended = appendBotMessages(latest, meta.id, updates.map((update) => botIncomingMessage(meta.id, update)));
+            const next = activeChatIdRef.current === botChatId(meta.id) ? markBotChatRead(appended, meta.id) : appended;
+            if (next !== latest) {
+              stateRef.current = next;
+              setState(next);
+            }
+          }
+          if (result.nextOffset) {
+            offsets[meta.id] = result.nextOffset;
+            writeBotOffsets(offsets);
+          }
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 20_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [browserOnline, locked, state?.identity?.id, state?.settings?.botConfigs, state?.settings?.botToken]);
+
+  useEffect(() => {
+    if (section !== 'cyrus' || !state?.identity || !navigator.onLine) return;
+    const { url } = resolveCloud(state.settings || { cloudUrl: '', vapidKey: '' });
+    if (!url) return;
+    let cancelled = false;
+    void cloudListReels(url, 50).then((records) => {
+      if (!cancelled && records.length) setCyrusRecords((prev) => mergeCyrusRecords(prev, records));
+    });
+    return () => { cancelled = true; };
+  }, [section, relayStatus.connected, state?.settings?.cloudUrl]);
+
+  // Pull channel packets missed while MQTT was unavailable. Each packet is still
+  // verified by ingest/verifyChannelPost before it can enter the local state.
+  useEffect(() => {
+    if (!state?.identity || !navigator.onLine || locked) return;
+    const channels = state.chats.filter((chat) => chat.kind === 'channel' && chat.channelId);
+    if (!channels.length) return;
+    const { url } = resolveCloud(state.settings || { cloudUrl: '', vapidKey: '' });
+    if (!url) return;
+    let cancelled = false;
+    const sync = async () => {
+      for (const chat of channels) {
+        if (cancelled || !chat.channelId) continue;
+        const messages = await cloudListChannelMessages(url, chat.channelId, 100);
+        if (cancelled) return;
+        for (const message of messages) ingest(message.wire, 'relay');
+      }
+    };
+    void sync();
+    const timer = window.setInterval(() => void sync(), 45_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [ingest, locked, state?.identity, state?.chats, state?.settings?.cloudUrl]);
+
   const identity = state?.identity;
   if (locked) return <LockScreen onUnlock={unlock} onWipe={wipeAll} />;
   if (!state || !identity) return <Onboarding isolatedMode={isolatedMode} onComplete={completeOnboarding} />;
@@ -2162,6 +2323,43 @@ export function App() {
     ? buildShortWebLink(myShortCode) : buildCompactWebLink(myCompactCard);
   const connectedMesh = meshStatus.peers.filter((peer) => peer.state === 'connected').length;
   const displayTransport = { ...state.transport, online: state.transport.online && browserOnline && !state.settings.meshOnly };
+  const refreshConnectChannel = async (connectId: string): Promise<number> => {
+    const current = stateRef.current;
+    if (!current?.identity) return 0;
+    const { url } = resolveCloud(current.settings || { cloudUrl: '', vapidKey: '' });
+    if (!url) {
+      notify('آدرس رلهٔ Connect تنظیم نشده است.');
+      return 0;
+    }
+    const posts = await connectRefreshChannel(url, current.identity, connectId);
+    const cached = readConnectSnapshot();
+    const channels = cached?.channels?.length ? cached.channels : channelsFromState(current);
+    const channel = channels.find((item) => item.id === connectId) || {
+      id: connectId,
+      username: connectId,
+      title: connectId,
+      status: 'active' as const,
+      postCount: posts.length,
+    };
+    const merged = mergeConnectPosts(current, channel, posts);
+    stateRef.current = merged.state;
+    setState(merged.state);
+    const cache = cached || { channels, posts: {} };
+    writeConnectSnapshot(cache.channels, { ...cache.posts, [connectId]: posts });
+    notify(merged.added ? `${toFaDigits(merged.added)} پست تازه وارد شد.` : 'پست تازهای نبود؛ کانال بهروز است.');
+    return merged.added;
+  };
+
+  const openBotChat = (platform: BotPlatform) => {
+    setSettingsOpen(false);
+    setSection('chats');
+    setActiveChatId(botChatId(platform));
+    setMobileShowChat(true);
+    const url = new URL(window.location.href);
+    url.hash = '';
+    window.history.replaceState(null, '', url);
+  };
+
   const navigate = (target: 'chats' | 'cyrus' | 'connect') => {
     setSection(target);
     setContactsOpen(false);
@@ -2199,39 +2397,6 @@ export function App() {
   };
 
 
-  useEffect(() => {
-    if (section !== 'cyrus' || !state?.identity || !navigator.onLine) return;
-    const { url } = resolveCloud(state.settings || { cloudUrl: '', vapidKey: '' });
-    if (!url) return;
-    let cancelled = false;
-    void cloudListReels(url, 50).then((records) => {
-      if (!cancelled && records.length) setCyrusRecords((prev) => mergeCyrusRecords(prev, records));
-    });
-    return () => { cancelled = true; };
-  }, [section, relayStatus.connected, state?.settings?.cloudUrl]);
-
-  // Pull channel packets missed while MQTT was unavailable. Each packet is still
-  // verified by ingest/verifyChannelPost before it can enter the local state.
-  useEffect(() => {
-    if (!state?.identity || !navigator.onLine || locked) return;
-    const channels = state.chats.filter((chat) => chat.kind === 'channel' && chat.channelId);
-    if (!channels.length) return;
-    const { url } = resolveCloud(state.settings || { cloudUrl: '', vapidKey: '' });
-    if (!url) return;
-    let cancelled = false;
-    const sync = async () => {
-      for (const chat of channels) {
-        if (cancelled || !chat.channelId) continue;
-        const messages = await cloudListChannelMessages(url, chat.channelId, 100);
-        if (cancelled) return;
-        for (const message of messages) ingest(message.wire, 'relay');
-      }
-    };
-    void sync();
-    const timer = window.setInterval(() => void sync(), 45_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
-  }, [ingest, locked, state?.identity, state?.chats, state?.settings?.cloudUrl]);
-
   return (
     <div
       className="pas-shell"
@@ -2254,7 +2419,13 @@ export function App() {
           <button type="button" className="pas-me" aria-label="پروفایل و لینک دعوت" onClick={() => setIdentityOpen(true)}>{identity.avatarUrl ? <img src={identity.avatarUrl} alt="" /> : <span>{identity.displayName.slice(0, 1)}</span>}</button>
         </div>
       </header>
-      {section === 'connect' ? <ConnectPanel identity={identity} settings={state.settings} notify={notify} /> : section === 'cyrus' ? (
+      {section === 'connect' ? <ConnectPanel
+        identity={identity}
+        settings={state.settings}
+        notify={notify}
+        onSnapshot={applyConnectSnapshot}
+        onAdded={() => navigate('chats')}
+      /> : section === 'cyrus' ? (
         <CyrusHome identity={identity} library={state.cyrus || EMPTY_CYRUS} records={cyrusRecords} mesh={mesh}
           netRef={netRef} relayLive={relayStatus.connected} blocked={state.blocked || []}
           moderation={state.moderation} owner={moderator} onBlock={cyrusBlock} onReport={cyrusReport}
@@ -2285,8 +2456,6 @@ export function App() {
             dismissedDupRef.current = true;
             setDupDetected(false);
           }}
-          externalChannels={externalChannels}
-          onOpenExternalChannels={() => navigate('connect')}
         />
       </div>
 
@@ -2373,6 +2542,7 @@ export function App() {
             setInfoOpen(false);
           }}
           onSendMessage={sendMessage}
+          onRefreshChannel={refreshConnectChannel}
           onDeleteMessage={(chatId, msgId) =>
             setState((prev) =>
               prev
@@ -2789,6 +2959,7 @@ export function App() {
         }}
         onWipeAll={wipeAll}
         onNotify={notify}
+        onOpenBotChat={openBotChat}
       />
 
       <ImageLightbox item={lightbox} onClose={() => setLightbox(null)} />
