@@ -47,7 +47,8 @@ import {
   cloudListReels,
   resolveCloud,
 } from './core/cloud';
-import { requestNotificationPermission, setAppBadge, showSystemNotification } from './core/notifications';
+import { claimNotificationEvent, requestNotificationPermission, setAppBadge, showSystemNotification } from './core/notifications';
+import { PasargadAgent } from './core/pasargadAgent';
 import { LanMesh, signMeshReceipt, verifyMeshReceipt, type MeshSnapshot } from './core/lanMesh';
 import { openAsset } from './core/largeMedia';
 import { makeMeshItem, type MeshItem, MESH_LIFETIME, MeshStorage } from './core/meshStorage';
@@ -316,6 +317,7 @@ export function App() {
   const shortWaitersRef = useRef<Map<string, Array<(wire: string) => void>>>(new Map());
   const seenIdsRef = useRef<Set<string>>(new Set(state?.seenEnvelopeIds || []));
   const envSenderMailboxRef = useRef<Map<string, string>>(new Map());
+  const agentRef = useRef<PasargadAgent | null>(null);
 
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const activeChatIdRef = useRef<string | null>(null);
@@ -931,10 +933,13 @@ export function App() {
       onCommentOnMine: (comment) => {
         const cur = stateRef.current;
         if (!cur?.settings.notifications) return;
+        const eventId = `cyrus-comment:${comment.issuer}:${comment.target.author}:${comment.target.postId}:${comment.id}`;
+        if (!claimNotificationEvent(eventId)) return;
         const name = comment.profile.name || 'یک کاربر';
         notify(`کامنت جدید از ${name} روی ریلز شما`);
         if (document.hidden && cur.settings.systemNotifications !== false) {
-          void showSystemNotification('کامنت جدید در کورش بزرگ', `${name}: ${comment.text.slice(0, 80)}`, { tag: 'cyrus-comment' });
+          // The event was claimed above before the in-app toast. Do not claim it again.
+          void showSystemNotification('کامنت جدید در کورش بزرگ', `${name}: ${comment.text.slice(0, 80)}`, { tag: eventId });
         }
       },
       loadAsset: async (id) => meshRef.current?.storage.get(id),
@@ -1639,6 +1644,44 @@ export function App() {
       }
     }
   };
+
+  // Deterministic local maintenance; no AI provider or network is required.
+  useEffect(() => {
+    agentRef.current?.stop();
+    agentRef.current = null;
+    if (!meshIdentityId || locked || !state?.identity) return;
+    const agent = new PasargadAgent({
+      enabled: true,
+      autoSyncMirrors: false,
+      autoRetryOutbox: false,
+      autoDrainInbox: true,
+      autoPruneCache: true,
+      intervalMs: 45_000,
+    }, {
+      getState: () => stateRef.current,
+      isOnline: () => navigator.onLine,
+      checkRelayHealth: () => Boolean(relayRef.current?.getSnapshot().connected),
+      drainInbox: () => drainInbox(false),
+      syncMirrorSource: async () => {},
+      retryQueuedMessage: () => false,
+      pruneMeshExpired: async () => {
+        const storage = meshRef.current?.storage;
+        if (!storage) return 0;
+        const rows = await storage.list();
+        const expired = rows.filter((row) => !row.keep && row.expiresAt <= Date.now());
+        await Promise.all(expired.map((row) => storage.delete(row.id)));
+        return expired.length;
+      },
+      onProposals: () => {},
+      onLog: () => {},
+    });
+    agentRef.current = agent;
+    agent.start();
+    return () => {
+      agent.stop();
+      if (agentRef.current === agent) agentRef.current = null;
+    };
+  }, [drainInbox, locked, meshIdentityId, state?.identity]);
 
   const toggleReaction = (chatId: string, msgId: string, emoji: string) => {
     const cur = stateRef.current;
