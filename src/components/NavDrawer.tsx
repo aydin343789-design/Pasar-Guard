@@ -1,7 +1,9 @@
 import React from 'react';
 import {
   Copy,
-  KeyRound,\n  BookOpen,\n  MessageCircle,
+  KeyRound,
+  BookOpen,
+  MessageCircle,
   Lock,
   Megaphone,
   Moon,
@@ -29,7 +31,9 @@ interface NavDrawerProps {
   onOpenAddContact: () => void;
   onOpenCreateGroup: () => void;
   onOpenCreateChannel: () => void;
-  onOpenSettings: () => void;\n  onOpenTheFeed: () => void;\n  onOpenHelp: () => void;
+  onOpenSettings: () => void;
+  onOpenTheFeed: () => void;
+  onOpenHelp: () => void;
   onLockNow: () => void;
 }
 
@@ -49,6 +53,8 @@ export const NavDrawer: React.FC<NavDrawerProps> = ({
   onOpenCreateGroup,
   onOpenCreateChannel,
   onOpenSettings,
+  onOpenTheFeed,
+  onOpenHelp,
   onLockNow,
 }) => {
   if (!open) return null;
