@@ -18,6 +18,9 @@ jobs:
         with:
           node-version: 22
 
+      - name: Install project dependencies
+        run: npm ci
+
       - name: Install Wrangler
         run: npm install -g wrangler@4.176.0
 
