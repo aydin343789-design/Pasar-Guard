@@ -2,6 +2,9 @@ name: Deploy Pasargad Worker
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - fix-channel-navigation-routing
 
 jobs:
   deploy:
