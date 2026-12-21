@@ -10,6 +10,7 @@ import type {
 const MESH_CHANNEL_NAME = 'gereh_p2p_mesh_bus_v1';
 const BLIND_RELAY_POOL_KEY = 'gereh_blind_relay_pool_v1';
 const RELAY_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_BLIND_WIRE_BYTES = 32 * 1024;
 
 export const DEFAULT_RELAYS: BlindRelayNode[] = [
   {
@@ -73,10 +74,10 @@ export const DEFAULT_RELAYS: BlindRelayNode[] = [
     url: 'wss://test.mosquitto.org:8081/mqtt',
     kind: 'mqtt-websocket',
     isPublic: true,
-    enabled: false,
-    latencyMs: 180,
+    enabled: true,
+    latencyMs: 140,
     storedCount: 0,
-    note: 'بروکر پشتیبان سوم (در صورت نیاز فعال می‌شود).',
+    note: 'بروکر پشتیبان سوم همزمان برای سریع‌ترین تحویل و تاب‌آوری بیشتر (اضافه‌شده در نسخهٔ مسیرچندگانه).',
   },
   {
     id: 'relay-volunteer-eu',
@@ -101,7 +102,7 @@ export function readBlindRelayPool(): BlindRelayEnvelope[] {
     if (!raw) return [];
     const list = JSON.parse(raw) as BlindRelayEnvelope[];
     const now = Date.now();
-    return list.filter((item) => item && item.expiresAt > now);
+    return list.filter((item) => item && item.expiresAt > now && utf8ToBytes(item.wire || '').length <= MAX_BLIND_WIRE_BYTES);
   } catch {
     return [];
   }
@@ -110,7 +111,9 @@ export function readBlindRelayPool(): BlindRelayEnvelope[] {
 function writeBlindRelayPool(items: BlindRelayEnvelope[]): void {
   try {
     // Keep at most 120 recent sealed envelopes so storage stays light
-    const trimmed = items.slice(-120);
+    const trimmed = items
+      .filter((item) => utf8ToBytes(item.wire || '').length <= MAX_BLIND_WIRE_BYTES)
+      .slice(-120);
     localStorage.setItem(BLIND_RELAY_POOL_KEY, JSON.stringify(trimmed));
   } catch {
     // Ignore storage quota overflow without leaking plaintext

@@ -9,6 +9,7 @@ import {
   utf8ToBytes,
 } from './encoding';
 import type { GerehAppState } from './types';
+import { compactVaultState } from './vaultMedia';
 
 const VAULT_DATA_KEY = 'gereh_vault_blob_v1';
 const DEVICE_KEY_SLOT = 'gereh_keystore_sym_v1';
@@ -85,24 +86,39 @@ export function saveVault(state: GerehAppState, passcode?: string): number {
   const usePasscode = Boolean(passcode && passcode.length > 0 && state.passcodeEnabled);
   const key = usePasscode ? derivePasscodeKey(passcode!, salt) : getOrCreateDeviceKey();
 
-  const serialized = utf8ToBytes(JSON.stringify(state));
-  const ct = chacha20poly1305(key, nonce, AAD).encrypt(serialized);
-  const blob: StoredVaultBlob = {
-    v: 1,
-    protectedByPasscode: usePasscode,
-    salt: bytesToBase64Url(salt),
-    nonce: bytesToBase64Url(nonce),
-    ct: bytesToBase64Url(ct),
-    updatedAt: Date.now(),
+  // Keep large inline media and encrypted packets out of localStorage. The
+  // compact copy is restored from IndexedDB by hydrateVaultState on next load.
+  const compact = compactVaultState(state);
+  const serialize = (value: GerehAppState) => {
+    const serialized = utf8ToBytes(JSON.stringify(value));
+    const ct = chacha20poly1305(key, nonce, AAD).encrypt(serialized);
+    const blob: StoredVaultBlob = {
+      v: 1,
+      protectedByPasscode: usePasscode,
+      salt: bytesToBase64Url(salt),
+      nonce: bytesToBase64Url(nonce),
+      ct: bytesToBase64Url(ct),
+      updatedAt: Date.now(),
+    };
+    return JSON.stringify(blob);
   };
+
+  let encoded: string;
+  try {
+    encoded = serialize(compact);
+    store.setItem(VAULT_DATA_KEY, encoded);
+  } catch (error) {
+    // If the browser is already near quota, aggressively externalize inline
+    // media and retain only the latest 20 messages per chat before retrying.
+    const fallback = compactVaultState(state, true);
+    encoded = serialize(fallback);
+    store.setItem(VAULT_DATA_KEY, encoded);
+  }
 
   if (usePasscode) {
     // Do not leave unwrapped device master key around when locked by passcode
     store.removeItem(DEVICE_KEY_SLOT);
   }
-
-  const encoded = JSON.stringify(blob);
-  store.setItem(VAULT_DATA_KEY, encoded);
   if (state.identity) {
     try { store.setItem(MEDIA_SPACE_KEY, state.identity.id); } catch { /* The vault was already saved. */ }
   }

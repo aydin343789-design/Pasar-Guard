@@ -2,8 +2,8 @@ import { useRef, useState } from 'react';
 import { ImagePlus, RotateCcw } from 'lucide-react';
 import type { AppSettings } from '../core/types';
 
-export const PASARGAD_LOGO = `${import.meta.env.BASE_URL}images/pasargad-emblem.jpg`;
-export const PASARGAD_WALLPAPER = `${import.meta.env.BASE_URL}images/pasargad-landscape.jpg`;
+export const PASARGAD_LOGO = `/images/pasargad-emblem.jpg`;
+export const PASARGAD_WALLPAPER = `/images/pasargad-landscape.jpg`;
 
 export function brandAsset(custom: string | undefined, fallback: string) {
   return typeof custom === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(custom) ? custom : fallback;

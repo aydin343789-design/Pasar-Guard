@@ -223,7 +223,7 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
               onNotify={onNotify}
             />
           ) : (
-            <Avatar name={chat.title} color={chat.avatarColor} src={chat.avatarUrl} kind={chat.kind} size="xl" />
+            <Avatar name={chat.title} color={chat.avatarColor} src={chat.avatarUrl} fallbackSrc={chat.fallbackAvatarUrl} kind={chat.kind} size="xl" />
           )}
 
           <div className="flex items-center gap-1.5 mt-3">

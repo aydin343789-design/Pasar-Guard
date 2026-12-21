@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState, useEffect } from 'react';
 import {
   BadgeCheck,
+  Bot,
   Check,
   CheckCheck,
   Clock,
@@ -20,8 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import { formatChatListTimeFa, toFaDigits } from '../core/encoding';
+import { cleanTelegramText } from '../core/telegramFormat';
 import type { Chat, ChatFolder, ChatMessage, Contact, TransportConfig } from '../core/types';
-import type { ConnectChannel } from '../core/connect';
 import { Avatar } from './Avatar';
 
 interface SidebarProps {
@@ -41,8 +42,6 @@ interface SidebarProps {
   onOpenCreateChannel: () => void;
   onSwitchToSecondDevice: () => void;
   onDismissDuplicateBanner: () => void;
-  externalChannels?: ConnectChannel[];
-  onOpenExternalChannels?: () => void;
 }
 
 const FOLDERS: { id: ChatFolder; label: string }[] = [
@@ -69,8 +68,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenCreateChannel,
   onSwitchToSecondDevice,
   onDismissDuplicateBanner,
-  externalChannels = [],
-  onOpenExternalChannels,
 }) => {
   const [folder, setFolder] = useState<ChatFolder>('all');
   const [query, setQuery] = useState('');
@@ -150,12 +147,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
         ) : (
           <FileText size={13} className="shrink-0" />
         );
+      const cleanCaption = last.text ? cleanTelegramText(last.text).replace(/\n+/g, ' ') : '';
       const label =
-        last.media.kind === 'image'
-          ? last.text || 'عکس'
-          : last.media.kind === 'voice'
-            ? 'پیام صوتی'
-            : last.media.name;
+        last.media.mediaSubtype === 'sticker'
+          ? 'استیکر'
+          : last.media.mediaSubtype === 'roundvideo'
+            ? cleanCaption || 'پیام ویدئویی'
+            : last.media.kind === 'image'
+              ? cleanCaption || 'عکس'
+              : last.media.kind === 'voice' || last.media.mediaSubtype === 'audio'
+                ? cleanCaption || 'پیام صوتی'
+                : last.media.mimeType?.startsWith('video/') || last.media.mediaSubtype === 'video'
+                  ? cleanCaption || 'ویدئو'
+                  : last.media.name;
       return (
         <span className="inline-flex items-center gap-1 truncate">
           {prefix && <span className="font-medium opacity-90">{prefix}</span>}
@@ -167,7 +171,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return (
       <span className="truncate">
         {prefix && <span className="font-medium opacity-90">{prefix}</span>}
-        {last.text}
+        {chat.connectChannelId ? cleanTelegramText(last.text).replace(/\n+/g, ' ') : last.text}
       </span>
     );
   };
@@ -316,16 +320,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Chat List */}
       <div className="flex-1 overflow-y-auto tg-scroll p-1.5 pb-24 md:pb-1.5">
-        {(folder === 'all' || folder === 'channel') && externalChannels.length > 0 && (
-          <div className="mb-1.5" aria-label="کانال‌های عمومی متصل‌شده">
-            {externalChannels.filter((channel) => !query || channel.title.toLowerCase().includes(query.toLowerCase()) || channel.username.toLowerCase().includes(query.toLowerCase())).map((channel) => (
-              <button key={channel.id} type="button" onClick={onOpenExternalChannels} className="w-full flex items-center gap-3 px-2.5 py-2.5 rounded-2xl text-right transition-colors cursor-pointer hover:bg-[var(--tg-bg-hover)]">
-                <Avatar name={channel.title || channel.username} color="linear-gradient(135deg,#2a9d8f,#226f86)" kind="channel" size={compact ? 'sm' : 'md'} />
-                <div className="flex-1 min-w-0"><div className="flex items-center gap-1"><Megaphone size={13} style={{ color: 'var(--tg-accent)' }} /><span className="text-[14px] font-semibold truncate" style={{ color: 'var(--tg-text)' }}>{channel.title || `@${channel.username}`}</span><BadgeCheck size={14} style={{ color: 'var(--tg-accent)' }} /></div><div className="text-[12px] truncate mt-1" style={{ color: 'var(--tg-text-secondary)' }}>@{channel.username} · {toFaDigits(channel.postCount)} پست</div></div>
-              </button>
-            ))}
-          </div>
-        )}
         {filteredChats.length === 0 ? (
           <div className="flex flex-col items-center justify-center text-center py-14 px-6">
             <p className="text-sm font-semibold" style={{ color: 'var(--tg-text-secondary)' }}>
@@ -365,6 +359,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   name={chat.title}
                   color={chat.avatarColor}
                   src={chat.avatarUrl}
+                  fallbackSrc={chat.fallbackAvatarUrl}
                   kind={chat.kind}
                   size={compact ? 'sm' : 'md'}
                   online={isOnline}
@@ -373,7 +368,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1 min-w-0">
-                      {chat.kind === 'direct' && (
+                      {chat.botPlatform ? (
+                        <Bot size={13} className="shrink-0" style={{ color: 'var(--tg-accent)' }} />
+                      ) : chat.kind === 'direct' && (
                         <Lock
                           size={12}
                           className="shrink-0"

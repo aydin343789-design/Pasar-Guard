@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bookmark, Megaphone, Users } from 'lucide-react';
 import { getInitials } from '../core/encoding';
 import type { ChatKind } from '../core/types';
@@ -7,6 +7,7 @@ interface AvatarProps {
   name: string;
   color: string;
   src?: string;
+  fallbackSrc?: string;
   kind?: ChatKind;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   online?: boolean;
@@ -33,19 +34,35 @@ export const Avatar: React.FC<AvatarProps> = ({
   name,
   color,
   src,
+  fallbackSrc,
   kind = 'direct',
   size = 'md',
   online = false,
   className = '',
 }) => {
+  const candidates = [src, fallbackSrc].filter((value, idx, arr): value is string => Boolean(value) && arr.indexOf(value) === idx);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    setAttempt(0);
+  }, [src, fallbackSrc]);
+
+  const activeSrc = candidates[attempt];
+
   return (
     <div
       className={`relative shrink-0 rounded-full flex items-center justify-center overflow-hidden font-bold text-white shadow-xs ${SIZE_MAP[size]} ${className}`}
       style={{ background: color }}
       aria-hidden="true"
     >
-      {src ? (
-        <img src={src} alt="" className="w-full h-full object-cover" />
+      {activeSrc ? (
+        <img
+          src={activeSrc}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover"
+          onError={() => setAttempt((prev) => prev + 1)}
+        />
       ) : kind === 'saved' ? (
         <Bookmark size={ICON_SIZE[size]} fill="currentColor" strokeWidth={1.8} />
       ) : kind === 'channel' ? (

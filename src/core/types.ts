@@ -100,12 +100,20 @@ export interface MediaAttachment {
   chunkSize: number;
   sha256Hex: string;
   dataUrl: string; // decrypted data URI stored inside the encrypted local vault
+  externalUrl?: string; // public HTTPS media URL from Pasargad Connect (not stored as a data URI)
+  fallbackUrl?: string; // direct CDN fallback URL when the relay proxy is unavailable
+  posterUrl?: string; // video poster/thumbnail frame from Telegram
+  durationLabel?: string; // e.g. "01:24" for video / voice / audio
+  mediaSubtype?: 'photo' | 'video' | 'roundvideo' | 'voice' | 'audio' | 'file' | 'sticker';
+  postLink?: string; // original https://t.me/<channel>/<id> link
   transfer?: LargeMediaReference;
   width?: number;
   height?: number;
   durationSec?: number; // for voice messages
   waveform?: number[]; // normalized 0.1..1 bars for voice player
   syntheticTone?: boolean; // true if generated when browser mic is unavailable
+  // Large inline media is kept outside the encrypted vault (IndexedDB) and restored on load.
+  localMediaId?: string;
 }
 
 export interface LargeMediaReference {
@@ -134,6 +142,8 @@ export interface EnvelopeProof {
   transportUsed: TransportMode;
   sealedSenderHidden: boolean;
   chunkCount?: number;
+  // Large encrypted wire packets are stored outside the vault as well.
+  localWireId?: string;
 }
 
 export interface MessageReplyRef {
@@ -151,6 +161,7 @@ export interface ChatMessage {
   outgoing: boolean;
   text: string;
   media?: MediaAttachment;
+  album?: MediaAttachment[]; // several media of one Telegram post, shown together
   replyTo?: MessageReplyRef;
   reactions?: Record<string, string[]>; // emoji -> array of senderIds
   timestamp: number;
@@ -160,6 +171,9 @@ export interface ChatMessage {
   isSystem?: boolean;
   proof?: EnvelopeProof;
   invite?: ChatInviteCard;
+  viewsLabel?: string; // formatted views counter for Telegram posts (e.g. "12.4K")
+  forwardedFrom?: string; // origin channel name when forwarded in Telegram
+  postUrl?: string; // original Telegram message URL (https://t.me/channel/id)
 }
 
 export interface ChatInviteCard {
@@ -180,6 +194,7 @@ export interface Chat {
   description?: string;
   avatarColor: string;
   avatarUrl?: string;
+  fallbackAvatarUrl?: string;
   pinned?: boolean;
   muted?: boolean;
   unreadCount: number;
@@ -200,6 +215,11 @@ export interface Chat {
   channelRole?: ChannelRole;
   channelSettings?: ChannelSettings;
   adminIds?: string[];
+  // Read-only public channel imported through Pasargad Connect (for example Telegram).
+  // Deliberately separate from channelId: imported posts must not enter native relay signing.
+  connectChannelId?: string;
+  // Local chat dedicated to a platform bot (Telegram / Bale / Rubika).
+  botPlatform?: 'telegram' | 'bale' | 'rubika';
 }
 
 export interface ChannelSettings {
@@ -246,6 +266,7 @@ export interface AppSettings {
   botPlatform?: 'telegram' | 'bale' | 'rubika';
   botToken?: string; // encrypted inside the vault; never bundled in the APK
   botChatId?: string;
+  botConfigs?: Partial<Record<'telegram' | 'bale' | 'rubika', { token?: string; chatId?: string; bridgeUrl?: string }>>;
   artwork?: { logo?: string; wallpaper?: string };
 }
 
@@ -348,6 +369,8 @@ export interface GerehAppState {
   chats: Chat[];
   messages: Record<string, ChatMessage[]>; // chatId -> messages
   seenEnvelopeIds: string[]; // replay protection cache
+  // Chats the user deleted locally; imported/bot chats with these ids are not re-created.
+  removedChatIds?: string[];
   simPeers: Record<string, SimulatedPeerSecrets>;
   relays: BlindRelayNode[];
   transport: TransportConfig;

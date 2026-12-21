@@ -19,7 +19,7 @@ import {
 } from './CyrusPlayback';
 import '../cyrus.css';
 
-const base = import.meta.env.BASE_URL;
+const base = '/';
 const SAMPLES: CyrusViewPost[] = [
   { id: 'sample-takht', caption: 'سایه‌روشن تخت جمشید', file: 'persepolis', duration: 30 },
   { id: 'sample-damavand', caption: 'سپیده‌دم دماوند', file: 'damavand', duration: 36 },

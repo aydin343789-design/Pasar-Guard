@@ -1,6 +1,6 @@
 /** System (OS-level) notifications for messages/activity while the app runs. */
 
-const ICON = `${import.meta.env.BASE_URL}images/icon-192.png`;
+const ICON = '/images/icon-192.png';
 const SEEN_KEY = 'pasargad_notification_events_v1';
 const MAX_SEEN = 800;
 

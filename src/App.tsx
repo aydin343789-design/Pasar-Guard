@@ -1,5 +1,6 @@
+'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Film, MessageCircle, Network, Radio, Settings, Users } from 'lucide-react';
+import { Film, Globe2, MessageCircle, Network, Radio, Settings, Users } from 'lucide-react';
 import {
   createChannelKeyPair,
   createSenderKey,
@@ -53,7 +54,7 @@ import { LanMesh, signMeshReceipt, verifyMeshReceipt, type MeshSnapshot } from '
 import { openAsset } from './core/largeMedia';
 import { makeMeshItem, type MeshItem, MESH_LIFETIME, MeshStorage } from './core/meshStorage';
 import { PublicMqttRelay, type RelayConnectionSnapshot } from './core/mqttRelay';
-import { buildInitialState, upgradeStateIfNeeded } from './core/seed';
+import { buildInitialState, PROTECTED_CHAT_IDS, upgradeStateIfNeeded } from './core/seed';
 import {
   buildCompactWebLink,
   buildShortWebLink,
@@ -102,6 +103,7 @@ import {
   saveVault,
   wipeVaultCompletely,
 } from './core/vault';
+import { clearVaultMedia, hasVaultReferences, hydrateVaultState } from './core/vaultMedia';
 import { AddContactModal } from './components/AddContactModal';
 import { ChatInfoDrawer } from './components/ChatInfoDrawer';
 import { ChatWindow } from './components/ChatWindow';
@@ -121,11 +123,34 @@ import { MeshPanel } from './components/MeshPanel';
 import { CyrusHome } from './components/CyrusHome';
 import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
 import { ConnectPanel } from './components/ConnectPanel';
+import { TelegramRoutesPanel } from './components/TelegramRoutesPanel';
 import { HelpContactModal } from './components/HelpContactModal';
-import type { ConnectChannel } from './core/connect';
+import { avatarToDataUrl, connectAddChannel, connectListSnapshot, connectRefreshChannel, detectConnectWorkerVersion, resolveChannelAvatars, type ConnectChannel, type ConnectPostsByChannel } from './core/connect';
+import {
+  channelsFromState,
+  connectChatId,
+  mergeConnectPosts,
+  mergeConnectSnapshot,
+  readConnectSnapshot,
+  writeConnectSnapshot,
+} from './core/connectChat';
+import { fetchBotUpdates, resolveBotConfig, sendBotMessage, type BotPlatform } from './core/bots';
+import {
+  appendBotMessages,
+  appendBotOutgoing,
+  BOT_PLATFORMS,
+  botChatId,
+  botIncomingMessage,
+  botOutgoingMessage,
+  botReplyMessage,
+  ensureBotChats,
+  markBotChatRead,
+  readBotOffsets,
+  writeBotOffsets,
+} from './core/botChat';
 
 const RELAY_PREFIX = 'gereh/v2';
-const APP_RELEASE_NUMBER = Number(import.meta.env.VITE_RELEASE_NUMBER || 16);
+const APP_RELEASE_NUMBER = Number(process.env.NEXT_PUBLIC_RELEASE_NUMBER || 16);
 const RELEASES_API = 'https://api.github.com/repos/aydin343789-design/Pasar-Guard/releases/latest';
 const EMPTY_MESH: MeshSnapshot = { peers: [], pending: 0, sent: 0, received: 0 };
 const CYRUS_FEED_KEY = 'pasargad_cyrus_feed_v1';
@@ -320,12 +345,13 @@ export function App() {
   const seenIdsRef = useRef<Set<string>>(new Set(state?.seenEnvelopeIds || []));
   const envSenderMailboxRef = useRef<Map<string, string>>(new Map());
   const agentRef = useRef<PasargadAgent | null>(null);
+  const connectCacheAppliedRef = useRef(false);
 
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const activeChatIdRef = useRef<string | null>(null);
   activeChatIdRef.current = activeChatId;
   const [mobileShowChat, setMobileShowChat] = useState(false);
-  const [section, setSection] = useState<'chats' | 'cyrus' | 'connect'>(() => window.location.hash.startsWith('#connect') ? 'connect' : window.location.hash.startsWith('#cyrus') ? 'cyrus' : 'chats');
+  const [section, setSection] = useState<'chats' | 'cyrus' | 'connect' | 'routes'>(() => window.location.hash.startsWith('#routes') || window.location.hash.startsWith('#shield') ? 'routes' : window.location.hash.startsWith('#connect') ? 'connect' : window.location.hash.startsWith('#cyrus') ? 'cyrus' : 'chats');
   const [cyrusTarget, setCyrusTarget] = useState(() => window.location.hash.match(/^#cyrus\/([a-f0-9]{24})$/)?.[1]);
   const [mesh, setMesh] = useState<LanMesh | null>(null);
   const [meshStatus, setMeshStatus] = useState<MeshSnapshot>(EMPTY_MESH);
@@ -354,11 +380,43 @@ export function App() {
   const [dupDetected, setDupDetected] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [appUpdate, setAppUpdate] = useState<AppUpdateInfo | null>(null);
-  const [externalChannels, setExternalChannels] = useState<ConnectChannel[]>(() => {
-    try { return JSON.parse(localStorage.getItem('pasargad_connect_channels_v1') || '[]') as ConnectChannel[]; } catch { return []; }
-  });
   const [pendingInvite, setPendingInvite] = useState<string | null>(() => readInviteFromLocation());
   const toastTimer = useRef<number | null>(null);
+
+  // One shared UI snapshot is used by the Android/browser back handler. Keeping
+  // it in a ref avoids stale state when several overlays are opened in a row.
+  const navigationRef = useRef({
+    section,
+    mobileShowChat,
+    lightbox,
+    infoOpen,
+    settingsOpen,
+    contactsOpen,
+    addContactOpen,
+    identityOpen,
+    createMode,
+    helpContact,
+    drawerOpen,
+    meshOpen,
+    dupDetected,
+    shareInviteChatId,
+  });
+  navigationRef.current = {
+    section,
+    mobileShowChat,
+    lightbox,
+    infoOpen,
+    settingsOpen,
+    contactsOpen,
+    addContactOpen,
+    identityOpen,
+    createMode,
+    helpContact,
+    drawerOpen,
+    meshOpen,
+    dupDetected,
+    shareInviteChatId,
+  };
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -462,16 +520,102 @@ export function App() {
     return () => { window.removeEventListener('online', changed); window.removeEventListener('offline', changed); };
   }, []);
 
-  // Persist encrypted vault
+  // Restore media that was moved out of the vault into IndexedDB after a reload.
   useEffect(() => {
-    if (state?.identity && !locked) {
+    if (!state || !hasVaultReferences(state)) return;
+    let cancelled = false;
+    void hydrateVaultState(state).then((restored) => {
+      if (cancelled || restored === state || stateRef.current !== state) return;
+      stateRef.current = restored;
+      setState(restored);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [state]);
+
+  // Persist encrypted vault. Debounced: re-encrypting the whole state on every
+  // small update made sending and typing feel slow.
+  useEffect(() => {
+    if (!state?.identity || locked) return;
+    const timer = window.setTimeout(() => {
       try {
         saveVault(state, passcodeRef.current);
       } catch {
         notify('فضای ذخیره محلی پر شده است.');
       }
-    }
+    }, 800);
+    return () => window.clearTimeout(timer);
   }, [state, locked, notify]);
+
+  // Flush the latest state when the page is hidden or closed.
+  useEffect(() => {
+    const flush = () => {
+      const cur = stateRef.current;
+      if (cur?.identity && !locked) {
+        try { saveVault(cur, passcodeRef.current); } catch { /* best effort */ }
+      }
+    };
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, [locked]);
+
+  // Android/browser back always closes the topmost UI layer first. The current
+  // history entry is turned into a root sentinel and a fresh active entry is
+  // pushed, so even the root screen can never navigate back out of the app.
+  const handleBack = useCallback(() => {
+    const current = navigationRef.current;
+    let nextSection = current.section;
+
+    if (current.lightbox) {
+      setLightbox(null);
+    } else if (current.meshOpen) {
+      setMeshOpen(false);
+    } else if (current.settingsOpen) {
+      setSettingsOpen(false);
+    } else if (current.infoOpen) {
+      setInfoOpen(false);
+    } else if (current.contactsOpen) {
+      setContactsOpen(false);
+    } else if (current.addContactOpen) {
+      setAddContactOpen(false);
+    } else if (current.identityOpen) {
+      setIdentityOpen(false);
+    } else if (current.createMode) {
+      setCreateMode(null);
+    } else if (current.helpContact) {
+      setHelpContact(null);
+    } else if (current.drawerOpen) {
+      setDrawerOpen(false);
+    } else if (current.dupDetected) {
+      dismissedDupRef.current = true;
+      setDupDetected(false);
+    } else if (current.shareInviteChatId) {
+      setShareInviteChatId(null);
+    } else if (current.section !== 'chats') {
+      setSection('chats');
+      setCyrusTarget(undefined);
+      setMobileShowChat(false);
+      nextSection = 'chats';
+    } else if (current.mobileShowChat) {
+      setMobileShowChat(false);
+      setInfoOpen(false);
+    }
+
+    // Keep the URL and the React section in sync after every Back action.
+    const url = new URL(window.location.href);
+    url.hash = nextSection === 'chats' ? '' : `#${nextSection}`;
+    window.history.replaceState({ pasargadGuard: true }, '', url);
+    window.history.pushState({ pasargadGuard: false }, '', url);
+  }, []);
+
+  useEffect(() => {
+    // Establish a back sentinel on first mount, including when the app was
+    // opened from another page or restored by Android.
+    window.history.replaceState({ pasargadGuard: true }, '');
+    window.history.pushState({ pasargadGuard: false }, '');
+    const onPop = () => handleBack();
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [handleBack]);
 
   // Guest second device opens Nearby automatically
   useEffect(() => {
@@ -490,14 +634,70 @@ export function App() {
     }
   }, [state?.identity, pendingInvite]);
 
-  useEffect(() => {
-    const onConnectChannels = (event: Event) => setExternalChannels(((event as CustomEvent<ConnectChannel[]>).detail || []) as ConnectChannel[]);
-    window.addEventListener('pasargad-connect-channels', onConnectChannels);
-    return () => window.removeEventListener('pasargad-connect-channels', onConnectChannels);
+  // Store channel pictures inside the vault, so they survive restarts and offline use.
+  const hydrateAvatars = useCallback(async (channels: ConnectChannel[]) => {
+    for (const channel of channels) {
+      if (!channel.avatarUrl && !channel.fallbackAvatarUrl) continue;
+      const id = connectChatId(channel.id);
+      const chat = stateRef.current?.chats.find((c) => c.id === id);
+      if (!chat || chat.avatarUrl?.startsWith('data:')) continue;
+      const dataUrl = await avatarToDataUrl(channel.avatarUrl || '', channel.fallbackAvatarUrl);
+      const cur = stateRef.current;
+      if (!dataUrl || !cur) continue;
+      const next = { ...cur, chats: cur.chats.map((c) => (c.id === id ? { ...c, avatarUrl: dataUrl } : c)) };
+      stateRef.current = next;
+      setState(next);
+    }
   }, []);
+
+  const applyConnectSnapshot = useCallback((channels: ConnectChannel[], posts: ConnectPostsByChannel) => {
+    const current = stateRef.current;
+    if (!current) return;
+    writeConnectSnapshot(channels, posts);
+    const next = mergeConnectSnapshot(current, channels, posts);
+    stateRef.current = next;
+    setState(next);
+    void hydrateAvatars(channels);
+  }, [hydrateAvatars]);
+
+  // Imported Telegram channels live in the same chats/messages store as every
+  // other chat. This also makes their posts available from the normal ChatWindow.
+  useEffect(() => {
+    const current = stateRef.current;
+    if (!current?.identity || locked) return;
+
+    if (!connectCacheAppliedRef.current) {
+      connectCacheAppliedRef.current = true;
+      const cached = readConnectSnapshot();
+      if (cached) {
+        const next = mergeConnectSnapshot(current, cached.channels, cached.posts);
+        stateRef.current = next;
+        setState(next);
+      }
+    }
+
+    if (!browserOnline || !navigator.onLine) return;
+    const { url } = resolveCloud(current.settings || { cloudUrl: '', vapidKey: '' });
+    if (!url) return;
+    let cancelled = false;
+    void connectListSnapshot(url)
+      .then((snapshot) => {
+        if (!cancelled) applyConnectSnapshot(snapshot.channels, snapshot.posts);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [applyConnectSnapshot, browserOnline, locked, state?.identity?.id, state?.settings?.cloudUrl]);
 
   useEffect(() => {
     const onHash = () => {
+      if (window.location.hash.startsWith('#routes') || window.location.hash.startsWith('#shield')) {
+        setSection('routes');
+        return;
+      }
+      if (window.location.hash.startsWith('#connect')) {
+        setSection('connect');
+        return;
+      }
       if (window.location.hash.startsWith('#cyrus')) {
         setCyrusTarget(window.location.hash.match(/^#cyrus\/([a-f0-9]{24})$/)?.[1]);
         setSection('cyrus');
@@ -1330,6 +1530,7 @@ export function App() {
     const space = stateRef.current?.identity?.id || readMediaSpace();
     meshRef.current?.close();
     if (space) void new MeshStorage(space).clear().catch(() => {});
+    void clearVaultMedia().catch(() => {});
     wipeVaultCompletely();
     passcodeRef.current = undefined;
     seenIdsRef.current = new Set();
@@ -1344,6 +1545,12 @@ export function App() {
     setSection('chats');
     setActiveChatId(chatId);
     setMobileShowChat(true);
+    const selected = stateRef.current?.chats.find((chat) => chat.id === chatId);
+    if (selected?.connectChannelId) {
+      // Refresh exact Telegram media when the channel is opened. If the live
+      // relay is older, the cached snapshot remains available as fallback.
+      window.setTimeout(() => { void refreshConnectChannel(selected.connectChannelId!).catch(() => {}); }, 0);
+    }
     setState((prev) =>
       prev ? { ...prev, chats: prev.chats.map((c) => (c.id === chatId ? { ...c, unreadCount: 0 } : c)) } : prev
     );
@@ -1456,6 +1663,27 @@ export function App() {
 
   const sendMessage = async (payload: { text: string; media?: MediaAttachment; replyTo?: MessageReplyRef; asset?: MeshItem }) => {
     const chatId = activeChatIdRef.current;
+    const botStart = stateRef.current;
+    const botChat = botStart?.chats.find((c) => c.id === chatId);
+    if (botChat?.botPlatform) {
+      const platform = botChat.botPlatform;
+      const outgoing = botOutgoingMessage(platform, payload.text);
+      const withOutgoing = appendBotOutgoing(botStart!, platform, outgoing);
+      stateRef.current = withOutgoing;
+      setState(withOutgoing);
+      const result = await sendBotMessage(withOutgoing.settings, platform, payload.text);
+      const latest = stateRef.current || withOutgoing;
+      const appended = appendBotMessages(
+        latest,
+        platform,
+        [botReplyMessage(platform, result.ok ? `ارسال شد به ${BOT_PLATFORMS.find((p) => p.id === platform)?.handle}.` : result.error || 'ارسال انجام نشد.')]
+      );
+      const next = activeChatIdRef.current === botChatId(platform) ? markBotChatRead(appended, platform) : appended;
+      stateRef.current = next;
+      setState(next);
+      notify(result.ok ? 'پیام مستقیم به ربات ارسال شد.' : (result.error || 'ارسال انجام نشد.'));
+      return result.ok;
+    }
     const ownerId = stateRef.current?.identity?.id;
     if (payload.asset) {
       const local = meshRef.current;
@@ -1470,6 +1698,7 @@ export function App() {
     }
     const cur = stateRef.current;
     const activeChat = cur?.chats.find((c) => c.id === chatId) || null;
+    if (activeChat?.connectChannelId) return false;
     if (!cur?.identity || cur.identity.id !== ownerId || !activeChat) return false;
     const identity = cur.identity;
     const localOnly = Boolean(cur.settings.meshOnly || payload.media?.transfer || !cur.transport.online || !navigator.onLine);
@@ -1699,7 +1928,7 @@ export function App() {
     const cur = stateRef.current;
     const chat = cur?.chats.find((item) => item.id === chatId);
     const target = cur?.messages[chatId]?.find((item) => item.id === msgId);
-    if (!cur?.identity || !chat || chat.kind !== 'channel' || !target) return;
+    if (!cur?.identity || !chat || chat.kind !== 'channel' || chat.connectChannelId || !target) return;
     const identity = cur.identity;
     const currentUsers = target.reactions?.[emoji] || [];
     const remove = currentUsers.includes(identity.id);
@@ -2152,52 +2381,61 @@ export function App() {
   }, []);
   const dismissReport = useCallback((sig: string) => setCyrusReports((prev) => prev.filter((r) => r.sig !== sig)), []);
 
-  const identity = state?.identity;
-  if (locked) return <LockScreen onUnlock={unlock} onWipe={wipeAll} />;
-  if (!state || !identity) return <Onboarding isolatedMode={isolatedMode} onComplete={completeOnboarding} />;
-
-  const myShortCode = makeShortCode('u', identity.ed25519Public);
-  const myCompactCard = encodeContactCard(identityToCard(identity));
-  const myShortLink = typeof identity.avatarUrl === 'string' && identity.avatarUrl.startsWith('data:image/') && identity.avatarUrl.length <= 180_000
-    ? buildShortWebLink(myShortCode) : buildCompactWebLink(myCompactCard);
-  const connectedMesh = meshStatus.peers.filter((peer) => peer.state === 'connected').length;
-  const displayTransport = { ...state.transport, online: state.transport.online && browserOnline && !state.settings.meshOnly };
-  const navigate = (target: 'chats' | 'cyrus' | 'connect') => {
-    setSection(target);
-    setContactsOpen(false);
-    setSettingsOpen(false);
-    if (target === 'chats') { setMobileShowChat(false); setCyrusTarget(undefined); }
-    const url = new URL(window.location.href);
-    url.hash = target === 'cyrus' ? 'cyrus' : target === 'connect' ? 'connect' : '';
-    window.history.replaceState(null, '', url);
-  };
-  const updateCyrus = (patch: Partial<CyrusSettings>) => setState((prev) => prev ? { ...prev, cyrus: { ...(prev.cyrus || EMPTY_CYRUS), ...patch } } : prev);
-  const publishCyrus = async (item: MeshItem) => {
-    if (!mesh) throw new Error('فضای رسانه هنوز آماده نیست.');
-    await mesh.publish(item);
-    const record = await readCyrusRecord(item);
-    if (!record) return;
-    const me = stateRef.current?.identity?.ed25519Public;
-    const myRecords = mergeCyrusRecords(
-      me === record.issuer ? cyrusRecordsRef.current.filter((r) => r.issuer === record.issuer) : [], [record]);
-    setCyrusRecords((prev) => mergeCyrusRecords(prev, [record]));
-    netRef.current?.publishRecord(record, myRecords);
-    if (record.event.type === 'post' && record.event.format === 'reel') {
-      const post = record.event;
-      netRef.current?.registerAsset(post.asset, post.mime);
-      relayRef.current?.addSubscription(cyrusTopics.commentSub({ author: record.issuer, postId: post.id }));
-      const cur = stateRef.current;
-      const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
-      if (cur?.identity && url && cur.settings.cloudUploadReels !== false && navigator.onLine) {
-        const asset = await mesh.storage.get(post.asset.id).catch(() => undefined);
-        if (asset) {
-          const uploaded = await cloudUploadAsset(url, cur.identity, post.asset, asset, post.mime).catch(() => false);
-          if (uploaded) await cloudPublishReel(url, cur.identity, record, item).catch(() => false);
-        }
-      }
+  // One local chat per platform bot, kept inside the encrypted vault like other chats.
+  useEffect(() => {
+    const current = stateRef.current;
+    if (!current?.identity || locked) return;
+    const next = ensureBotChats(current);
+    if (next !== current) {
+      stateRef.current = next;
+      setState(next);
     }
-  };
+  }, [locked, state?.identity?.id, state?.chats]);
 
+  // Direct getUpdates polling; no bridge server and no shared cross-platform chat.
+  useEffect(() => {
+    if (!state?.identity || locked || !browserOnline) return;
+    let cancelled = false;
+    let inFlight = false;
+    const poll = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try {
+        const offsets = readBotOffsets();
+        for (const meta of BOT_PLATFORMS) {
+          if (cancelled || !navigator.onLine) break;
+          const current = stateRef.current;
+          if (!current) break;
+          const config = resolveBotConfig(current.settings, meta.id);
+          if (!config.token) continue;
+          const result = await fetchBotUpdates(current.settings, meta.id, offsets[meta.id] || 0);
+          if (cancelled) return;
+          if (!result.ok) continue;
+          const updates = config.chatId
+            ? result.updates.filter((update) => !update.chatId || update.chatId === config.chatId)
+            : result.updates;
+          const latest = stateRef.current;
+          if (latest) {
+            const appended = appendBotMessages(latest, meta.id, updates.map((update) => botIncomingMessage(meta.id, update)));
+            const next = activeChatIdRef.current === botChatId(meta.id) ? markBotChatRead(appended, meta.id) : appended;
+            if (next !== latest) {
+              stateRef.current = next;
+              setState(next);
+            }
+          }
+          if (result.nextOffset) {
+            offsets[meta.id] = result.nextOffset;
+            writeBotOffsets(offsets);
+          }
+        }
+      } finally {
+        inFlight = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 20_000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [browserOnline, locked, state?.identity?.id, state?.settings?.botConfigs, state?.settings?.botToken]);
 
   useEffect(() => {
     if (section !== 'cyrus' || !state?.identity || !navigator.onLine) return;
@@ -2232,6 +2470,124 @@ export function App() {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [ingest, locked, state?.identity, state?.chats, state?.settings?.cloudUrl]);
 
+  const identity = state?.identity;
+  if (locked) return <LockScreen onUnlock={unlock} onWipe={wipeAll} />;
+  if (!state || !identity) return <Onboarding isolatedMode={isolatedMode} onComplete={completeOnboarding} />;
+
+  const myShortCode = makeShortCode('u', identity.ed25519Public);
+  const myCompactCard = encodeContactCard(identityToCard(identity));
+  const myShortLink = typeof identity.avatarUrl === 'string' && identity.avatarUrl.startsWith('data:image/') && identity.avatarUrl.length <= 180_000
+    ? buildShortWebLink(myShortCode) : buildCompactWebLink(myCompactCard);
+  const connectedMesh = meshStatus.peers.filter((peer) => peer.state === 'connected').length;
+  const displayTransport = { ...state.transport, online: state.transport.online && browserOnline && !state.settings.meshOnly };
+  const refreshConnectChannel = async (connectId: string): Promise<number> => {
+    const current = stateRef.current;
+    if (!current?.identity) return 0;
+    const { url } = resolveCloud(current.settings || { cloudUrl: '', vapidKey: '' });
+    if (!url) {
+      notify('آدرس رلهٔ Connect تنظیم نشده است.');
+      return 0;
+    }
+    const [version, refreshed] = await Promise.all([
+      detectConnectWorkerVersion(url),
+      connectRefreshChannel(url, current.identity, connectId),
+    ]);
+    const { posts, subscribers, title, avatarUrl: rawAvatar, route } = refreshed;
+    const cached = readConnectSnapshot();
+    const known: ConnectChannel[] = cached?.channels?.length ? cached.channels : channelsFromState(current);
+    const found = known.find((item) => item.id === connectId);
+    const username = found?.username || connectId.replace(/^tg_/i, '');
+    const avatars = resolveChannelAvatars(url, { username, avatarUrl: rawAvatar || found?.avatarUrl }, version);
+    const channel: ConnectChannel = {
+      ...(found || { id: connectId, username, title: `@${username}`, status: 'active' as const, postCount: posts.length }),
+      title: title && title !== `@${username}` ? title : (found?.title || `@${username}`),
+      avatarUrl: avatars.avatarUrl,
+      fallbackAvatarUrl: avatars.fallbackAvatarUrl,
+      subscribers: subscribers ?? found?.subscribers,
+      route: route ?? found?.route,
+      postCount: posts.length,
+    };
+    const merged = mergeConnectPosts(current, channel, posts);
+    stateRef.current = merged.state;
+    setState(merged.state);
+    const cache = cached || { channels: known, posts: {} };
+    writeConnectSnapshot(cache.channels, { ...cache.posts, [connectId]: posts });
+    void hydrateAvatars([channel]);
+    notify(merged.added ? `${toFaDigits(merged.added)} پست تازه وارد شد.` : 'پست تازهای نبود؛ کانال بهروز است.');
+    return merged.added;
+  };
+
+  const closeChat = () => {
+    handleBack();
+  };
+
+  const openBotChat = (platform: BotPlatform) => {
+    setSettingsOpen(false);
+    setSection('chats');
+    setActiveChatId(botChatId(platform));
+    setMobileShowChat(true);
+    const url = new URL(window.location.href);
+    url.hash = '';
+    window.history.replaceState({ pasargadGuard: false }, '', url);
+  };
+
+  const addTelegramChannelFromRoutes = async (username: string) => {
+    const cur = stateRef.current;
+    if (!cur?.identity) return;
+    const { url } = resolveCloud(cur.settings || { cloudUrl: '', vapidKey: '' });
+    if (!url) {
+      notify('رلهٔ Connect تنظیم نشده است.');
+      return;
+    }
+    try {
+      await connectAddChannel(url, cur.identity, username);
+      const snapshot = await connectListSnapshot(url);
+      applyConnectSnapshot(snapshot.channels, snapshot.posts);
+      navigate('chats');
+      notify(`کانال @${username} به گفتگوها اضافه شد.`);
+    } catch (e) {
+      notify((e as Error).message || 'افزودن کانال انجام نشد.');
+    }
+  };
+
+  const navigate = (target: 'chats' | 'cyrus' | 'connect' | 'routes') => {
+    setSection(target);
+    if (target !== 'chats') setMobileShowChat(false);
+    setContactsOpen(false);
+    setSettingsOpen(false);
+    if (target === 'chats') { setMobileShowChat(false); setCyrusTarget(undefined); }
+    const url = new URL(window.location.href);
+    url.hash = target === 'cyrus' ? 'cyrus' : target === 'connect' ? 'connect' : target === 'routes' ? 'routes' : '';
+    window.history.replaceState({ pasargadGuard: false }, '', url);
+  };
+  const updateCyrus = (patch: Partial<CyrusSettings>) => setState((prev) => prev ? { ...prev, cyrus: { ...(prev.cyrus || EMPTY_CYRUS), ...patch } } : prev);
+  const publishCyrus = async (item: MeshItem) => {
+    if (!mesh) throw new Error('فضای رسانه هنوز آماده نیست.');
+    await mesh.publish(item);
+    const record = await readCyrusRecord(item);
+    if (!record) return;
+    const me = stateRef.current?.identity?.ed25519Public;
+    const myRecords = mergeCyrusRecords(
+      me === record.issuer ? cyrusRecordsRef.current.filter((r) => r.issuer === record.issuer) : [], [record]);
+    setCyrusRecords((prev) => mergeCyrusRecords(prev, [record]));
+    netRef.current?.publishRecord(record, myRecords);
+    if (record.event.type === 'post' && record.event.format === 'reel') {
+      const post = record.event;
+      netRef.current?.registerAsset(post.asset, post.mime);
+      relayRef.current?.addSubscription(cyrusTopics.commentSub({ author: record.issuer, postId: post.id }));
+      const cur = stateRef.current;
+      const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
+      if (cur?.identity && url && cur.settings.cloudUploadReels !== false && navigator.onLine) {
+        const asset = await mesh.storage.get(post.asset.id).catch(() => undefined);
+        if (asset) {
+          const uploaded = await cloudUploadAsset(url, cur.identity, post.asset, asset, post.mime).catch(() => false);
+          if (uploaded) await cloudPublishReel(url, cur.identity, record, item).catch(() => false);
+        }
+      }
+    }
+  };
+
+
   return (
     <div
       className="pas-shell"
@@ -2248,13 +2604,25 @@ export function App() {
           <button type="button" className={section === 'chats' ? 'is-active' : ''} onClick={() => navigate('chats')}><MessageCircle size={17} /> گفتگوها</button>
               <button type="button" className={section === 'cyrus' ? 'is-active' : ''} onClick={() => navigate('cyrus')}><Film size={17} /> کورش بزرگ</button>
               <button type="button" className={section === 'connect' ? 'is-active' : ''} onClick={() => navigate('connect')}><Radio size={17} /> Connect</button>
+              <button type="button" className={section === 'routes' ? 'is-active' : ''} onClick={() => navigate('routes')}><Globe2 size={17} /> مسیرهای تلگرام</button>
         </nav>
         <div className="pas-top-actions">
           <button type="button" className="pas-mesh-button" onClick={() => setMeshOpen(true)} aria-label="شبکه مش"><Network size={17} /><span>شبکهٔ مش</span><i className={`pas-live-dot ${connectedMesh ? 'is-live' : ''}`} /></button>
           <button type="button" className="pas-me" aria-label="پروفایل و لینک دعوت" onClick={() => setIdentityOpen(true)}>{identity.avatarUrl ? <img src={identity.avatarUrl} alt="" /> : <span>{identity.displayName.slice(0, 1)}</span>}</button>
         </div>
       </header>
-      {section === 'connect' ? <ConnectPanel identity={identity} settings={state.settings} notify={notify} /> : section === 'cyrus' ? (
+      {section === 'routes' ? <TelegramRoutesPanel
+        settings={state.settings}
+        relayLive={relayStatus.connected}
+        onAddTelegramChannel={(username) => { void addTelegramChannelFromRoutes(username); }}
+        notify={notify}
+      /> : section === 'connect' ? <ConnectPanel
+        identity={identity}
+        settings={state.settings}
+        notify={notify}
+        onSnapshot={applyConnectSnapshot}
+        onAdded={() => navigate('chats')}
+      /> : section === 'cyrus' ? (
         <CyrusHome identity={identity} library={state.cyrus || EMPTY_CYRUS} records={cyrusRecords} mesh={mesh}
           netRef={netRef} relayLive={relayStatus.connected} blocked={state.blocked || []}
           moderation={state.moderation} owner={moderator} onBlock={cyrusBlock} onReport={cyrusReport}
@@ -2285,14 +2653,12 @@ export function App() {
             dismissedDupRef.current = true;
             setDupDetected(false);
           }}
-          externalChannels={externalChannels}
-          onOpenExternalChannels={() => navigate('connect')}
         />
       </div>
 
       {/* Telegram-style mobile bottom navigation */}
       </div>}
-      {(!mobileShowChat || section === 'cyrus' || section === 'connect') && (
+      {(!mobileShowChat || section === 'cyrus' || section === 'connect' || section === 'routes') && (
         <nav
           className="md:hidden fixed bottom-0 inset-x-0 z-30 flex items-center justify-around border-t backdrop-blur-sm"
           style={{
@@ -2333,6 +2699,13 @@ export function App() {
               onClick: () => navigate('connect'),
             },
             {
+              id: 'routes',
+              label: 'مسیر تلگرام',
+              active: section === 'routes' && !contactsOpen && !settingsOpen,
+              icon: <Globe2 size={21} strokeWidth={1.9} />,
+              onClick: () => navigate('routes'),
+            },
+            {
               id: 'settings',
               label: 'تنظیمات',
               active: settingsOpen,
@@ -2368,11 +2741,9 @@ export function App() {
           onDownloadLarge={(media) => { void downloadLarge(media); }}
           textSize={state.settings.textSize}
           isPeerTyping={false}
-          onBack={() => {
-            setMobileShowChat(false);
-            setInfoOpen(false);
-          }}
+          onBack={closeChat}
           onSendMessage={sendMessage}
+          onRefreshChannel={refreshConnectChannel}
           onDeleteMessage={(chatId, msgId) =>
             setState((prev) =>
               prev
@@ -2541,13 +2912,19 @@ export function App() {
             if (target) notify(`دسترسی مدیریت ${target.displayName} به‌روزرسانی شد.`);
           }}
           onDeleteChat={(cid) => {
+            if (PROTECTED_CHAT_IDS.includes(cid)) {
+              notify('این کانال رسمی پاسارگاد قابل حذف نیست.');
+              return;
+            }
             setState((prev) => {
               if (!prev) return prev;
               const messages = { ...prev.messages };
               delete messages[cid];
-              return { ...prev, chats: prev.chats.filter((c) => c.id !== cid), messages };
+              const removedChatIds = Array.from(new Set([...(prev.removedChatIds || []), cid]));
+              return { ...prev, chats: prev.chats.filter((c) => c.id !== cid), messages, removedChatIds };
             });
             setActiveChatId(state.chats.find((c) => c.id !== cid)?.id || null);
+            notify('گفتگو حذف شد.');
           }}
           contactInvites={(activeChat ? state.messages[activeChat.id] || [] : [])
             .map((m) => m.invite)
@@ -2789,6 +3166,7 @@ export function App() {
         }}
         onWipeAll={wipeAll}
         onNotify={notify}
+        onOpenBotChat={openBotChat}
       />
 
       <ImageLightbox item={lightbox} onClose={() => setLightbox(null)} />
@@ -2799,7 +3177,7 @@ export function App() {
         onClose={() => {
           setMeshOpen(false);
           if (window.location.hash.startsWith('#mesh=')) {
-            const url = new URL(window.location.href); url.hash = ''; window.history.replaceState(null, '', url);
+            const url = new URL(window.location.href); url.hash = ''; window.history.replaceState({ pasargadGuard: false }, '', url);
           }
         }} onContact={(card) => { addContactCard(card); setMeshOpen(false); }} notify={notify} />
 

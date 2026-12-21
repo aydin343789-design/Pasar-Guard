@@ -2,13 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BadgeCheck,
+  Bot,
+  LoaderCircle,
   Check,
   CheckCheck,
   Clock,
   Copy,
   Download,
+  ExternalLink,
   Eye,
   FileText,
+  Forward,
   Image as ImageIcon,
   Info,
   Lock,
@@ -16,6 +20,7 @@ import {
   MoreVertical,
   Paperclip,
   Pin,
+  RefreshCw,
   Reply,
   Search,
   SendHorizontal,
@@ -47,6 +52,14 @@ import type {
 } from '../core/types';
 import { Avatar } from './Avatar';
 import { VoicePlayer } from './VoicePlayer';
+import {
+  TelegramAlbum,
+  TelegramAudio,
+  TelegramDocumentCard,
+  TelegramPhoto,
+  TelegramVideo,
+} from './TelegramMedia';
+import { renderTelegramFormattedText } from '../core/telegramFormat';
 import { ASSET_CHUNK, prepareAsset } from '../core/largeMedia';
 import { INLINE_FILE_LIMIT, MAX_MESH_FILE, type MeshItem } from '../core/meshStorage';
 
@@ -80,6 +93,7 @@ interface ChatWindowProps {
   onPreviewImage: (media: MediaAttachment, caption: string) => void;
   onJoinInvite: (payload: string) => void;
   onNotify: (msg: string) => void;
+  onRefreshChannel?: (connectChannelId: string) => Promise<number>;
 }
 
 const QUICK_REACTIONS = ['👍', '❤️', '🔥', '😂', '👏', '🔐'];
@@ -134,6 +148,11 @@ async function compressImageFile(file: File): Promise<{
   });
 }
 
+const isAlbum = (m: ChatMessage) => Boolean(m.album && m.album.length > 1);
+const isVideoMedia = (media: MediaAttachment) => media.mediaSubtype === 'video' || media.mediaSubtype === 'roundvideo'
+  || media.mimeType.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv)(?:\?|$)/i.test(media.externalUrl || media.fallbackUrl || '');
+const isAudioMedia = (media: MediaAttachment) => media.mediaSubtype === 'voice' || media.mediaSubtype === 'audio' || media.mimeType.startsWith('audio/');
+
 export const ChatWindow: React.FC<ChatWindowProps> = ({
   identity,
   chat,
@@ -159,6 +178,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onPreviewImage,
   onJoinInvite,
   onNotify,
+  onRefreshChannel,
 }) => {
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<MessageReplyRef | null>(null);
@@ -173,6 +193,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   // Voice recording state
   const [recording, setRecording] = useState(false);
@@ -191,6 +212,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const msgNodesRef = useRef<Record<string, HTMLDivElement | null>>({});
   const moreRef = useRef<HTMLDivElement | null>(null);
+  const lastChatRef = useRef<string | undefined>(undefined);
 
   // Reset transient UI when switching chats
   useEffect(() => {
@@ -209,7 +231,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   // Scroll smoothly to latest message
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    // Opening another chat jumps straight to the newest message; new messages scroll smoothly.
+    const switched = lastChatRef.current !== chat?.id;
+    lastChatRef.current = chat?.id;
+    listEndRef.current?.scrollIntoView({ behavior: switched ? 'auto' : 'smooth', block: 'end' });
   }, [chat?.id, messages.length, isPeerTyping]);
 
   // Close menus on outside click
@@ -238,7 +263,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const displayedMessages = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return messages;
+    if (!q) return messages.slice(-200);
     return messages.filter(
       (m) =>
         m.text.toLowerCase().includes(q) ||
@@ -272,6 +297,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     isOpenPublicChannel;
 
   const headerSubtitle = () => {
+    if (chat.botPlatform) return `${chat.subtitle || 'ربات'} · ارتباط مستقیم بدون سرور`;
     if (chat.kind === 'saved') return 'یادداشت‌های شخصی';
     if (chat.kind === 'direct') {
       if (isPeerTyping) return 'در حال نوشتن…';
@@ -284,6 +310,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       const count = chat.members?.length || 1;
       return `${toFaDigits(count)} عضو`;
     }
+    if (chat.connectChannelId) return `${chat.estimatedSubscribers ? `${toFaDigits(chat.estimatedSubscribers.toLocaleString('en-US'))} مشترک · ` : ''}@${chat.channelHandle || ''}`;
     const subs = chat.estimatedSubscribers || 1;
     return isOpenPublicChannel
       ? `${toFaDigits(subs.toLocaleString('en-US'))} عضو · کانال عمومی`
@@ -531,6 +558,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
   const triggerDownload = (media: MediaAttachment) => {
     if (media.transfer) { onDownloadLarge(media); return; }
+    const remote = media.externalUrl && !media.externalUrl.startsWith('https://t.me/')
+      ? media.externalUrl
+      : media.fallbackUrl || media.postLink;
+    if (remote) {
+      window.open(remote, '_blank', 'noopener,noreferrer');
+      return;
+    }
     const a = document.createElement('a');
     a.href = media.dataUrl;
     a.download = media.name;
@@ -568,15 +602,18 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             name={chat.title}
             color={chat.avatarColor}
             src={chat.avatarUrl}
+            fallbackSrc={chat.fallbackAvatarUrl}
             kind={chat.kind}
             size="sm"
             online={Boolean(contact?.isNearbyOnline && transport.online)}
           />
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5">
-              {chat.kind === 'direct' && (
-                <Lock size={13} style={{ color: 'var(--tg-green)' }} className="shrink-0" />
-              )}
+               {chat.botPlatform ? (
+                 <Bot size={13} style={{ color: 'var(--tg-accent)' }} className="shrink-0" />
+               ) : chat.kind === 'direct' && (
+                 <Lock size={13} style={{ color: 'var(--tg-green)' }} className="shrink-0" />
+               )}
               <h2 className="text-[15px] font-bold truncate" style={{ color: 'var(--tg-text)' }}>
                 {chat.title}
               </h2>
@@ -1001,70 +1038,113 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                       </div>
                     )}
 
-                    {/* Media payload: Image */}
-                    {msg.media?.kind === 'image' && (
-                      <div className="mb-1.5 -mx-1 -mt-0.5 overflow-hidden rounded-xl relative">
-                        <img
-                          src={msg.media.dataUrl}
-                          alt={msg.media.name}
-                          onClick={() => onPreviewImage(msg.media!, msg.text)}
-                          className="max-h-72 w-full object-cover cursor-pointer block"
-                        />
-                        <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-black/55 text-white backdrop-blur-xs">
-                          {formatBytesFa(msg.media.sizeBytes)}
-                        </span>
+                    {/* Forwarded-from header (Telegram posts) */}
+                    {msg.forwardedFrom && (
+                      <div
+                        className="flex items-center gap-1 text-[11px] font-semibold mb-1"
+                        style={{ color: 'var(--tg-accent)' }}
+                      >
+                        <Forward size={12} />
+                        <span>بازارسال از {msg.forwardedFrom}</span>
                       </div>
                     )}
 
-                    {/* Media payload: File */}
-                    {msg.media?.kind === 'file' && (
-                      <button
-                        type="button"
-                        onClick={() => triggerDownload(msg.media!)}
-                        className="flex items-center gap-2.5 py-1 pr-0.5 pl-2 mb-1 rounded-xl text-right cursor-pointer hover:opacity-90 min-w-[205px]"
-                      >
-                        <div
-                          className="w-10 h-10 rounded-full flex items-center justify-center text-white shrink-0"
-                          style={{
-                            backgroundColor: isOut ? 'var(--tg-bubble-out-meta)' : 'var(--tg-accent)',
-                          }}
-                        >
-                          <Download size={17} />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div
-                            className="text-[13px] font-semibold truncate selectable"
-                            style={{ color: 'var(--tg-text)' }}
-                          >
-                            {msg.media.name}
-                          </div>
-                          <div
-                            className="text-[11px] tabular-nums"
-                            style={{
-                              color: isOut ? 'var(--tg-bubble-out-meta)' : 'var(--tg-text-secondary)',
-                            }}
-                          >
-                            {formatBytesFa(msg.media.sizeBytes)}
-                          </div>
-                        </div>
-                      </button>
+                    {/* Telegram album: photos, videos, audio, and files in one post */}
+                    {msg.album && msg.album.length > 1 && (
+                      <TelegramAlbum
+                        items={msg.album}
+                        caption={msg.text}
+                        onPreview={onPreviewImage}
+                        onDownload={triggerDownload}
+                      />
                     )}
 
-                    {/* Media payload: Voice */}
-                    {msg.media?.kind === 'voice' && (
+                    {/* Sticker from Telegram */}
+                    {!isAlbum(msg) && msg.media?.mediaSubtype === 'sticker' && (
+                      <div className="mb-1 flex justify-center">
+                        <img
+                          src={msg.media.externalUrl || msg.media.fallbackUrl || msg.media.dataUrl}
+                          alt={msg.media.name}
+                          referrerPolicy="no-referrer"
+                          className="w-40 h-40 object-contain"
+                        />
+                      </div>
+                    )}
+
+                    {/* Media payload: Image */}
+                    {!isAlbum(msg) && msg.media?.kind === 'image' && msg.media.mediaSubtype !== 'sticker' && !isVideoMedia(msg.media) && !isAudioMedia(msg.media) && (
+                      <TelegramPhoto
+                        media={msg.media}
+                        caption={msg.text}
+                        onPreview={onPreviewImage}
+                      />
+                    )}
+
+                    {/* Media payload: Video / Round video imported from Telegram */}
+                    {!isAlbum(msg) && msg.media && isVideoMedia(msg.media) && (
+                      <TelegramVideo media={msg.media} />
+                    )}
+
+                    {/* Media payload: Audio / Voice imported from Telegram */}
+                    {!isAlbum(msg) && msg.media && isAudioMedia(msg.media) && (
+                      <TelegramAudio media={msg.media} />
+                    )}
+
+                    {/* Media payload: Document / File (Telegram card or native attachment) */}
+                    {!isAlbum(msg) && msg.media?.kind === 'file' && !isVideoMedia(msg.media) && !isAudioMedia(msg.media) && msg.media.mediaSubtype !== 'sticker' && (
+                      msg.media.externalUrl || msg.media.postLink ? (
+                        <TelegramDocumentCard media={msg.media} onDownload={triggerDownload} />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => triggerDownload(msg.media!)}
+                          className="flex items-center gap-2.5 py-1 pr-0.5 pl-2 mb-1 rounded-xl text-right cursor-pointer hover:opacity-90 min-w-[205px]"
+                        >
+                          <div
+                            className="w-10 h-10 rounded-full flex items-center justify-center text-white shrink-0"
+                            style={{
+                              backgroundColor: isOut ? 'var(--tg-bubble-out-meta)' : 'var(--tg-accent)',
+                            }}
+                          >
+                            <Download size={17} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div
+                              className="text-[13px] font-semibold truncate selectable"
+                              style={{ color: 'var(--tg-text)' }}
+                            >
+                              {msg.media.name}
+                            </div>
+                            <div
+                              className="text-[11px] tabular-nums"
+                              style={{
+                                color: isOut ? 'var(--tg-bubble-out-meta)' : 'var(--tg-text-secondary)',
+                              }}
+                            >
+                              {formatBytesFa(msg.media.sizeBytes)}
+                            </div>
+                          </div>
+                        </button>
+                      )
+                    )}
+
+                    {/* Media payload: Native Pasargad Voice note */}
+                    {!isAlbum(msg) && msg.media?.kind === 'voice' && !msg.media.externalUrl && !msg.media.postLink && (
                       <div className="mb-0.5">
                         <VoicePlayer media={msg.media} outgoing={isOut} />
                       </div>
                     )}
 
-                    {/* Text content */}
+                    {/* Text content — clean formatted rendering for Telegram posts */}
                     {msg.text && (
-                      <p
-                        className="leading-[1.65] whitespace-pre-wrap break-words selectable"
+                      <div
+                        className="leading-[1.7] whitespace-pre-wrap break-words selectable"
                         style={{ color: 'var(--tg-text)', fontSize: `${textSize}px` }}
                       >
-                        {renderTextWithLinks(msg.text, onJoinInvite)}
-                      </p>
+                        {chat.connectChannelId
+                          ? renderTelegramFormattedText(msg.text, onJoinInvite)
+                          : renderTextWithLinks(msg.text, onJoinInvite)}
+                      </div>
                     )}
 
                     {/* Reactions row */}
@@ -1109,10 +1189,24 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     >
 
 
-                      {chat.kind === 'channel' && typeof msg.views === 'number' && (
+                      {msg.postUrl && (
+                        <a
+                          href={msg.postUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          title="مشاهده در تلگرام"
+                          className="inline-flex items-center opacity-70 hover:opacity-100 ml-0.5"
+                          style={{ color: 'inherit' }}
+                        >
+                          <ExternalLink size={11} />
+                        </a>
+                      )}
+
+                      {chat.kind === 'channel' && (msg.viewsLabel || typeof msg.views === 'number') && (
                         <span className="inline-flex items-center gap-0.5 ml-1">
                           <Eye size={11} />
-                          {toFaDigits(msg.views)}
+                          {msg.viewsLabel ? msg.viewsLabel : toFaDigits(msg.views!)}
                         </span>
                       )}
 
@@ -1284,7 +1378,24 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       {/* Bottom Composer or Read-Only Channel Mute Footer */}
       <div className="relative z-20 px-2.5 sm:px-6 pb-3 pt-1">
         <div className="max-w-3xl mx-auto">
-          {!canWrite ? (
+          {chat.connectChannelId ? (
+            <button
+              type="button"
+              disabled={refreshing || !onRefreshChannel}
+              onClick={() => {
+                if (!onRefreshChannel || refreshing || !chat.connectChannelId) return;
+                setRefreshing(true);
+                void onRefreshChannel(chat.connectChannelId)
+                  .catch(() => onNotify('دریافت پستهای تازه انجام نشد.'))
+                  .finally(() => setRefreshing(false));
+              }}
+              className="w-full h-12 rounded-2xl shadow-md border flex items-center justify-center gap-2 text-sm font-bold cursor-pointer transition-colors hover:bg-[var(--tg-bg-hover)] disabled:opacity-60"
+              style={{ backgroundColor: 'var(--tg-input-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-accent)' }}
+            >
+              {refreshing ? <LoaderCircle size={18} className="spin" /> : <RefreshCw size={18} />}
+              <span>{refreshing ? 'در حال دریافت پستهای تازه…' : 'تازه کردن'}</span>
+            </button>
+          ) : !canWrite ? (
             <button
               type="button"
               onClick={() => onToggleMute(chat.id)}

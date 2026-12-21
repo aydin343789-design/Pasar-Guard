@@ -28,7 +28,7 @@ export interface RelayHandlers {
 }
 
 // Override with VITE_RELAY_BROKERS (comma separated ws:// / wss:// URLs) for tests or a self-hosted relay.
-const ENV_BROKERS = String(import.meta.env.VITE_RELAY_BROKERS || '')
+const ENV_BROKERS = String(process.env.NEXT_PUBLIC_RELAY_BROKERS || '')
   .split(',')
   .map((url) => url.trim())
   .filter((url) => /^wss?:\/\//i.test(url));
@@ -37,7 +37,11 @@ export const RELAY_OVERRIDE = ENV_BROKERS.length > 0;
 
 export const PUBLIC_RELAY_BROKERS = ENV_BROKERS.length > 0
   ? ENV_BROKERS
-  : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+  : [
+      'wss://broker.emqx.io:8084/mqtt',
+      'wss://broker.hivemq.com:8884/mqtt',
+      'wss://test.mosquitto.org:8081/mqtt',
+    ];
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -90,7 +94,7 @@ class SingleMqttConnection {
   private reconnectTimer: number | null = null;
   private readyTimer: number | null = null;
   private manualClose = false;
-  private backoffMs = 2500;
+  private backoffMs = 1500;
   private clientId = `gereh-${Math.random().toString(16).slice(2, 10)}${Math.random().toString(16).slice(2, 6)}`;
   private activeTopics = new Set<string>();
 
@@ -142,7 +146,7 @@ class SingleMqttConnection {
           /* noop */
         }
       }
-    }, 6500);
+    }, 4500);
 
     socket.onopen = () => {
       const vh = concat(utf8Field('MQTT'), [4, 0x02], [0, 60]);

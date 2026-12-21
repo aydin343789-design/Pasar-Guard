@@ -20,6 +20,8 @@ const REBRAND_MIGRATION = 'v7-pasargad';
 const OFFICIAL_OWNER_PUBKEY = OWNER_PUBKEYS[0];
 const OFFICIAL_PUBLIC_ID = 'ch-pasargad-public';
 const OFFICIAL_NEWS_ID = 'ch-pasargad-official';
+/** Built-in channels that can never be deleted. */
+export const PROTECTED_CHAT_IDS = [OFFICIAL_PUBLIC_ID, OFFICIAL_NEWS_ID];
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   textSize: 14,

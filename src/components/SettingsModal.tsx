@@ -26,7 +26,8 @@ import type { CyrusReport, ModerationKind } from '../core/cyrusNet';
 import type { ModerationState } from '../core/moderation';
 import { enableWebPush, cloudHealth, disableWebPush, pushSupported, resolveCloud } from '../core/cloud';
 import { requestNotificationPermission } from '../core/notifications';
-import { sendBotMessage } from '../core/bots';
+import { BOT_API_HOST, detectBotChatId, resolveBotConfig, sendBotMessage, verifyBotToken, type BotPlatform } from '../core/bots';
+import { BOT_PLATFORMS } from '../core/botChat';
 import { BrandArtwork } from './Brand';
 
 interface SettingsModalProps {
@@ -54,6 +55,7 @@ interface SettingsModalProps {
   onImportBackup: (file: File, passphrase: string) => void;
   onWipeAll: () => void;
   onNotify: (message: string) => void;
+  onOpenBotChat?: (platform: BotPlatform) => void;
 }
 
 type SettingsTab = 'general' | 'privacy' | 'notifications' | 'bots' | 'cyrus' | 'data';
@@ -94,6 +96,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onImportBackup,
   onWipeAll,
   onNotify,
+  onOpenBotChat,
 }) => {
   const [tab, setTab] = useState<SettingsTab>('general');
   const [passInput, setPassInput] = useState('');
@@ -104,7 +107,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [pushMsg, setPushMsg] = useState('');
   const [cloudMsg, setCloudMsg] = useState('');
   const [botMsg, setBotMsg] = useState('');
-  const [botBusy, setBotBusy] = useState(false);
+  const [botBusy, setBotBusy] = useState<string | false>(false);
   const importRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
@@ -500,68 +503,112 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {tab === 'bots' && (
             <>
-              <Section title="ارسال چندسکویی با ربات شخصی">
-                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
-                  این بخش پیام را از پاسارگاد به یک گفتگوی تلگرام می‌فرستد. bridge URL آدرس سرویس واسطی است که باید خودتان روی HTTPS اجرا کنید؛ <span dir="ltr">bridge.example.com</span> فقط نمونه و placeholder است و آدرس واقعی نیست. پیام تست در همان Chat ID واردشده در تلگرام دریافت می‌شود. توکن فقط داخل vault رمزگذاری‌شدهٔ همین دستگاه می‌ماند.
-                </p>
-                <input
-                  value={settings.bridgeUrl || ''}
-                  onChange={(e) => onUpdateSettings({ bridgeUrl: e.target.value.trim() })}
-                  placeholder="https://YOUR-BRIDGE-DOMAIN.example"
-                  dir="ltr"
-                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
-                  style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
-                />
-                <select
-                  value={settings.botPlatform || 'telegram'}
-                  onChange={(e) => onUpdateSettings({ botPlatform: e.target.value as 'telegram' | 'bale' | 'rubika' })}
-                  dir="ltr"
-                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
-                  style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
-                >
-                  <option value="telegram">Telegram</option>
-                  <option value="bale">Bale</option>
-                  <option value="rubika">Rubika</option>
-                </select>
-                <input
-                  type="password"
-                  value={settings.botToken || ''}
-                  onChange={(e) => onUpdateSettings({ botToken: e.target.value })}
-                  placeholder="توکن ربات را اینجا وارد کنید"
-                  dir="ltr"
-                  autoComplete="off"
-                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
-                  style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
-                />
-                <input
-                  value={settings.botChatId || ''}
-                  onChange={(e) => onUpdateSettings({ botChatId: e.target.value.trim() })}
-                  placeholder="Chat ID یا شناسهٔ مقصد"
-                  dir="ltr"
-                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
-                  style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
-                />
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    disabled={botBusy}
-                    onClick={() => {
-                      setBotBusy(true); setBotMsg('در حال ارسال آزمایشی…');
-                      void sendBotMessage(settings, 'پیام آزمایشی پاسارگاد').then((result) => {
-                        setBotMsg(result.ok ? 'پیام آزمایشی به مقصد مشخص‌شده در تلگرام ارسال شد؛ همان چت را در تلگرام باز کنید.' : (result.error || 'ارسال انجام نشد.'));
-                      }).finally(() => setBotBusy(false));
-                    }}
-                    className="flex-1 py-2 rounded-xl text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-                    style={{ backgroundColor: 'var(--tg-accent)' }}
-                  ><Send size={14} /> {botBusy ? 'در حال ارسال…' : 'تست ارسال'}</button>
-                  <button type="button" onClick={() => { onUpdateSettings({ botToken: '', botChatId: '' }); setBotMsg('اطلاعات ربات از vault حذف شد.'); }}
-                    className="px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer"
-                    style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-danger)' }}>حذف token</button>
-                </div>
-                {botMsg && <p className="text-[11px]" role="status" style={{ color: 'var(--tg-accent)' }}>{botMsg}</p>}
-              </Section>
+              <div className="p-3 rounded-2xl text-[11px] leading-relaxed" style={{ backgroundColor: 'var(--tg-accent-soft)', color: 'var(--tg-text)' }}>
+                اتصال هوشمند ۳ لایه (مستقیم → پل اختیاری داخلی → رلهٔ ابری بی‌حالت). هر پلتفرم چت جداگانه در صفحهٔ گفتگوها دارد و توکن‌ها فقط داخل vault رمزگذاری‌شدهٔ همین دستگاه می‌مانند.
+                <br />
+                <span className="opacity-85">نکته دربارهٔ بله و روبیکا: سرورهای بله/روبیکا در مرورگر محدودیت CORS دارند و گاهی به سرورهای خارج از ایران پاسخ نمی‌دهند؛ روی APK اندروید مستقیم کار می‌کنند و در نسخهٔ وب می‌توانید یک نشانی پل اختیاری داخل ایران هم وارد کنید.</span>
+              </div>
+              {BOT_PLATFORMS.map((meta) => {
+                const config = resolveBotConfig(settings, meta.id);
+                const setConfig = (patch: { token?: string; chatId?: string; bridgeUrl?: string }) => onUpdateSettings({
+                  botConfigs: { ...(settings.botConfigs || {}), [meta.id]: { ...(settings.botConfigs?.[meta.id] || {}), ...patch } },
+                });
+                const isIranBot = meta.id === 'bale' || meta.id === 'rubika';
+                return (
+                  <Section key={meta.id} title={meta.title}>
+                    <p className="text-[10.5px] leading-relaxed" dir="ltr" style={{ color: 'var(--tg-text-muted)' }}>
+                      {BOT_API_HOST[meta.id]} · {meta.id === 'rubika' ? 'Bot API v3 (JSON + offset_id)' : 'Bot API (form-urlencoded + JSON)'}
+                    </p>
+                    <input
+                      type="password"
+                      value={config.token}
+                      onChange={(e) => setConfig({ token: e.target.value })}
+                      placeholder="توکن ربات"
+                      dir="ltr"
+                      autoComplete="off"
+                      aria-label={`توکن ربات ${meta.title}`}
+                      className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
+                      style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+                    />
+                    <div className="flex gap-1.5">
+                      <input
+                        value={config.chatId}
+                        onChange={(e) => setConfig({ chatId: e.target.value.trim() })}
+                        placeholder="Chat ID مقصد"
+                        dir="ltr"
+                        aria-label={`Chat ID ${meta.title}`}
+                        className="flex-1 min-w-0 px-3 py-2 rounded-xl border outline-none text-xs"
+                        style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+                      />
+                      <button
+                        type="button"
+                        disabled={Boolean(botBusy) || !config.token}
+                        onClick={() => {
+                          setBotBusy(`id-${meta.id}`); setBotMsg('در حال دریافت Chat ID از آخرین پیام…');
+                          void detectBotChatId(settings, meta.id).then((res) => {
+                            if (res.ok && res.chatId) {
+                              setConfig({ chatId: res.chatId });
+                              setBotMsg(`Chat ID شناسایی شد: ${res.chatId}${res.senderName ? ` (${res.senderName})` : ''}`);
+                            } else {
+                              setBotMsg(res.error || 'Chat ID پیدا نشد.');
+                            }
+                          }).finally(() => setBotBusy(false));
+                        }}
+                        className="px-2.5 py-2 rounded-xl text-[10.5px] font-bold border shrink-0 cursor-pointer disabled:opacity-50"
+                        style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-accent)' }}
+                      >دریافت خودکار</button>
+                    </div>
+                    {isIranBot && (
+                      <input
+                        value={settings.botConfigs?.[meta.id]?.bridgeUrl || ''}
+                        onChange={(e) => setConfig({ bridgeUrl: e.target.value.trim() })}
+                        placeholder="نشانی پل داخلی اختیاری (مثال: http://127.0.0.1:8000)"
+                        dir="ltr"
+                        autoComplete="off"
+                        aria-label={`پل اختیاری ${meta.title}`}
+                        className="w-full px-3 py-2 rounded-xl border outline-none text-[11px]"
+                        style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+                      />
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={Boolean(botBusy)}
+                        onClick={() => {
+                          setBotBusy(`verify-${meta.id}`); setBotMsg('در حال بررسی توکن…');
+                          void verifyBotToken(settings, meta.id).then((result) => {
+                            setBotMsg(result.ok
+                              ? `توکن معتبر است: ${result.botName || meta.title}${result.username ? ` (@${result.username})` : ''} · مسیر: ${result.via}`
+                              : (result.error || 'بررسی توکن انجام نشد.'));
+                          }).finally(() => setBotBusy(false));
+                        }}
+                        className="px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer disabled:opacity-60"
+                        style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+                      >{botBusy === `verify-${meta.id}` ? 'بررسی…' : 'بررسی توکن'}</button>
+                      <button
+                        type="button"
+                        disabled={Boolean(botBusy)}
+                        onClick={() => {
+                          setBotBusy(meta.id); setBotMsg('');
+                          void sendBotMessage(settings, meta.id, 'پیام آزمایشی پاسارگاد').then((result) => {
+                            setBotMsg(result.ok ? `پیام آزمایشی از ${meta.title} ارسال شد (${result.via}).` : (result.error || 'ارسال انجام نشد.'));
+                          }).finally(() => setBotBusy(false));
+                        }}
+                        className="flex-1 py-2 rounded-xl text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        style={{ backgroundColor: 'var(--tg-accent)' }}
+                      ><Send size={14} /> {botBusy === meta.id ? 'در حال ارسال…' : 'تست ارسال'}</button>
+                      <button type="button" onClick={() => onOpenBotChat?.(meta.id)}
+                        className="px-3 py-2 rounded-xl text-xs font-bold border cursor-pointer"
+                        style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-accent)' }}>باز کردن چت</button>
+                    </div>
+                    <button type="button" onClick={() => { setConfig({ token: '', chatId: '', bridgeUrl: '' }); setBotMsg(`اطلاعات ${meta.title} حذف شد.`); }}
+                      className="self-start text-[11px] cursor-pointer" style={{ color: 'var(--tg-danger)' }}>حذف اطلاعات این پلتفرم</button>
+                  </Section>
+                );
+              })}
+              {botMsg && <p className="text-[11px] px-1" role="status" style={{ color: 'var(--tg-accent)' }}>{botMsg}</p>}
               <div className="p-3 rounded-2xl text-[11px] leading-relaxed" style={{ backgroundColor: 'var(--tg-code-bg)', color: 'var(--tg-text-secondary)' }}>
-                ارسال خودکار بین سکوها پیش‌فرض خاموش است؛ هر ارسال باید با انتخاب و اقدام صریح کاربر انجام شود.
+                پیامهای دریافتی ربات بهصورت خودکار در چت همان پلتفرم ظاهر میشوند. ارسال پیام فقط با اقدام صریح کاربر انجام میشود.
               </div>
             </>
           )}
