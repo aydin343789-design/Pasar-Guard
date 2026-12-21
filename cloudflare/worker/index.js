@@ -13,7 +13,7 @@
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
 
-const VERSION = '1.1.0-connect';
+const VERSION = '1.3.0-lml-telegram-exact';
 const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
 const AUTH_WINDOW_MS = 10 * 60 * 1000;
 const MAX_WIRE = 400 * 1024;
@@ -271,17 +271,60 @@ async function handleChannelMessagePublish(request, env, channelId) {
 function connectChannelId(username) { return `tg_${username.toLowerCase()}`; }
 function validConnectMedia(value) {
   if (!Array.isArray(value)) return [];
-  return value.slice(0, 8).map((item) => ({
-    kind: ['photo', 'video', 'file'].includes(item?.kind) ? item.kind : 'file',
-    url: typeof item?.url === 'string' && item.url.startsWith('https://') ? item.url.slice(0, 2048) : undefined,
-    name: String(item?.name || '').slice(0, 160), mime: String(item?.mime || '').slice(0, 96),
+  const https = (v) => (typeof v === 'string' && v.startsWith('https://') ? v.slice(0, 2048) : undefined);
+  const allowed = new Set(['photo', 'video', 'roundvideo', 'voice', 'audio', 'file', 'sticker']);
+  return value.slice(0, 12).map((item) => ({
+    kind: allowed.has(item?.kind) ? item.kind : 'file',
+    url: https(item?.url),
+    poster: https(item?.poster),
+    link: https(item?.link),
+    duration: item?.duration ? String(item.duration).slice(0, 24) : undefined,
+    name: String(item?.name || '').slice(0, 180),
+    mime: String(item?.mime || '').slice(0, 96),
     size: Number.isSafeInteger(item?.size) ? item.size : undefined,
   }));
 }
-function connectPost(row) {
-  let media = []; try { media = JSON.parse(row.media_json || '[]'); } catch { /* ignore malformed cache */ }
-  return { id: row.id, channelId: row.channel_id, externalId: row.external_id, text: row.text, caption: row.caption, publishedAt: row.published, media };
+
+function sanitizeStoredText(raw) {
+  return decodeHtmlEntities(String(raw || ''))
+    .replace(/\\r\\n|\\n|\\r/g, '\n')
+    .replace(/\r\n|\r/g, '\n')
+    .replace(/(?:n\/){2,}/gi, '\n\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/g, ''))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
+
+function connectPost(row) {
+  let media = [];
+  try { media = JSON.parse(row.media_json || '[]'); } catch { /* ignore malformed cache */ }
+  let captionRaw = String(row.caption || '');
+  let meta = null;
+  if (captionRaw.startsWith('__PGMETA__:')) {
+    try { meta = JSON.parse(captionRaw.slice('__PGMETA__:'.length)); captionRaw = ''; } catch { meta = null; }
+  }
+  const cleanMedia = Array.isArray(media)
+    ? media.filter((m) => m && ((m.url && String(m.url).startsWith('https://')) || (m.link && String(m.link).startsWith('https://')) || m.kind === 'file'))
+    : [];
+  return {
+    id: row.id,
+    channelId: row.channel_id,
+    externalId: row.external_id,
+    text: sanitizeStoredText(row.text),
+    caption: sanitizeStoredText(captionRaw),
+    publishedAt: row.published,
+    media: cleanMedia,
+    ...(meta?.views ? { views: String(meta.views) } : {}),
+    ...(meta?.forwardedFrom ? { forwardedFrom: String(meta.forwardedFrom) } : {}),
+    ...(meta?.replyTo ? { replyTo: meta.replyTo } : {}),
+    ...(meta?.link ? { link: String(meta.link) } : {}),
+  };
+}
+
 async function handleConnectStatus(env) {
   const configured = Boolean(env.CONNECT_INGEST_URL && env.CONNECT_INGEST_TOKEN);
   return json({ ok: true, status: { enabled: configured || CONNECT_DIRECT_FALLBACK, source: configured ? 'configured-ingest' : 'telegram-public-fallback' } });
@@ -289,7 +332,26 @@ async function handleConnectStatus(env) {
 async function handleConnectChannels(url, env) {
   const limit = Math.min(50, Math.max(1, Number(url.searchParams.get('limit') || 50)));
   const rows = await env.DB.prepare('SELECT id, username, title, description, status, last_sync, last_error, post_count FROM connect_channels ORDER BY updated DESC LIMIT ?').bind(limit).all();
-  return json({ ok: true, channels: (rows.results || []).map((row) => ({ id: row.id, username: row.username, title: row.title, description: row.description, status: row.status, lastSyncAt: row.last_sync || undefined, lastError: row.last_error || undefined, postCount: row.post_count || 0 })) });
+  const base = `${url.protocol}//${url.host}`;
+  const channels = await Promise.all((rows.results || []).map(async (row) => {
+    const subscribers = Number(await env.PUSH.get(`connect_subs:${row.id}`)) || undefined;
+    const route = (await env.PUSH.get(`connect_route:${row.id}`)) || undefined;
+    const savedAvatar = (await env.PUSH.get(`connect_avatar:${row.id}`)) || undefined;
+    return {
+      id: row.id,
+      username: row.username,
+      title: row.title,
+      description: row.description,
+      status: row.status,
+      lastSyncAt: row.last_sync || undefined,
+      lastError: row.last_error || undefined,
+      postCount: row.post_count || 0,
+      subscribers,
+      route,
+      avatarUrl: savedAvatar || `${base}/api/v1/connect/avatar/${encodeURIComponent(row.username)}`,
+    };
+  }));
+  return json({ ok: true, channels });
 }
 async function handleConnectAdd(request, env) {
   const body = await readJson(request); const pub = body ? await authenticate(body) : null;
@@ -306,39 +368,384 @@ async function handleConnectPosts(url, env, channelId) {
   const limit = Math.min(CONNECT_MAX_POSTS, Math.max(1, Number(url.searchParams.get('limit') || 30))); const before = Number(url.searchParams.get('before') || 0);
   const query = before > 0 ? 'SELECT * FROM connect_posts WHERE channel_id = ? AND published < ? ORDER BY published DESC LIMIT ?' : 'SELECT * FROM connect_posts WHERE channel_id = ? ORDER BY published DESC LIMIT ?';
   const rows = before > 0 ? await env.DB.prepare(query).bind(channelId, before, limit).all() : await env.DB.prepare(query).bind(channelId, limit).all(); const result = rows.results || [];
-  return json({ ok: true, posts: result.map(connectPost), nextBefore: result.length === limit ? result[result.length - 1].published : undefined });
+  const [subscribersRaw, route, avatarUrl, chRow] = await Promise.all([
+    env.PUSH.get(`connect_subs:${channelId}`),
+    env.PUSH.get(`connect_route:${channelId}`),
+    env.PUSH.get(`connect_avatar:${channelId}`),
+    env.DB.prepare('SELECT title FROM connect_channels WHERE id = ?').bind(channelId).first(),
+  ]);
+  return json({
+    ok: true,
+    subscribers: Number(subscribersRaw) || undefined,
+    route: route || undefined,
+    avatarUrl: avatarUrl || undefined,
+    title: chRow?.title || undefined,
+    posts: result.map(connectPost),
+    nextBefore: result.length === limit ? result[result.length - 1].published : undefined,
+  });
 }
 
 function stripTelegramHtml(value) {
   return String(value || '').replace(/<br\s*\/?>(?=.)/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').trim();
 }
 
-async function fetchTelegramPublicFallback(username) {
-  const response = await fetch(`https://t.me/s/${encodeURIComponent(username)}`, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PasargadRelay/1.0)' } });
-  if (!response.ok) throw new Error(`telegram_http_${response.status}`);
-  const html = await response.text();
+function parseCount(value) {
+  const m = /^([\d.,]+)\s*([KkMm]?)/.exec(String(value || '').trim());
+  if (!m) return undefined;
+  const base = Number(m[1].replace(/,/g, ''));
+  const mult = { K: 1e3, M: 1e6 }[m[2].toUpperCase()] || 1;
+  return Number.isFinite(base) ? Math.round(base * mult) : undefined;
+}
+
+function parseSize(value) {
+  const m = /([\d.]+)\s*(KB|MB|GB|B)/i.exec(String(value || ''));
+  if (!m) return undefined;
+  const mult = { B: 1, KB: 1024, MB: 1048576, GB: 1073741824 }[m[2].toUpperCase()];
+  return Math.round(Number(m[1]) * mult);
+}
+
+const LML_GOOGLE_MIRROR = 't-me.translate.goog';
+const LML_GOOGLE_QUERY = '?_x_tr_sl=auto&_x_tr_tl=en&_x_tr_hl=en&_x_tr_pto=wapp';
+const LML_GOOGLE_ROUTES = [
+  { id: 'google-fronted', url: (u) => `https://www.google.com/s/${encodeURIComponent(u)}${LML_GOOGLE_QUERY}`, host: LML_GOOGLE_MIRROR },
+  { id: 'google-translate', url: (u) => `https://t-me.translate.goog/s/${encodeURIComponent(u)}${LML_GOOGLE_QUERY}`, host: LML_GOOGLE_MIRROR },
+  { id: 'google-maps', url: (u) => `https://maps.google.com/s/${encodeURIComponent(u)}${LML_GOOGLE_QUERY}`, host: LML_GOOGLE_MIRROR },
+  { id: 'google-mail', url: (u) => `https://mail.google.com/s/${encodeURIComponent(u)}${LML_GOOGLE_QUERY}`, host: LML_GOOGLE_MIRROR },
+  { id: 'direct-tme', url: (u) => `https://t.me/s/${encodeURIComponent(u)}`, host: null },
+];
+
+const TG_ENTITIES = {
+  amp: '&', quot: '"', lt: '<', gt: '>', apos: "'", nbsp: ' ',
+  lrm: '\u200E', rlm: '\u200F', zwnj: '\u200C', zwj: '\u200D',
+  ndash: '–', mdash: '—', hellip: '…', laquo: '«', raquo: '»',
+  lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', middot: '·', bull: '•',
+};
+
+function decodeHtmlEntities(str) {
+  return String(str || '').replace(/&([a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);/g, (full, ent) => {
+    const low = ent.toLowerCase();
+    if (low in TG_ENTITIES) return TG_ENTITIES[low];
+    if (low.startsWith('#x')) {
+      const code = parseInt(low.slice(2), 16);
+      try { return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full; } catch { return full; }
+    }
+    if (low.startsWith('#')) {
+      const code = parseInt(low.slice(1), 10);
+      try { return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : full; } catch { return full; }
+    }
+    return full;
+  });
+}
+
+/** Converts Telegram widget HTML into clean formatted text matching Telegram layout without raw tags/escapes. */
+function formatTelegramHtmlToText(rawHtml) {
+  if (!rawHtml) return '';
+  let out = String(rawHtml);
+
+  // Extract emoji char from <i class="emoji"><b>...</b></i>
+  out = out.replace(/<i[^>]*class="[^"]*emoji[^"]*"[^>]*>\s*<b>([\s\S]*?)<\/b>\s*<\/i>/gi, '$1');
+
+  // Preformatted code blocks
+  out = out.replace(/<pre[^>]*>([\s\S]*?)<\/pre>/gi, (_m, inner) => {
+    const code = decodeHtmlEntities(inner.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')).trim();
+    return `\n\`\`\`\n${code}\n\`\`\`\n`;
+  });
+
+  // Inline code
+  out = out.replace(/<code[^>]*>([\s\S]*?)<\/code>/gi, (_m, inner) => {
+    const code = decodeHtmlEntities(inner.replace(/<[^>]+>/g, ''));
+    return code.includes('\n') ? `\n\`\`\`\n${code}\n\`\`\`\n` : `\`${code}\``;
+  });
+
+  // Blockquotes
+  out = out.replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, (_m, inner) => {
+    const lines = decodeHtmlEntities(inner.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')).split('\n');
+    return '\n' + lines.map((l) => `> ${l.trim()}`).join('\n') + '\n';
+  });
+
+  // Links: preserve exact target URL cleanly (raw URL stays raw, titled link becomes [label](url))
+  out = out.replace(/<a[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href, labelHtml) => {
+    const cleanHref = decodeHtmlEntities(href);
+    const label = decodeHtmlEntities(labelHtml.replace(/<[^>]+>/g, '')).trim();
+    if (!cleanHref.startsWith('http://') && !cleanHref.startsWith('https://')) return label;
+    if (!label || label === cleanHref || label.replace(/^@/, '') === cleanHref.replace(/^https?:\/\/t\.me\//, '')) return label || cleanHref;
+    if (cleanHref.startsWith('https://t.me/') && label.startsWith('@')) return label;
+    if (/^\d+$/.test(label)) return `[${label}](${cleanHref})`;
+    return `[${label}](${cleanHref})`;
+  });
+
+  // Line breaks first so <br/> is never mistaken for <b>
+  out = out
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div)>/gi, '\n');
+
+  // Bold (require whitespace or '>' after b/strong so <br> and <blockquote> never match)
+  out = out.replace(/<(?:b|strong)(?:\s[^>]*)?>([\s\S]*?)<\/(?:b|strong)>/gi, (_m, inner) => {
+    const t = inner.trim();
+    return t && !t.includes('\n') ? `**${t}**` : t;
+  });
+
+  // Strip any remaining HTML tags
+  out = out.replace(/<[^>]+>/g, '');
+
+  // Clean whitespace per line while keeping code blocks untouched
+  out = decodeHtmlEntities(decodeHtmlEntities(out))
+    .replace(/\r\n|\r/g, '\n')
+    .split(/(```[\s\S]*?```)/g)
+    .map((seg) => seg.startsWith('```')
+      ? seg
+      : seg.split('\n').map((line) => line.replace(/^[ \t]+|[ \t]+$/g, '')).join('\n'))
+    .join('')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  return out;
+}
+
+function parseTelegramWidgetHtml(html, username, routeId) {
   const titleMatch = /<meta\s+property="og:title"\s+content="([^"]*)"/i.exec(html);
-  const title = titleMatch ? stripTelegramHtml(titleMatch[1]) : `@${username}`;
+  const title = titleMatch ? decodeHtmlEntities(stripTelegramHtml(titleMatch[1])) : `@${username}`;
+  const ogImg = /<meta\s+property="og:image"\s+content="([^"]+)"/i.exec(html)?.[1];
+  const pagePhoto = /tgme_page_photo_image[\s\S]{0,260}?<img[^>]+src="([^"]+)"/i.exec(html)?.[1];
+  const avatarUrl = decodeHtmlEntities(pagePhoto || ogImg || '');
+  const subMatch = /<span class="counter_value">([^<]+)<\/span>\s*<span class="counter_type">subscribers?/i.exec(html);
+  const subscribers = subMatch ? parseCount(subMatch[1]) : undefined;
   const posts = [];
+
   for (const block of html.split('data-post="').slice(1).slice(-CONNECT_MAX_POSTS)) {
     const ref = /^([^"]+)"/.exec(block)?.[1];
     if (!ref) continue;
     const externalId = ref.split('/').pop();
     if (!externalId) continue;
-    const textMatch = /<div class="tgme_widget_message_text[^>]*>([\s\S]*?)<\/div>/i.exec(block);
-    const text = stripTelegramHtml(textMatch?.[1] || '');
+    const link = `https://t.me/${ref}`;
+
+    // Extract text accurately using nested-div-safe match for message text block
+    const textOpen = block.indexOf('tgme_widget_message_text');
+    let rawTextHtml = '';
+    if (textOpen >= 0) {
+      const start = block.indexOf('>', textOpen);
+      if (start >= 0) {
+        let depth = 1;
+        let pos = start + 1;
+        while (pos < block.length && depth > 0) {
+          const nextOpen = block.indexOf('<div', pos);
+          const nextClose = block.indexOf('</div>', pos);
+          if (nextClose < 0) break;
+          if (nextOpen >= 0 && nextOpen < nextClose) {
+            depth += 1;
+            pos = nextOpen + 4;
+          } else {
+            depth -= 1;
+            if (depth === 0) {
+              rawTextHtml = block.slice(start + 1, nextClose);
+              break;
+            }
+            pos = nextClose + 6;
+          }
+        }
+      }
+    }
+    const text = formatTelegramHtmlToText(rawTextHtml);
+
+    // Views, forwarded-from, reply preview
+    const views = stripTelegramHtml(decodeHtmlEntities(/tgme_widget_message_views[^>]*>([^<]+)</i.exec(block)?.[1] || '')) || undefined;
+    const forwardedFrom = stripTelegramHtml(decodeHtmlEntities(/tgme_widget_message_forwarded_from_name[^>]*>([\s\S]*?)<\/(?:a|span|div)>/i.exec(block)?.[1] || '')) || undefined;
+    const replyHref = /tgme_widget_message_reply[^>]+href="([^"]+)"/i.exec(block)?.[1];
+    const replyAuthor = stripTelegramHtml(decodeHtmlEntities(/tgme_widget_message_author_name[^>]*>([\s\S]*?)<\/(?:a|span|div)>/i.exec(block.slice(block.indexOf('tgme_widget_message_reply'), block.indexOf('tgme_widget_message_reply') + 600))?.[1] || ''));
+    const replyText = stripTelegramHtml(decodeHtmlEntities(/tgme_widget_message_metatext[^>]*>([\s\S]*?)<\/div>/i.exec(block.slice(block.indexOf('tgme_widget_message_reply'), block.indexOf('tgme_widget_message_reply') + 800))?.[1] || ''));
+    const replyTo = block.includes('tgme_widget_message_reply') && (replyAuthor || replyText)
+      ? { author: replyAuthor || undefined, text: replyText || undefined, url: replyHref ? decodeHtmlEntities(replyHref) : undefined }
+      : undefined;
+
     const media = [];
-    const video = /<video[^>]+src="([^"]+)"/i.exec(block)?.[1];
-    const photo = /background-image:url\('([^']+)'\)/i.exec(block)?.[1];
-    const document = /<a[^>]+href="(https?:[^"]+)"[^>]*class="[^"]*(?:document|file)[^"]*"/i.exec(block)?.[1];
-    if (video) media.push({ kind: 'video', url: video });
-    else if (photo) media.push({ kind: 'photo', url: photo });
-    else if (document) media.push({ kind: 'file', url: document });
+
+    // 1. Real photos ONLY (tgme_widget_message_photo_wrap, never video thumbs!)
+    for (const tag of block.match(/<a[^>]*tgme_widget_message_photo_wrap[^>]*>/gi) || []) {
+      const url = /background-image:url\('([^']+)'\)/i.exec(tag)?.[1];
+      if (url) media.push({ kind: 'photo', url: decodeHtmlEntities(url), link, mime: 'image/jpeg' });
+    }
+
+    // 2. Videos (deduplicate blurred background <video class="blured ..."> and attach poster + duration!)
+    const videoSections = block.split(/tgme_widget_message_(round)?video_wrap/i);
+    const seenVideos = new Set();
+    const videoMatches = [...block.matchAll(/<video\b([^>]*)>/gi)];
+    const thumbMatches = [...block.matchAll(/tgme_widget_message_(?:round)?video_thumb[^>]*style="[^"]*background-image:url\('([^']+)'\)/gi)].map((m) => decodeHtmlEntities(m[1]));
+    const durMatches = [...block.matchAll(/message_video_duration[^>]*>([^<]+)</gi)].map((m) => m[1].trim());
+    let vidIdx = 0;
+    for (const vm of videoMatches) {
+      const attrs = vm[1] || '';
+      if (/\bblured\b/i.test(attrs)) continue; // skip blurred background duplicate
+      const src = /\ssrc="([^"]+)"/i.exec(attrs)?.[1];
+      const cleanSrc = src ? decodeHtmlEntities(src) : '';
+      if (cleanSrc && seenVideos.has(cleanSrc)) continue;
+      if (cleanSrc) seenVideos.add(cleanSrc);
+      const isRound = videoSections.length > 1 && block.includes('tgme_widget_message_roundvideo_wrap') && /\broundvideo\b/i.test(block.slice(Math.max(0, vm.index - 260), vm.index + 80));
+      media.push({
+        kind: isRound ? 'roundvideo' : 'video',
+        url: cleanSrc || undefined,
+        poster: thumbMatches[vidIdx] || undefined,
+        duration: durMatches[vidIdx] || undefined,
+        link,
+        mime: 'video/mp4',
+      });
+      vidIdx += 1;
+    }
+    // If video had no <video src> (e.g. >20MB or preview-only on t.me/s/), preserve poster + link!
+    if (vidIdx === 0 && thumbMatches.length > 0) {
+      for (let i = 0; i < thumbMatches.length; i += 1) {
+        media.push({
+          kind: 'video',
+          poster: thumbMatches[i],
+          duration: durMatches[i] || undefined,
+          link,
+          mime: 'video/mp4',
+          name: 'ویدئو تلگرام',
+        });
+      }
+    }
+
+    // 3. Voice / Audio streams
+    for (const am of block.matchAll(/<audio\b[^>]*\ssrc="([^"]+)"/gi)) {
+      const audioSrc = decodeHtmlEntities(am[1]);
+      const dur = /tgme_widget_message_voice_duration[^>]*>([^<]+)</i.exec(block)?.[1]?.trim();
+      media.push({
+        kind: block.includes('tgme_widget_message_voice') ? 'voice' : 'audio',
+        url: audioSrc,
+        duration: dur || undefined,
+        link,
+        mime: audioSrc.includes('.ogg') ? 'audio/ogg' : 'audio/mpeg',
+      });
+    }
+
+    // 4. Stickers
+    const stickerUrl = /tgme_widget_message_sticker[^>]*background-image:url\('([^']+)'\)/i.exec(block)?.[1];
+    if (stickerUrl) {
+      media.push({ kind: 'sticker', url: decodeHtmlEntities(stickerUrl), link, mime: 'image/webp', name: 'استیکر' });
+    }
+
+    // 5. Documents / files (APK, PDF, ZIP, audio documents like podcast episodes, etc.)
+    for (const doc of block.split('tgme_widget_message_document_wrap').slice(1)) {
+      const isAudioDoc = /^[\s\S]{0,160}accent_bg\s+audio/i.test(doc);
+      const name = stripTelegramHtml(decodeHtmlEntities(/tgme_widget_message_document_title[^>]*>([\s\S]*?)<\/div>/i.exec(doc)?.[1] || ''));
+      const sizeLabel = stripTelegramHtml(decodeHtmlEntities(/tgme_widget_message_document_extra[^>]*>([\s\S]*?)<\/div>/i.exec(doc)?.[1] || ''));
+      const docHref = /^"[^>]*href="([^"]+)"/i.exec(doc)?.[1];
+      const rawDocLink = docHref ? decodeHtmlEntities(docHref) : link;
+      const finalLink = rawDocLink.replace(/^https:\/\/t-me\.translate\.goog\//i, 'https://t.me/').replace(/\?_x_tr_[^#]*$/i, '');
+      media.push({
+        kind: isAudioDoc ? 'audio' : 'file',
+        name: name || (isAudioDoc ? 'فایل صوتی تلگرام' : 'فایل تلگرام'),
+        link: finalLink,
+        size: parseSize(sizeLabel),
+      });
+    }
+
     const time = /<time[^>]+datetime="([^"]+)"/i.exec(block)?.[1];
     const publishedAt = time ? Date.parse(time) : Date.now();
-    if (text || media.length) posts.push({ id: externalId, text: text.slice(0, 12000), caption: '', publishedAt: Number.isFinite(publishedAt) ? publishedAt : Date.now(), media });
+    if (text || media.length) {
+      posts.push({
+        id: externalId,
+        text: text.slice(0, 12000),
+        caption: '',
+        publishedAt: Number.isFinite(publishedAt) ? publishedAt : Date.now(),
+        media: media.slice(0, 12),
+        views,
+        forwardedFrom,
+        replyTo,
+        link,
+      });
+    }
   }
-  return { title, posts };
+
+  return { title, avatarUrl: avatarUrl || undefined, subscribers, route: routeId, posts };
+}
+
+async function fetchTelegramByRoute(username, route) {
+  const headers = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36',
+    Accept: 'text/html,application/xhtml+xml',
+  };
+  if (route.host) {
+    headers.Host = route.host;
+    headers.Referer = 'https://www.google.com/';
+  }
+  const response = await fetch(route.url(username), {
+    headers,
+    redirect: route.host ? 'manual' : 'follow',
+    signal: AbortSignal.timeout(9000),
+  });
+  if (!response.ok) throw new Error(`${route.id}_http_${response.status}`);
+  const html = await response.text();
+  if (!/tgme_/i.test(html)) throw new Error(`${route.id}_not_telegram`);
+  return html;
+}
+
+async function fetchTelegramPublicFallback(username, preferredRoute) {
+  const routes = preferredRoute
+    ? [...LML_GOOGLE_ROUTES.filter((r) => r.id === preferredRoute), ...LML_GOOGLE_ROUTES.filter((r) => r.id !== preferredRoute)]
+    : LML_GOOGLE_ROUTES;
+  let lastError = null;
+  for (const route of routes) {
+    try {
+      const html = await fetchTelegramByRoute(username, route);
+      return parseTelegramWidgetHtml(html, username, route.id);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error('all_telegram_routes_failed');
+}
+
+async function handleConnectMirror(url) {
+  const username = String(url.searchParams.get('username') || '').trim().replace(/^@/, '').toLowerCase();
+  const preferredRoute = String(url.searchParams.get('route') || '').trim() || undefined;
+  if (!CONNECT_ID.test(username)) return json({ error: 'bad_channel_username' }, 400);
+  try {
+    const data = await fetchTelegramPublicFallback(username, preferredRoute);
+    return json({ ok: true, ...data });
+  } catch (error) {
+    return json({ ok: false, error: 'mirror_failed', detail: String(error?.message || error).slice(0, 160) }, 502);
+  }
+}
+
+async function handleConnectRoutesProbe(url) {
+  const username = String(url.searchParams.get('username') || 'telegram').trim().replace(/^@/, '').toLowerCase();
+  const safeUser = CONNECT_ID.test(username) ? username : 'telegram';
+  const results = await Promise.all(LML_GOOGLE_ROUTES.map(async (route) => {
+    const started = Date.now();
+    try {
+      await fetchTelegramByRoute(safeUser, route);
+      return { id: route.id, ok: true, latencyMs: Math.max(1, Date.now() - started) };
+    } catch (err) {
+      return { id: route.id, ok: false, latencyMs: Math.max(1, Date.now() - started), error: String(err?.message || err).slice(0, 80) };
+    }
+  }));
+  results.sort((a, b) => (a.ok === b.ok ? a.latencyMs - b.latencyMs : a.ok ? -1 : 1));
+  return json({ ok: true, channel: safeUser, routes: results });
+}
+
+async function handleConnectConfigs(url) {
+  const username = String(url.searchParams.get('channel') || '').trim().replace(/^@/, '').toLowerCase();
+  if (!CONNECT_ID.test(username)) return json({ error: 'bad_channel_username' }, 400);
+  try {
+    const data = await fetchTelegramPublicFallback(username);
+    const links = [];
+    const seen = new Set();
+    for (const post of data.posts) {
+      const matches = String(post.text || '').match(/(?:vless|vmess|trojan|ss):\/\/[^\s<>"'`\\]+/gi) || [];
+      for (let raw of matches) {
+        raw = raw.replace(/[),;]+$/, '');
+        if (!seen.has(raw)) {
+          seen.add(raw);
+          links.push({ raw: raw.slice(0, 4096), source: `@${username}`, publishedAt: post.publishedAt });
+        }
+        if (links.length >= 60) break;
+      }
+      if (links.length >= 60) break;
+    }
+    return json({ ok: true, channel: username, route: data.route, links });
+  } catch (error) {
+    return json({ ok: false, error: 'configs_fetch_failed', detail: String(error?.message || error).slice(0, 160) }, 502);
+  }
 }
 
 async function handleConnectSync(request, env, channelId) {
@@ -353,8 +760,14 @@ async function handleConnectSync(request, env, channelId) {
       ? await (async () => { const response = await fetch(env.CONNECT_INGEST_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.CONNECT_INGEST_TOKEN}` }, body: JSON.stringify({ channel: channel.username, limit: CONNECT_MAX_POSTS }), signal: AbortSignal.timeout(12000) }); if (!response.ok) throw new Error(`ingest_http_${response.status}`); return response.json(); })()
       : await fetchTelegramPublicFallback(channel.username);
     const items = Array.isArray(payload?.posts) ? payload.posts.slice(0, CONNECT_MAX_POSTS) : []; let imported = 0;
-    for (const item of items) { const externalId = String(item?.id || '').slice(0, 160); if (!CONNECT_POST_ID.test(externalId)) continue; const published = Number.isSafeInteger(item?.publishedAt) ? item.publishedAt : now; await env.DB.prepare('INSERT OR REPLACE INTO connect_posts (id, channel_id, external_id, text, caption, published, media_json, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(await sha256Hex(`${channelId}:${externalId}`), channelId, externalId, String(item?.text || '').slice(0, 12000), String(item?.caption || '').slice(0, 4000), published, JSON.stringify(validConnectMedia(item?.media)), now).run(); imported += 1; }
-    await env.DB.prepare('UPDATE connect_channels SET last_sync = ?, last_error = NULL, status = \'active\', post_count = (SELECT COUNT(*) FROM connect_posts WHERE channel_id = ?), updated = ? WHERE id = ?').bind(now, channelId, now, channelId).run(); return json({ ok: true, imported });
+    for (const item of items) { const externalId = String(item?.id || '').slice(0, 160); if (!CONNECT_POST_ID.test(externalId)) continue; const published = Number.isSafeInteger(item?.publishedAt) ? item.publishedAt : now; const metaPayload = (item?.views || item?.forwardedFrom || item?.replyTo || item?.link) ? `__PGMETA__:${JSON.stringify({ views: item.views, forwardedFrom: item.forwardedFrom, replyTo: item.replyTo, link: item.link })}` : String(item?.caption || '').slice(0, 4000);
+      await env.DB.prepare('INSERT OR REPLACE INTO connect_posts (id, channel_id, external_id, text, caption, published, media_json, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(await sha256Hex(`${channelId}:${externalId}`), channelId, externalId, sanitizeStoredText(String(item?.text || '')).slice(0, 12000), metaPayload, published, JSON.stringify(validConnectMedia(item?.media)), now).run(); imported += 1; }
+    if (payload?.subscribers) await env.PUSH.put(`connect_subs:${channelId}`, String(payload.subscribers));
+    if (payload?.route) await env.PUSH.put(`connect_route:${channelId}`, String(payload.route));
+    if (payload?.avatarUrl && String(payload.avatarUrl).startsWith('https://')) await env.PUSH.put(`connect_avatar:${channelId}`, String(payload.avatarUrl).slice(0, 2048));
+    const nextTitle = payload?.title && String(payload.title).trim() ? String(payload.title).trim().slice(0, 160) : channel.title;
+    await env.DB.prepare('UPDATE connect_channels SET title = ?, last_sync = ?, last_error = NULL, status = \'active\', post_count = (SELECT COUNT(*) FROM connect_posts WHERE channel_id = ?), updated = ? WHERE id = ?').bind(nextTitle, now, channelId, now, channelId).run();
+    return json({ ok: true, imported, route: payload?.route || 'configured-ingest', title: nextTitle, avatarUrl: payload?.avatarUrl, subscribers: payload?.subscribers });
   } catch (error) { await env.DB.prepare('UPDATE connect_channels SET status = \'error\', last_error = ?, updated = ? WHERE id = ?').bind(String(error?.message || error).slice(0, 240), now, channelId).run(); return json({ error: 'connect_sync_failed', message: 'دریافت از منبع Connect انجام نشد.' }, 502); }
   finally { await env.DB.prepare('DELETE FROM connect_sync_locks WHERE channel_id = ?').bind(channelId).run(); }
 }
@@ -408,6 +821,104 @@ async function handleBlobGet(env, id, index) {
     'Cache-Control': 'public, max-age=2592000, immutable', ...CORS } });
 }
 
+const BOT_BASE = { telegram: 'https://api.telegram.org/bot', bale: 'https://tapi.bale.ai/bot', rubika: 'https://botapi.rubika.ir/v3/' };
+
+/** Stateless relay for Telegram/Bale/Rubika when the browser cannot reach their API directly (CORS). Token is forwarded, never stored or logged. */
+async function handleBotCall(request) {
+  const body = await readJson(request);
+  if (!body) return json({ ok: false, error: 'bad_request', diagnostic: 'invalid_json' }, 400);
+  const platform = String(body.platform || '');
+  const base = BOT_BASE[platform];
+  const method = String(body.method || '');
+  const token = String(body.token || '').trim();
+  if (!base || !/^[A-Za-z]{3,40}$/.test(method) || !/^[A-Za-z0-9:_.-]{8,220}$/.test(token)) {
+    return json({ ok: false, error: 'bad_request', diagnostic: 'invalid_token_or_method' }, 400);
+  }
+  const params = body.params && typeof body.params === 'object' ? body.params : {};
+  // Preserve literal ':' in Telegram/Bale tokens (already allowlisted above).
+  const target = `${base}${token}/${method}`;
+  const attempts = platform === 'rubika'
+    ? [{ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) }]
+    : [
+        { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) },
+        { headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() },
+      ];
+  let lastErr = '';
+  for (const init of attempts) {
+    try {
+      const response = await fetch(target, {
+        method: 'POST',
+        headers: init.headers,
+        body: init.body,
+        signal: AbortSignal.timeout(14000),
+      });
+      const text = await response.text();
+      return new Response(text, {
+        status: response.status >= 200 && response.status < 600 ? response.status : 502,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
+      });
+    } catch (err) {
+      lastErr = String(err?.name || err?.message || 'network_error');
+    }
+  }
+  const isIranBot = platform === 'bale' || platform === 'rubika';
+  return json({
+    ok: false,
+    error: 'upstream_failed',
+    diagnostic: lastErr.includes('Timeout') || lastErr.includes('Abort') ? 'upstream_timeout' : 'upstream_unreachable',
+    message: isIranBot
+      ? 'سرور رلهٔ ابری (خارج از ایران) نتوانست به API بله/روبیکا وصل شود. روی APK اندروید یا با یک bridge ایرانی این مسیر مستقیم کار می‌کند.'
+      : 'ارتباط سرور رله با API تلگرام برقرار نشد.',
+  }, 502);
+}
+
+/** Channel profile picture, preferring saved exact og:image/page photo URL, cached 24h at edge. */
+async function handleConnectAvatar(username, env) {
+  const cache = caches.default;
+  const key = new Request(`https://avatar.pasargad.internal/${username.toLowerCase()}`);
+  const hit = await cache.match(key);
+  if (hit) return hit;
+
+  const channelId = connectChannelId(username);
+  const saved = await env.PUSH.get(`connect_avatar:${channelId}`).catch(() => null);
+  const candidates = [saved, `https://t.me/i/userpic/320/${encodeURIComponent(username)}.jpg`].filter(Boolean);
+  for (const target of candidates) {
+    try {
+      const response = await fetch(target, { redirect: 'follow', headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) });
+      const type = response.headers.get('content-type') || '';
+      if (!response.ok || !type.startsWith('image/')) continue;
+      const out = new Response(response.body, { headers: { 'Content-Type': type, 'Cache-Control': 'public, max-age=86400', ...CORS } });
+      await cache.put(key, out.clone());
+      return out;
+    } catch { /* try next */ }
+  }
+  return new Response(null, { status: 404, headers: CORS });
+}
+
+/** Range-enabled streaming proxy for Telegram CDN media so photos, videos, voice notes & stickers load without VPN. */
+async function handleConnectMedia(request, url) {
+  const raw = String(url.searchParams.get('url') || '');
+  if (!/^https:\/\/(?:cdn\d*\.telesco\.pe|t\.me\/i\/userpic)\//i.test(raw)) {
+    return json({ error: 'media_origin_not_allowed' }, 403);
+  }
+  const upstreamHeaders = { 'User-Agent': 'Mozilla/5.0' };
+  const range = request.headers.get('Range');
+  if (range) upstreamHeaders.Range = range;
+  try {
+    const res = await fetch(raw, { headers: upstreamHeaders, redirect: 'follow', signal: AbortSignal.timeout(25000) });
+    if (!res.ok && res.status !== 206) return new Response(null, { status: res.status, headers: CORS });
+    const headers = new Headers(CORS);
+    for (const h of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag']) {
+      const v = res.headers.get(h);
+      if (v) headers.set(h, v);
+    }
+    headers.set('Cache-Control', 'public, max-age=86400');
+    return new Response(res.body, { status: res.status, headers });
+  } catch {
+    return new Response(null, { status: 502, headers: CORS });
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -424,7 +935,14 @@ export default {
       if (path === '/api/v1/push/notify' && request.method === 'POST') return handlePushNotify(request, env);
       if (path === '/api/v1/reels' && request.method === 'GET') return handleReelsList(url, env);
       if (path === '/api/v1/reels' && request.method === 'POST') return handleReelPublish(request, env);
+      if (path === '/api/v1/bot/call' && request.method === 'POST') return handleBotCall(request);
+      const avatarRoute = /^\/api\/v1\/connect\/avatar\/([A-Za-z0-9_]{4,64})$/.exec(path);
+      if (avatarRoute && request.method === 'GET') return handleConnectAvatar(avatarRoute[1], env);
+      if (path === '/api/v1/connect/media' && (request.method === 'GET' || request.method === 'HEAD')) return handleConnectMedia(request, url);
       if (path === '/api/v1/connect/status' && request.method === 'GET') return handleConnectStatus(env);
+      if (path === '/api/v1/connect/mirror' && request.method === 'GET') return handleConnectMirror(url);
+      if (path === '/api/v1/connect/routes' && request.method === 'GET') return handleConnectRoutesProbe(url);
+      if (path === '/api/v1/connect/configs' && request.method === 'GET') return handleConnectConfigs(url);
       if (path === '/api/v1/connect/channels' && request.method === 'GET') return handleConnectChannels(url, env);
       if (path === '/api/v1/connect/channels' && request.method === 'POST') return handleConnectAdd(request, env);
       const connectPosts = /^\/api\/v1\/connect\/channels\/([^/]+)\/posts$/.exec(path);
