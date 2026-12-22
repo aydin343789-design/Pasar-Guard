@@ -1,6 +1,12 @@
 name: Deploy Pasargad Worker with backend AI
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/telegram-resilient-transport]
+    paths:
+      - 'cloudflare/worker/**'
+      - 'cloudflare/wrangler.toml'
+      - '.github/workflows/cloudflare-ai-deploy.yml'
 
 permissions:
   contents: read
