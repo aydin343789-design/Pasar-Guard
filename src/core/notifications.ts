@@ -1,5 +1,6 @@
 /** System notifications and message sounds (native channel in the APK, Web Notification in browsers). */
-import { nativeBridge } from './native';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import { isNativeApp, nativeBridge } from './native';
 
 const ICON = '/images/icon-192.png';
 const SOUND = '/sounds/pasargad-ding.wav';
@@ -21,7 +22,7 @@ export function claimNotificationEvent(eventId: string) {
 }
 
 export function notificationsAllowed() {
-  if (nativeBridge()) return nativeGranted !== false;
+  if (isNativeApp()) return nativeGranted !== false;
   return typeof Notification !== 'undefined' && Notification.permission === 'granted';
 }
 
@@ -31,6 +32,17 @@ export async function requestNotificationPermission() {
     const result = await bridge.requestNotificationPermission().catch(() => ({ granted: false }));
     nativeGranted = result.granted;
     return result.granted;
+  }
+  if (isNativeApp()) {
+    try {
+      let permission = await LocalNotifications.checkPermissions();
+      if (permission.display !== 'granted') permission = await LocalNotifications.requestPermissions();
+      nativeGranted = permission.display === 'granted';
+      if (nativeGranted) {
+        await LocalNotifications.createChannel({ id: 'pasargad_messages', name: 'پیام‌های پاسارگاد', description: 'اعلان پیام‌های جدید', importance: 4, visibility: 1, sound: 'pasargad-ding.wav', vibration: true }).catch(() => {});
+      }
+      return nativeGranted;
+    } catch { nativeGranted = false; return false; }
   }
   if (typeof Notification === 'undefined') return false;
   if (Notification.permission === 'granted') return true;
@@ -47,6 +59,12 @@ export function playMessageSound() {
   } catch { /* audio unavailable */ }
 }
 
+function notificationNumericId(value: string) {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i += 1) hash = Math.imul(hash ^ value.charCodeAt(i), 16777619);
+  return (hash >>> 0) % 2147483000 + 1;
+}
+
 export async function showSystemNotification(title: string, body: string, options: { tag?: string; chatId?: string; onClickChat?: string; eventId?: string } = {}) {
   if (!notificationsAllowed()) return false;
   if (options.eventId && !claimNotificationEvent(options.eventId)) return false;
@@ -54,6 +72,25 @@ export async function showSystemNotification(title: string, body: string, option
   if (bridge) {
     const result = await bridge.showNotification({ title, body, chatId: options.onClickChat || options.chatId || options.tag }).catch(() => ({ shown: false }));
     return result.shown;
+  }
+  if (isNativeApp()) {
+    try {
+      if (nativeGranted !== true) {
+        const permission = await LocalNotifications.checkPermissions();
+        if (permission.display !== 'granted') return false;
+        nativeGranted = true;
+      }
+      const eventId = options.eventId || options.tag || `${title}:${body}`;
+      await LocalNotifications.schedule({ notifications: [{
+        id: notificationNumericId(eventId),
+        title,
+        body,
+        channelId: 'pasargad_messages',
+        schedule: { at: new Date(Date.now() + 100), allowWhileIdle: true },
+        extra: { chatId: options.onClickChat || options.chatId || '' },
+      }] });
+      return true;
+    } catch { return false; }
   }
   try {
     if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
