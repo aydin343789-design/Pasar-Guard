@@ -872,6 +872,12 @@ async function handleAiChat(request) {
 async function handlePaastaAiChat(request, env) {
   const key = String(env.PAASTA_API_KEY || '').trim();
   if (!key) return json({ error: { message: 'paasta_not_configured' } }, 503);
+  const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const minute = Math.floor(Date.now() / 60000);
+  const rateKey = `paasta_ai_rate:${clientIp}:${minute}`;
+  const used = Number(await env.PUSH.get(rateKey).catch(() => '0')) || 0;
+  if (used >= 10) return json({ error: { message: 'rate_limited' } }, 429);
+  await env.PUSH.put(rateKey, String(used + 1), { expirationTtl: 120 }).catch(() => {});
   const raw = await request.text();
   if (raw.length > 512000) return json({ error: { message: 'too_large' } }, 413);
   let body;
