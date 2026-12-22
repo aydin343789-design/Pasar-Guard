@@ -340,15 +340,14 @@ async def bot_call(payload: Dict[str, Any] = Body(...)):
 
 @app.post("/api/v1/bot/check")
 async def bot_check(req: ManualSendRequest):
-    """Validate a bot token and return the bot identity without sending a message."""
+    """Validate a Telegram bot token through the configured outbound proxy when present."""
     if not req.token or req.platform != "telegram":
         return {"ok": False, "error": "only_telegram_check_supported"}
-    timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        async with session.get(f"https://api.telegram.org/bot{req.token}/getMe") as resp:
-            data = await resp.json(content_type=None)
-            return {"ok": bool(resp.status == 200 and data.get("ok")), "status": resp.status,
-                    "bot": data.get("result"), "error": data.get("description")}
+    try:
+        data = await _bot_api_request(_bot_api_url("telegram", req.token, "getMe"), {})
+        return {"ok": bool(data.get("ok")), "bot": data.get("result"), "error": data.get("description")}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:180]}
 
 
 @app.post("/api/v1/send-manual")
@@ -357,24 +356,14 @@ async def send_manual(req: ManualSendRequest):
     if not req.token or not req.chat_id or not req.text.strip():
         return {"ok": False, "error": "missing_fields"}
 
-    timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
-    async with aiohttp.ClientSession(timeout=timeout) as session:
-        if req.platform == "telegram":
-            url = f"https://api.telegram.org/bot{req.token}/sendMessage"
-            payload = {"chat_id": req.chat_id, "text": req.text}
-        elif req.platform == "bale":
-            url = f"https://tapi.bale.ai/bot{req.token}/sendMessage"
-            payload = {"chat_id": req.chat_id, "text": req.text}
-        elif req.platform == "rubika":
-            url = f"https://botapi.rubika.ir/v3/{req.token}/sendMessage"
-            payload = {"chat_id": req.chat_id, "text": req.text}
-        else:
-            return {"ok": False, "error": "unsupported_platform"}
-
-        async with session.post(url, json=payload) as resp:
-            if resp.status == 200:
-                return {"ok": True, "status": "sent"}
-            return {"ok": False, "status": resp.status}
+    payload = {"chat_id": req.chat_id, "text": req.text}
+    try:
+        data = await _bot_api_request(_bot_api_url(req.platform, req.token, "sendMessage"), payload)
+        return data if isinstance(data, dict) else {"ok": False, "error": "invalid_upstream_response"}
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:180]}
 
 
 if __name__ == "__main__":
