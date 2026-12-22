@@ -61,7 +61,14 @@ export async function askAi(settings: AppSettings, messages: AiMessage[]): Promi
       const text = data?.choices?.[0]?.message?.content?.trim();
       if (response.ok && text) return { ok: true, text, model: data?.model };
       const detail = typeof data?.error === 'string' ? data.error : data?.error?.message || '';
-      if (data && response.status !== 404) return { ok: false, error: describeError(response.status, detail) };
+      // A direct OpenRouter 403 may be a regional/network restriction, not a bad key.
+      // Keep trying the configured Pasargad relay before reporting the failure.
+      if (data && response.status !== 404) {
+        if (![403, 408, 429, 500, 502, 503, 504].includes(response.status)) {
+          return { ok: false, error: describeError(response.status, detail) };
+        }
+        lastError = describeError(response.status, detail);
+      }
     } catch {
       // Unreachable: try the next path.
     }
