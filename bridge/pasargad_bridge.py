@@ -17,6 +17,7 @@ Pasargad Bridge (پل اختیاری و فقط‌خواندنی برای پاس�
 
 from __future__ import annotations
 
+import asyncio
 import html
 import os
 import re
@@ -27,7 +28,8 @@ from urllib.parse import urlparse
 
 import aiohttp
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Body
+from aiohttp_socks import ProxyConnector
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -286,6 +288,54 @@ async def mirror_get(
             "error": "mirror_unavailable",
             "detail": str(exc)[:120],
         }
+
+
+def _bot_api_url(platform: str, token: str, method: str) -> str:
+    """Build an upstream URL only from fixed provider hosts and validated path parts."""
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{1,63}", method):
+        raise ValueError("invalid_method")
+    if platform == "telegram":
+        return f"https://api.telegram.org/bot{token}/{method}"
+    if platform == "bale":
+        return f"https://tapi.bale.ai/bot{token}/{method}"
+    if platform == "rubika":
+        return f"https://botapi.rubika.ir/v3/{token}/{method}"
+    raise ValueError("unsupported_platform")
+
+
+async def _bot_api_request(url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Optional outbound HTTP/SOCKS proxy; the proxy URL is server config, never client input."""
+    timeout = aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS)
+    proxy_url = os.getenv("TELEGRAM_HTTPS_PROXY", "").strip()
+    if proxy_url.startswith(("socks5://", "socks5h://", "socks4://")):
+        connector = ProxyConnector.from_url(proxy_url)
+        async with aiohttp.ClientSession(timeout=timeout, connector=connector) as session:
+            async with session.post(url, json=payload) as resp:
+                return await resp.json(content_type=None)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(url, json=payload, proxy=proxy_url or None) as resp:
+            return await resp.json(content_type=None)
+
+
+@app.post("/api/v1/bot/call")
+async def bot_call(payload: Dict[str, Any] = Body(...)):
+    """Stateless Bot API gateway. No token is persisted; optional proxy is configured server-side."""
+    platform = str(payload.get("platform") or "").lower()
+    token = str(payload.get("token") or "").strip()
+    method = str(payload.get("method") or "").strip()
+    params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+    if not token or len(token) > 220:
+        return {"ok": False, "error": "invalid_token"}
+    try:
+        url = _bot_api_url(platform, token, method)
+        data = await _bot_api_request(url, params)
+        return data if isinstance(data, dict) else {"ok": False, "error": "invalid_upstream_response"}
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    except asyncio.TimeoutError:
+        return {"ok": False, "diagnostic": "upstream_timeout"}
+    except Exception as exc:
+        return {"ok": False, "diagnostic": "upstream_unreachable", "message": str(exc)[:180]}
 
 
 @app.post("/api/v1/bot/check")
