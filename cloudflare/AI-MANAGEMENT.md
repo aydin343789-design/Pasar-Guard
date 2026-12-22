@@ -61,7 +61,7 @@ For backend admin analysis, `GROQ_API_KEY` is an optional Cloudflare Worker secr
 gh secret set GROQ_API_KEY --repo aydin343789-design/Pasar-Guard
 ```
 
-GitHub CLI will prompt for the secret value. Paste the Groq key and press Ctrl+D when the prompt is waiting for input.
+GitHub CLI will prompt with `Paste your secret:`. Paste the Groq key and press Enter to submit it.
 
 ## Send secrets from Termux to GitHub Actions
 
