@@ -69,7 +69,7 @@ export function resolveBotConfig(settings: BotSettings, platform: BotPlatform): 
   // Accept several independently hosted bridges, separated by commas, semicolons or newlines.
   // Keep only explicit HTTP(S) endpoints and cap the list to avoid long retry chains.
   const safeBridge = [...new Set(bridgeRaw.split(/[\n,;]+/).map((value) => value.trim().replace(/\/+$/, '')))]
-    .filter((value) => /^https?:\\/\\//i.test(value) && !value.includes('example.com'))
+    .filter((value) => /^https?:\/\//i.test(value) && !value.includes('example.com'))
     .slice(0, 5)
     .join(',');
   return {
