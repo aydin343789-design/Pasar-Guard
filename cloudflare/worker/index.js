@@ -871,7 +871,7 @@ async function handleAiChat(request) {
 /** Owner-only backend management assistant. It receives operational summaries, never message contents. */
 async function handleAdminAiAnalyze(request, env) {
   const expected = String(env.PASARGAD_ADMIN_AI_TOKEN || '');
-  const supplied = String(request.headers.get('Authorization') || '').replace(/^Bearer\\s+/i, '');
+  const supplied = String(request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   if (!expected || supplied.length !== expected.length) return json({ error: 'unauthorized' }, 401);
   let matched = 0;
   for (let i = 0; i < expected.length; i += 1) matched |= expected.charCodeAt(i) ^ supplied.charCodeAt(i);
@@ -888,7 +888,7 @@ async function handleAdminAiAnalyze(request, env) {
     queuedMessages: Math.max(0, Math.min(1000000, Number(snapshot.queuedMessages) || 0)),
     failedMessages: Math.max(0, Math.min(1000000, Number(snapshot.failedMessages) || 0)),
     recentErrors: Array.isArray(snapshot.recentErrors)
-      ? snapshot.recentErrors.slice(0, 12).map((value) => String(value).replace(/[\\r\\n\\t]/g, ' ').slice(0, 240))
+      ? snapshot.recentErrors.slice(0, 12).map((value) => String(value).replace(/[\r\n\t]/g, ' ').slice(0, 240))
       : [],
   };
   try {
