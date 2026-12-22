@@ -151,11 +151,7 @@ export async function callBot(
   const bridgeCandidates = [...new Set((bridgeUrl || '').split(/[\n,;]+/).map((value) => value.trim().replace(/\/+$/, '')).filter(Boolean))].slice(0, 5);
   for (const candidate of bridgeCandidates) {
     try {
-      const path = method === 'sendMessage' ? '/api/v1/send-manual' : '/api/v1/bot/call';
-      const body = method === 'sendMessage'
-        ? { platform, token, chat_id: params.chat_id, text: params.text }
-        : { platform, token, method, params };
-      const response = await smartFetch(`${candidate}${path}`, {
+      const response = await smartFetch(`${candidate}/api/v1/bot/call`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -163,7 +159,7 @@ export async function callBot(
         timeoutMs: 9000,
       });
       const data = await response.json().catch(() => null);
-      if (data) return { data, via: 'bridge' };
+      if (data && response.status >= 200 && response.status < 500) return { data, via: 'bridge' };
     } catch {
       // Continue to the next independent bridge.
     }
