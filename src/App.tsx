@@ -1,6 +1,5 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LocalNotifications } from '@capacitor/local-notifications';
 import { Film, Globe2, MessageCircle, Network, Radio, Settings, Users } from 'lucide-react';
 import {
   createChannelKeyPair,
@@ -1308,15 +1307,6 @@ export function App() {
   useEffect(() => onNative('notificationTap', ({ chatId }) => {
     if (chatId) window.setTimeout(() => selectChatRef.current(chatId), 300);
   }), []);
-  // Capacitor Local Notifications handles taps even when the custom bridge is unavailable.
-  useEffect(() => {
-    let listener: { remove: () => Promise<void> } | undefined;
-    void LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
-      const chatId = String(event.notification.extra?.chatId || '');
-      if (chatId) window.setTimeout(() => selectChatRef.current(chatId), 300);
-    }).then((handle) => { listener = handle; }).catch(() => {});
-    return () => { void listener?.remove(); };
-  }, []);
 
   useEffect(() => enableNativeDownloads(), []);
   // Ask for notification permission right after installation, then keep receiving in background.
