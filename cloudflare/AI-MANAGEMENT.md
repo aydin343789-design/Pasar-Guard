@@ -1,4 +1,4 @@
-# Pasargad OpenRouter and backend management AI
+# Pasargad OpenRouter, Groq and backend management AI
 
 ## OpenRouter without a VPN
 
@@ -43,7 +43,25 @@ curl -X POST "https://YOUR-WORKER.workers.dev/api/v1/admin/ai/analyze" \
   }'
 ```
 
-The endpoint accepts only a small allowlisted operational summary, not chat contents, bot tokens, private keys, or arbitrary commands. It returns Persian diagnostics and recommendations; it cannot execute changes, delete data, ban users, or send messages. It defaults to `openrouter/free` and rejects a configured non-free model by falling back to the free router.
+The endpoint accepts only a small allowlisted operational summary, not chat contents, bot tokens, private keys, or arbitrary commands. It returns Persian diagnostics and recommendations; it cannot execute changes, delete data, ban users, or send messages. It tries OpenRouter first (restricted to the free router) and uses Groq with `openai/gpt-oss-20b` if OpenRouter fails and `GROQ_API_KEY` is configured.
+
+## Groq as the app fallback
+
+The app supports three provider modes in Settings → Bots → AI assistant:
+
+- **Automatic:** try OpenRouter first, then Groq when an OpenRouter key is configured and the request fails.
+- **OpenRouter only**
+- **Groq only**
+
+The Groq client uses the OpenAI-compatible endpoint `https://api.groq.com/openai/v1/chat/completions` and the default model `openai/gpt-oss-20b`. The current Groq Chat Completions setup here is text-only; image questions should use OpenRouter. Both user keys are stored in the app's encrypted local vault. The Cloudflare relay is only used for OpenRouter.
+
+For backend admin analysis, `GROQ_API_KEY` is an optional Cloudflare Worker secret. Add it to GitHub Actions secrets to enable the Worker fallback too:
+
+```bash
+gh secret set GROQ_API_KEY --repo aydin343789-design/Pasar-Guard
+```
+
+GitHub CLI will prompt for the secret value. Paste the Groq key and press Ctrl+D when the prompt is waiting for input.
 
 ## Send secrets from Termux to GitHub Actions
 
@@ -78,7 +96,7 @@ printf '%s' "$CLOUDFLARE_ACCOUNT_ID" | gh secret set CLOUDFLARE_ACCOUNT_ID --rep
 unset CLOUDFLARE_ACCOUNT_ID
 ```
 
-Then open the repository's **Actions** tab, choose **Deploy Pasargad Worker with backend AI**, select **Run workflow**, and run it from the `feat/telegram-resilient-transport` branch after this PR's changes are merged to the deployment branch. The workflow uploads both secrets to Cloudflare and deploys the Worker. It fails safely if a required secret is missing.
+Then open the repository's **Actions** tab, choose **Deploy Pasargad Worker with backend AI**, select **Run workflow**, and run it from the `feat/telegram-resilient-transport` branch after this PR's changes are merged to the deployment branch. The workflow uploads the OpenRouter and admin-token secrets, uploads the optional Groq secret when present, and deploys the Worker. It fails safely if a required secret is missing.
 
 The generated admin token is kept in Termux at `~/.pasargad_admin_ai_token`; keep it private. There is not yet an in-app admin dashboard that uses it.
 
