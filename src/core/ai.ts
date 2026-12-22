@@ -6,6 +6,8 @@ import type { AppSettings, Chat, ChatMessage, GerehAppState } from './types';
 import { bytesToHex, randomBytes } from './encoding';
 
 export const DEFAULT_AI_MODEL = 'openrouter/free';
+export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-20b';
+export type AiProvider = 'auto' | 'openrouter' | 'groq';
 export const AI_CHAT_ID = 'ai-assistant';
 const HISTORY = 16;
 const SYSTEM_PROMPT = 'تو دستیار هوشمند پیام‌رسان پاسارگاد هستی. به زبان کاربر (معمولاً فارسی) دقیق، مفید و مختصر پاسخ بده. اگر چیزی را نمی‌دانی صادقانه بگو.';
@@ -39,21 +41,18 @@ function describeError(status: number, detail: string) {
   return detail || `خطای سرویس هوش مصنوعی (${status}).`;
 }
 
-export async function askAi(settings: AppSettings, messages: AiMessage[]): Promise<AiReply> {
-  const key = (settings.aiApiKey || '').trim();
+async function requestOpenRouter(key: string, model: string, messages: AiMessage[]): Promise<AiReply> {
+  const body = JSON.stringify({ model, messages, max_tokens: 1500 });
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` };
+  const targets: Array<{ url: string; headers: Record<string, string>; timeoutMs: number }> = [
+    { url: 'https://openrouter.ai/api/v1/chat/completions', headers: { ...headers, 'HTTP-Referer': 'https://pasargad.app', 'X-Title': 'Pasargad' }, timeoutMs: 12_000 },
+  ];
   const native = Boolean(nativeBridge());
-  if (!key && native) return { ok: false, error: 'ابتدا کلید API OpenRouter را در تنظیمات → ربات‌ها → دستیار هوشمند وارد کنید.' };
-  const body = JSON.stringify({ model: settings.aiModel || DEFAULT_AI_MODEL, messages, max_tokens: 1500 });
-  const auth: Record<string, string> = key ? { Authorization: `Bearer ${key}` } : {};
-  const headers = { 'Content-Type': 'application/json', ...auth };
-  const targets: Array<{ url: string; headers: Record<string, string>; timeoutMs: number }> = [];
-  if (key) targets.push({ url: 'https://openrouter.ai/api/v1/chat/completions', headers: { ...headers, 'HTTP-Referer': 'https://pasargad.app', 'X-Title': 'Pasargad' }, timeoutMs: 12_000 });
-  // Fallbacks when openrouter.ai is filtered (or, on the web, the server holds OPENROUTER_API_KEY).
   if (!native && typeof window !== 'undefined') targets.push({ url: `${window.location.origin}/api/v1/ai/chat`, headers, timeoutMs: 45_000 });
-  const relay = resolveCloud(settings).url;
-  if (relay && key) targets.push({ url: `${relay}/api/v1/ai/chat`, headers, timeoutMs: 45_000 });
+  const relay = resolveCloud({ cloudUrl: undefined } as AppSettings).url;
+  if (relay) targets.push({ url: `${relay}/api/v1/ai/chat`, headers, timeoutMs: 45_000 });
 
-  let lastError = 'ارتباط با سرویس هوش مصنوعی برقرار نشد. اینترنت را بررسی کنید.';
+  let lastError = 'ارتباط با OpenRouter برقرار نشد.';
   for (const target of targets) {
     try {
       const response = await smartFetch(target.url, { method: 'POST', headers: target.headers, body, credentials: 'omit', timeoutMs: target.timeoutMs });
@@ -61,17 +60,62 @@ export async function askAi(settings: AppSettings, messages: AiMessage[]): Promi
       const text = data?.choices?.[0]?.message?.content?.trim();
       if (response.ok && text) return { ok: true, text, model: data?.model };
       const detail = typeof data?.error === 'string' ? data.error : data?.error?.message || '';
-      // A direct OpenRouter 403 may be a regional/network restriction, not a bad key.
-      // Keep trying the configured Pasargad relay before reporting the failure.
       if (data && response.status !== 404) {
-        if (![403, 408, 429, 500, 502, 503, 504].includes(response.status)) {
-          return { ok: false, error: describeError(response.status, detail) };
-        }
+        if (![403, 408, 429, 500, 502, 503, 504].includes(response.status)) return { ok: false, error: describeError(response.status, detail) };
         lastError = describeError(response.status, detail);
       }
     } catch {
-      // Unreachable: try the next path.
+      // Continue through the configured OpenRouter routes.
     }
+  }
+  return { ok: false, error: lastError };
+}
+
+async function requestGroq(key: string, model: string, messages: AiMessage[]): Promise<AiReply> {
+  if (messages.some((message) => Array.isArray(message.content))) {
+    return { ok: false, error: 'مدل پیش‌فرض Groq در این تنظیم از ورودی تصویر پشتیبانی نمی‌کند؛ برای گفتگو با عکس، OpenRouter را انتخاب کنید.' };
+  }
+  try {
+    const response = await smartFetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model, messages, max_completion_tokens: 1500 }),
+      credentials: 'omit',
+      timeoutMs: 30_000,
+    });
+    const data = await response.json().catch(() => null) as { choices?: Array<{ message?: { content?: string } }>; model?: string; error?: { message?: string } | string } | null;
+    const text = data?.choices?.[0]?.message?.content?.trim();
+    if (response.ok && text) return { ok: true, text, model: data?.model || model };
+    const detail = typeof data?.error === 'string' ? data.error : data?.error?.message || '';
+    if (response.status === 401) return { ok: false, error: 'کلید API گروک نامعتبر است؛ کلید را در تنظیمات بررسی کنید.' };
+    if (response.status === 429) return { ok: false, error: 'سقف درخواست رایگان Groq فعلاً پر شده است؛ کمی بعد دوباره تلاش کنید.' };
+    return { ok: false, error: detail || `خطای Groq (${response.status}).` };
+  } catch {
+    return { ok: false, error: 'اتصال به Groq برقرار نشد؛ اینترنت یا محدودیت شبکه را بررسی کنید.' };
+  }
+}
+
+export async function askAi(settings: AppSettings, messages: AiMessage[]): Promise<AiReply> {
+  const openRouterKey = (settings.aiApiKey || '').trim();
+  const groqKey = (settings.aiGroqApiKey || '').trim();
+  const provider = settings.aiProvider || 'auto';
+  const candidates: Array<'openrouter' | 'groq'> = provider === 'openrouter'
+    ? ['openrouter']
+    : provider === 'groq'
+      ? ['groq']
+      : [...(openRouterKey ? ['openrouter' as const] : []), ...(groqKey ? ['groq' as const] : [])];
+
+  if (provider === 'openrouter' && !openRouterKey) return { ok: false, error: 'ابتدا کلید OpenRouter را در تنظیمات → ربات‌ها وارد کنید.' };
+  if (provider === 'groq' && !groqKey) return { ok: false, error: 'ابتدا کلید Groq را در تنظیمات → ربات‌ها وارد کنید.' };
+  if (!candidates.length) return { ok: false, error: 'ابتدا حداقل یکی از کلیدهای OpenRouter یا Groq را در تنظیمات → ربات‌ها وارد کنید.' };
+
+  let lastError = 'ارتباط با سرویس هوش مصنوعی برقرار نشد.';
+  for (const candidate of candidates) {
+    const reply = candidate === 'openrouter'
+      ? await requestOpenRouter(openRouterKey, settings.aiModel || DEFAULT_AI_MODEL, messages)
+      : await requestGroq(groqKey, DEFAULT_GROQ_MODEL, messages);
+    if (reply.ok) return reply;
+    lastError = `${candidate === 'openrouter' ? 'OpenRouter' : 'Groq'}: ${reply.error || 'خطای نامشخص'}`;
   }
   return { ok: false, error: lastError };
 }
