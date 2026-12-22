@@ -5,6 +5,9 @@ on:
     branches: [main]
     paths:
       - 'src/core/bots.ts'
+      - 'src/core/ai.ts'
+      - 'cloudflare/worker/**'
+      - 'cloudflare/AI-MANAGEMENT.md'
       - 'src/components/SettingsModal.tsx'
       - 'bridge/**'
       - '.github/workflows/telegram-transport-check.yml'
@@ -28,6 +31,8 @@ jobs:
         run: npm ci
       - name: TypeScript check
         run: npx tsc --noEmit
+      - name: Check Cloudflare Worker syntax
+        run: node --check cloudflare/worker/index.js
       - name: Install bridge dependencies
         run: python -m pip install -r bridge/requirements.txt
       - name: Compile bridge
