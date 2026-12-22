@@ -46,6 +46,18 @@ jobs:
           else
             echo "GROQ_API_KEY is not configured; backend Groq fallback will remain disabled."
           fi
+      - name: Configure optional Paasta secret
+        working-directory: cloudflare
+        env:
+          PAASTA_API_KEY: ${{ secrets.PAASTA_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$PAASTA_API_KEY" ]; then
+            printf '%s' "$PAASTA_API_KEY" | npx wrangler secret put PAASTA_API_KEY --config wrangler.toml
+          else
+            echo "PAASTA_API_KEY is not configured; Paasta provider will return 503."
+          fi
       - name: Deploy Worker
         working-directory: cloudflare
         env:
