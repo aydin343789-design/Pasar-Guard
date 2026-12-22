@@ -171,7 +171,12 @@ export function identityToCard(identity: LocalIdentity): ContactCard {
  * - v2 (65B + name): [0x02, edPub(32B), xPub(32B), nameUtf8] — for legacy independent x25519 keys
  */
 export function encodeContactCard(card: ContactCard): string {
-  if (typeof card.avatarUrl === 'string' && card.avatarUrl.startsWith('data:image/') && card.avatarUrl.length <= 180_000) {
+  const avatar = typeof card.avatarUrl === 'string' ? card.avatarUrl : '';
+  const shareableAvatar = (avatar.startsWith('data:image/') && avatar.length <= 180_000)
+    || (avatar.startsWith('https://') && avatar.length <= 2_048);
+  // Keep small embedded images and public HTTPS avatar URLs in the full contact card.
+  // The compact binary format intentionally omits avatar metadata.
+  if (shareableAvatar) {
     return CARD_PREFIX + bytesToBase64Url(utf8ToBytes(JSON.stringify(card)));
   }
   const edBytes = base64UrlToBytes(card.ed25519Public);
