@@ -41,7 +41,7 @@ function describeError(status: number, detail: string) {
   return detail || `خطای سرویس هوش مصنوعی (${status}).`;
 }
 
-async function requestOpenRouter(key: string, model: string, messages: AiMessage[]): Promise<AiReply> {
+async function requestOpenRouter(settings: AppSettings, key: string, model: string, messages: AiMessage[]): Promise<AiReply> {
   const body = JSON.stringify({ model, messages, max_tokens: 1500 });
   const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` };
   const targets: Array<{ url: string; headers: Record<string, string>; timeoutMs: number }> = [
@@ -49,7 +49,7 @@ async function requestOpenRouter(key: string, model: string, messages: AiMessage
   ];
   const native = Boolean(nativeBridge());
   if (!native && typeof window !== 'undefined') targets.push({ url: `${window.location.origin}/api/v1/ai/chat`, headers, timeoutMs: 45_000 });
-  const relay = resolveCloud({ cloudUrl: undefined } as AppSettings).url;
+  const relay = resolveCloud(settings).url;
   if (relay) targets.push({ url: `${relay}/api/v1/ai/chat`, headers, timeoutMs: 45_000 });
 
   let lastError = 'ارتباط با OpenRouter برقرار نشد.';
@@ -112,7 +112,7 @@ export async function askAi(settings: AppSettings, messages: AiMessage[]): Promi
   let lastError = 'ارتباط با سرویس هوش مصنوعی برقرار نشد.';
   for (const candidate of candidates) {
     const reply = candidate === 'openrouter'
-      ? await requestOpenRouter(openRouterKey, settings.aiModel || DEFAULT_AI_MODEL, messages)
+      ? await requestOpenRouter(settings, openRouterKey, settings.aiModel || DEFAULT_AI_MODEL, messages)
       : await requestGroq(groqKey, DEFAULT_GROQ_MODEL, messages);
     if (reply.ok) return reply;
     lastError = `${candidate === 'openrouter' ? 'OpenRouter' : 'Groq'}: ${reply.error || 'خطای نامشخص'}`;
