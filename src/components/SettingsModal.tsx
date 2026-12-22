@@ -520,7 +520,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'bots' && (
             <>
               <div className="p-3 rounded-2xl text-[11px] leading-relaxed" style={{ backgroundColor: 'var(--tg-accent-soft)', color: 'var(--tg-text)' }}>
-                اتصال چندمسیره (مستقیم → حداکثر ۵ پل مستقل → رلهٔ ابری). نشانی پل‌ها را با ویرگول یا خط جدید جدا کنید؛ هر مسیر ناموفق به‌صورت خودکار رد می‌شود. توکن‌ها فقط داخل vault رمزگذاری‌شدهٔ همین دستگاه می‌مانند.
+                اتصال چندمسیره (مستقیم → حداکثر ۵ پل مستقل → رلهٔ ابری). نشانی پل‌ها را با ویرگول یا نقطه‌ویرگول جدا کنید؛ هر مسیر ناموفق به‌صورت خودکار رد می‌شود. توکن‌ها فقط داخل vault رمزگذاری‌شدهٔ همین دستگاه می‌مانند.
                 <br />
                 <span className="opacity-85">نکته دربارهٔ بله و روبیکا: سرورهای بله/روبیکا در مرورگر محدودیت CORS دارند و گاهی به سرورهای خارج از ایران پاسخ نمی‌دهند؛ روی APK اندروید مستقیم کار می‌کنند و در نسخهٔ وب می‌توانید یک نشانی پل اختیاری داخل ایران هم وارد کنید.</span>
               </div>
@@ -579,7 +579,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <input
                         value={settings.botConfigs?.[meta.id]?.bridgeUrl || ''}
                         onChange={(e) => setConfig({ bridgeUrl: e.target.value.trim() })}
-                        placeholder="حداکثر ۵ نشانی پل مستقل؛ با ویرگول یا خط جدید جدا کنید"
+                        placeholder="حداکثر ۵ نشانی پل مستقل؛ با ویرگول جدا کنید"
                         dir="ltr"
                         autoComplete="off"
                         aria-label={`مسیرهای پل جایگزین ${meta.title}`}
