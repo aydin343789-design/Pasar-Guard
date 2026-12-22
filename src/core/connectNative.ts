@@ -223,8 +223,12 @@ export async function nativeConnectSnapshot(cloudUrl: string): Promise<ConnectSn
           subscribers: refreshed.subscribers ?? channel.subscribers,
           route: refreshed.route || channel.route,
         };
-      } catch {
-        // Keep the saved messages of this channel (no posts entry = unchanged).
+      } catch (error) {
+        // Preserve previously saved messages, but expose the actual refresh failure.
+        const detail = String((error as Error)?.message || error || 'خطای نامشخص').slice(0, 500);
+        const failed = { ...channel, status: 'error' as const, lastError: detail };
+        channels[position] = failed;
+        saveChannel(failed);
       }
     }
   };
