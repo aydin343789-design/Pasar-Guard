@@ -5,6 +5,7 @@ on:
     branches: [feat/telegram-resilient-transport]
     paths:
       - 'cloudflare/worker/**'
+      - 'cloudflare/package.json'
       - 'cloudflare/wrangler.toml'
       - '.github/workflows/cloudflare-ai-deploy.yml'
 
