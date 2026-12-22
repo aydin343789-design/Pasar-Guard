@@ -46,17 +46,17 @@ export async function askAi(settings: AppSettings, messages: AiMessage[]): Promi
   const body = JSON.stringify({ model: settings.aiModel || DEFAULT_AI_MODEL, messages, max_tokens: 1500 });
   const auth: Record<string, string> = key ? { Authorization: `Bearer ${key}` } : {};
   const headers = { 'Content-Type': 'application/json', ...auth };
-  const targets: Array<{ url: string; headers: Record<string, string> }> = [];
-  if (key) targets.push({ url: 'https://openrouter.ai/api/v1/chat/completions', headers: { ...headers, 'HTTP-Referer': 'https://pasargad.app', 'X-Title': 'Pasargad' } });
+  const targets: Array<{ url: string; headers: Record<string, string>; timeoutMs: number }> = [];
+  if (key) targets.push({ url: 'https://openrouter.ai/api/v1/chat/completions', headers: { ...headers, 'HTTP-Referer': 'https://pasargad.app', 'X-Title': 'Pasargad' }, timeoutMs: 12_000 });
   // Fallbacks when openrouter.ai is filtered (or, on the web, the server holds OPENROUTER_API_KEY).
-  if (!native && typeof window !== 'undefined') targets.push({ url: `${window.location.origin}/api/v1/ai/chat`, headers });
+  if (!native && typeof window !== 'undefined') targets.push({ url: `${window.location.origin}/api/v1/ai/chat`, headers, timeoutMs: 45_000 });
   const relay = resolveCloud(settings).url;
-  if (relay && key) targets.push({ url: `${relay}/api/v1/ai/chat`, headers });
+  if (relay && key) targets.push({ url: `${relay}/api/v1/ai/chat`, headers, timeoutMs: 45_000 });
 
   let lastError = 'ارتباط با سرویس هوش مصنوعی برقرار نشد. اینترنت را بررسی کنید.';
   for (const target of targets) {
     try {
-      const response = await smartFetch(target.url, { method: 'POST', headers: target.headers, body, credentials: 'omit', timeoutMs: 60_000 });
+      const response = await smartFetch(target.url, { method: 'POST', headers: target.headers, body, credentials: 'omit', timeoutMs: target.timeoutMs });
       const data = await response.json().catch(() => null) as { choices?: Array<{ message?: { content?: string } }>; model?: string; error?: { message?: string } | string } | null;
       const text = data?.choices?.[0]?.message?.content?.trim();
       if (response.ok && text) return { ok: true, text, model: data?.model };
