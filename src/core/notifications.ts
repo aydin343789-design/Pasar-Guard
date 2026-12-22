@@ -21,6 +21,8 @@ export function claimNotificationEvent(eventId: string) {
 }
 
 export function notificationsAllowed() {
+  // Android uses the native notification permission, not the WebView Notification API.
+  if (nativeBridge()) return nativeGranted === true;
   return typeof Notification !== 'undefined' && Notification.permission === 'granted';
 }
 
@@ -47,13 +49,19 @@ export function playMessageSound() {
 }
 
 export async function showSystemNotification(title: string, body: string, options: { tag?: string; chatId?: string; onClickChat?: string; eventId?: string } = {}) {
-  if (!notificationsAllowed()) return false;
-  if (options.eventId && !claimNotificationEvent(options.eventId)) return false;
   const bridge = nativeBridge();
   if (bridge) {
+    // WebView Notification.permission can be unavailable or unrelated to Android's
+    // POST_NOTIFICATIONS permission. Query the native permission when not cached.
+    const granted = nativeGranted ?? (await bridge.checkNotificationPermission().catch(() => ({ granted: false }))).granted;
+    nativeGranted = granted;
+    if (!granted) return false;
+    if (options.eventId && !claimNotificationEvent(options.eventId)) return false;
     const result = await bridge.showNotification({ title, body, chatId: options.onClickChat || options.chatId || options.tag }).catch(() => ({ shown: false }));
     return result.shown;
   }
+  if (!notificationsAllowed()) return false;
+  if (options.eventId && !claimNotificationEvent(options.eventId)) return false;
   try {
     if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
       const registration = await navigator.serviceWorker.ready;
