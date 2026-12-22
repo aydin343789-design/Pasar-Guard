@@ -6,6 +6,7 @@ on:
     paths:
       - 'src/core/bots.ts'
       - 'src/core/ai.ts'
+      - 'src/components/AiSettingsCard.tsx'
       - 'cloudflare/worker/**'
       - 'cloudflare/AI-MANAGEMENT.md'
       - 'src/components/SettingsModal.tsx'
