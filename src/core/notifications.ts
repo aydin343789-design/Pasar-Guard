@@ -39,7 +39,7 @@ export async function requestNotificationPermission() {
       if (permission.display !== 'granted') permission = await LocalNotifications.requestPermissions();
       nativeGranted = permission.display === 'granted';
       if (nativeGranted) {
-        await LocalNotifications.createChannel({ id: 'pasargad_messages', name: 'پیام‌های پاسارگاد', description: 'اعلان پیام‌های جدید', importance: 4, visibility: 1, sound: 'pasargad-ding.wav', vibration: true }).catch(() => {});
+        await LocalNotifications.createChannel({ id: 'pasargad_messages', name: 'پیام‌های پاسارگاد', description: 'اعلان پیام‌های جدید', importance: 4, visibility: 1, vibration: true }).catch(() => {});
       }
       return nativeGranted;
     } catch { nativeGranted = false; return false; }
