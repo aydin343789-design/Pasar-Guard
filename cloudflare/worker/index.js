@@ -876,8 +876,9 @@ async function handleAdminAiAnalyze(request, env) {
   let matched = 0;
   for (let i = 0; i < expected.length; i += 1) matched |= expected.charCodeAt(i) ^ supplied.charCodeAt(i);
   if (matched !== 0) return json({ error: 'unauthorized' }, 401);
-  const key = String(env.OPENROUTER_API_KEY || '').trim();
-  if (!key) return json({ error: 'admin_ai_not_configured' }, 503);
+  const openRouterKey = String(env.OPENROUTER_API_KEY || '').trim();
+  const groqKey = String(env.GROQ_API_KEY || '').trim();
+  if (!openRouterKey && !groqKey) return json({ error: 'admin_ai_not_configured' }, 503);
   const body = await readJson(request);
   const snapshot = body?.snapshot;
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return json({ error: 'bad_request' }, 400);
@@ -891,24 +892,47 @@ async function handleAdminAiAnalyze(request, env) {
       ? snapshot.recentErrors.slice(0, 12).map((value) => String(value).replace(/[\r\n\t]/g, ' ').slice(0, 240))
       : [],
   };
+  const messages = [
+    { role: 'system', content: 'You are Pasargad backend operations assistant. Analyze only the supplied aggregate operational metrics. Respond in Persian with: وضعیت، علت‌های محتمل، اولویت اقدام‌ها. Never request secrets or message contents. Do not claim to execute changes; provide recommendations only.' },
+    { role: 'user', content: JSON.stringify(safe) },
+  ];
   try {
-    const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'X-Title': 'Pasargad Admin AI' },
-      body: JSON.stringify({
-        model: (() => { const candidate = String(env.PASARGAD_ADMIN_AI_MODEL || 'openrouter/free'); return candidate === 'openrouter/free' || candidate.endsWith(':free') ? candidate : 'openrouter/free'; })(),
-        max_tokens: 1200,
-        messages: [
-          { role: 'system', content: 'You are Pasargad backend operations assistant. Analyze only the supplied aggregate operational metrics. Respond in Persian with: وضعیت، علت‌های محتمل، اولویت اقدام‌ها. Never request secrets or message contents. Do not claim to execute changes; provide recommendations only.' },
-          { role: 'user', content: JSON.stringify(safe) },
-        ],
-      }),
-      signal: AbortSignal.timeout(45000),
+    let lastResponse = null;
+    if (openRouterKey) {
+      const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openRouterKey}`, 'X-Title': 'Pasargad Admin AI' },
+        body: JSON.stringify({
+          model: (() => { const candidate = String(env.PASARGAD_ADMIN_AI_MODEL || 'openrouter/free'); return candidate === 'openrouter/free' || candidate.endsWith(':free') ? candidate : 'openrouter/free'; })(),
+          max_tokens: 1200,
+          messages,
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const text = await upstream.text();
+      if (upstream.ok) return new Response(text, { status: upstream.status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS } });
+      lastResponse = { text, status: upstream.status };
+    }
+    if (groqKey) {
+      const upstream = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
+        body: JSON.stringify({
+          model: String(env.PASARGAD_ADMIN_GROQ_MODEL || 'openai/gpt-oss-20b'),
+          max_completion_tokens: 1200,
+          messages,
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const text = await upstream.text();
+      return new Response(text, { status: upstream.status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS } });
+    }
+    return new Response(lastResponse?.text || JSON.stringify({ error: 'ai_provider_unavailable' }), {
+      status: lastResponse?.status || 502,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
     });
-    const text = await upstream.text();
-    return new Response(text, { status: upstream.status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS } });
   } catch {
-    return json({ error: 'openrouter_unreachable' }, 502);
+    return json({ error: 'ai_providers_unreachable' }, 502);
   }
 }
 
