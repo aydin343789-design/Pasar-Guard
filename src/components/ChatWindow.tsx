@@ -8,7 +8,7 @@ import {
   CheckCheck,
   Clock,
   Copy,
-  Download,
+  Heart,
   ExternalLink,
   Eye,
   FileText,
@@ -33,6 +33,9 @@ import {
   X,
 } from 'lucide-react';
 import { computeDataUrlHash, computeSafetyEmojis } from '../core/crypto';
+import { useBackLayer } from '../core/backStack';
+import { startDownload } from '../core/downloads';
+import { LIKE } from '../core/reactions';
 import {
   formatBytesFa,
   formatDateLabelFa,
@@ -193,6 +196,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
+  // Android back closes these one at a time before leaving the chat.
+  useBackLayer(showAttachMenu, () => setShowAttachMenu(false));
+  useBackLayer(showEmojiPicker, () => setShowEmojiPicker(false));
+  useBackLayer(showMoreMenu, () => setShowMoreMenu(false));
+  useBackLayer(searchOpen, () => { setSearchOpen(false); setSearchQuery(''); });
+  useBackLayer(Boolean(activeActionMsgId), () => setActiveActionMsgId(null));
+  useBackLayer(Boolean(pendingMedia), () => { setPendingMedia(null); setPendingAsset(undefined); });
   const [refreshing, setRefreshing] = useState(false);
 
   // Voice recording state
@@ -556,19 +566,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }, 1200);
   };
 
+  // Downloads stay inside Pasargad (see core/downloads); nothing redirects to Telegram.
   const triggerDownload = (media: MediaAttachment) => {
     if (media.transfer) { onDownloadLarge(media); return; }
-    const remote = media.externalUrl && !media.externalUrl.startsWith('https://t.me/')
-      ? media.externalUrl
-      : media.fallbackUrl || media.postLink;
-    if (remote) {
-      window.open(remote, '_blank', 'noopener,noreferrer');
-      return;
-    }
-    const a = document.createElement('a');
-    a.href = media.dataUrl;
-    a.download = media.name;
-    a.click();
+    void startDownload(media);
   };
 
   let lastDateLabel = '';
@@ -897,6 +898,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
             const isOut = msg.outgoing && (chat.kind !== 'channel' || isOpenPublicChannel);
             const actionsVisible = activeActionMsgId === msg.id;
+            const liked = Boolean(msg.reactions?.[LIKE]?.includes(identity.id));
+            // A bot file that is not on the device yet: show a download card only.
+            const remoteFile = !isAlbum(msg) && msg.media?.botRef && !msg.media.dataUrl ? msg.media : null;
 
             return (
               <React.Fragment key={msg.id}>
@@ -929,6 +933,11 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     e.preventDefault();
                     e.stopPropagation();
                     setActiveActionMsgId(actionsVisible ? null : msg.id);
+                  }}
+                  onDoubleClick={(e) => {
+                    if (msg.isSystem || (e.target as Element).closest('button, a, img, video, audio, input, textarea')) return;
+                    window.getSelection()?.removeAllRanges();
+                    onToggleReaction(chat.id, msg.id, LIKE);
                   }}
                 >
                   {/* Group avatar on incoming */}
@@ -1049,6 +1058,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                       </div>
                     )}
 
+                    {remoteFile && <TelegramDocumentCard media={remoteFile} onDownload={triggerDownload} />}
+
                     {/* Telegram album: photos, videos, audio, and files in one post */}
                     {msg.album && msg.album.length > 1 && (
                       <TelegramAlbum
@@ -1060,7 +1071,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     )}
 
                     {/* Sticker from Telegram */}
-                    {!isAlbum(msg) && msg.media?.mediaSubtype === 'sticker' && (
+                    {!remoteFile && !isAlbum(msg) && msg.media?.mediaSubtype === 'sticker' && (
                       <div className="mb-1 flex justify-center">
                         <img
                           src={msg.media.externalUrl || msg.media.fallbackUrl || msg.media.dataUrl}
@@ -1072,7 +1083,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     )}
 
                     {/* Media payload: Image */}
-                    {!isAlbum(msg) && msg.media?.kind === 'image' && msg.media.mediaSubtype !== 'sticker' && !isVideoMedia(msg.media) && !isAudioMedia(msg.media) && (
+                    {!remoteFile && !isAlbum(msg) && msg.media?.kind === 'image' && msg.media.mediaSubtype !== 'sticker' && !isVideoMedia(msg.media) && !isAudioMedia(msg.media) && (
                       <TelegramPhoto
                         media={msg.media}
                         caption={msg.text}
@@ -1081,55 +1092,22 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     )}
 
                     {/* Media payload: Video / Round video imported from Telegram */}
-                    {!isAlbum(msg) && msg.media && isVideoMedia(msg.media) && (
+                    {!remoteFile && !isAlbum(msg) && msg.media && isVideoMedia(msg.media) && (
                       <TelegramVideo media={msg.media} />
                     )}
 
                     {/* Media payload: Audio / Voice imported from Telegram */}
-                    {!isAlbum(msg) && msg.media && isAudioMedia(msg.media) && (
+                    {!remoteFile && !isAlbum(msg) && msg.media && isAudioMedia(msg.media) && (
                       <TelegramAudio media={msg.media} />
                     )}
 
                     {/* Media payload: Document / File (Telegram card or native attachment) */}
-                    {!isAlbum(msg) && msg.media?.kind === 'file' && !isVideoMedia(msg.media) && !isAudioMedia(msg.media) && msg.media.mediaSubtype !== 'sticker' && (
-                      msg.media.externalUrl || msg.media.postLink ? (
-                        <TelegramDocumentCard media={msg.media} onDownload={triggerDownload} />
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => triggerDownload(msg.media!)}
-                          className="flex items-center gap-2.5 py-1 pr-0.5 pl-2 mb-1 rounded-xl text-right cursor-pointer hover:opacity-90 min-w-[205px]"
-                        >
-                          <div
-                            className="w-10 h-10 rounded-full flex items-center justify-center text-white shrink-0"
-                            style={{
-                              backgroundColor: isOut ? 'var(--tg-bubble-out-meta)' : 'var(--tg-accent)',
-                            }}
-                          >
-                            <Download size={17} />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div
-                              className="text-[13px] font-semibold truncate selectable"
-                              style={{ color: 'var(--tg-text)' }}
-                            >
-                              {msg.media.name}
-                            </div>
-                            <div
-                              className="text-[11px] tabular-nums"
-                              style={{
-                                color: isOut ? 'var(--tg-bubble-out-meta)' : 'var(--tg-text-secondary)',
-                              }}
-                            >
-                              {formatBytesFa(msg.media.sizeBytes)}
-                            </div>
-                          </div>
-                        </button>
-                      )
+                    {!remoteFile && !isAlbum(msg) && msg.media?.kind === 'file' && !isVideoMedia(msg.media) && !isAudioMedia(msg.media) && msg.media.mediaSubtype !== 'sticker' && (
+                      <TelegramDocumentCard media={msg.media} onDownload={triggerDownload} />
                     )}
 
                     {/* Media payload: Native Pasargad Voice note */}
-                    {!isAlbum(msg) && msg.media?.kind === 'voice' && !msg.media.externalUrl && !msg.media.postLink && (
+                    {!remoteFile && !isAlbum(msg) && msg.media?.kind === 'voice' && !msg.media.externalUrl && !msg.media.postLink && (
                       <div className="mb-0.5">
                         <VoicePlayer media={msg.media} outgoing={isOut} />
                       </div>
@@ -1189,7 +1167,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     >
 
 
-                      {msg.postUrl && (
+                      {msg.postUrl && !msg.media && !msg.album && (
                         <a
                           href={msg.postUrl}
                           target="_blank"
@@ -1317,7 +1295,22 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   </div>
 
                   {/* Subtle hover quick triggers beside bubble */}
-                  <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5 self-center shrink-0">
+                  <div className="flex items-center gap-0.5 self-center shrink-0">
+                    {!msg.isSystem && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleReaction(chat.id, msg.id, LIKE);
+                        }}
+                        aria-label="پسندیدن"
+                        aria-pressed={liked}
+                        className="msg-like"
+                      >
+                        <Heart size={14} fill={liked ? 'currentColor' : 'none'} />
+                      </button>
+                    )}
+                    <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5">
                     {canWrite && (
                       <button
                         type="button"
@@ -1349,6 +1342,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     >
                       <MoreVertical size={13} />
                     </button>
+                  </div>
                   </div>
                 </div>
               </React.Fragment>

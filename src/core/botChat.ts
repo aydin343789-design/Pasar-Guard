@@ -1,7 +1,7 @@
 import type { BotPlatform, BotUpdate } from './bots';
 import { bytesToHex, randomBytes } from './encoding';
 import { MESSAGE_CAP } from './connectChat';
-import type { Chat, ChatMessage, GerehAppState } from './types';
+import type { Chat, ChatMessage, GerehAppState, MediaAttachment } from './types';
 
 export const BOT_PLATFORMS: { id: BotPlatform; title: string; handle: string; color: string }[] = [
   { id: 'telegram', title: 'چت بات تلگرام', handle: 'Telegram Bot', color: 'linear-gradient(135deg,#3390ec,#1c6cc0)' },
@@ -41,16 +41,21 @@ export function botWelcomeMessage(platform: BotPlatform): ChatMessage {
   );
 }
 
-export function botOutgoingMessage(platform: BotPlatform, text: string): ChatMessage {
-  return makeMessage(platform, `bot-out-${platform}-${Date.now()}-${uid()}`, text, true, Date.now(), 'شما');
+export function botOutgoingMessage(platform: BotPlatform, text: string, media?: MediaAttachment): ChatMessage {
+  const message = makeMessage(platform, `bot-out-${platform}-${Date.now()}-${uid()}`, text, true, Date.now(), 'شما');
+  return media ? { ...message, media } : message;
 }
 
 export function botReplyMessage(platform: BotPlatform, text: string): ChatMessage {
   return makeMessage(platform, `bot-reply-${platform}-${Date.now()}-${uid()}`, text, false, Date.now(), BOT_PLATFORMS.find((p) => p.id === platform)!.handle);
 }
 
-export function botIncomingMessage(platform: BotPlatform, update: BotUpdate): ChatMessage {
-  return makeMessage(platform, `bot-update-${platform}-${update.id}`, update.text, false, update.timestamp, update.senderName || BOT_PLATFORMS.find((p) => p.id === platform)!.handle);
+export function botIncomingMessage(platform: BotPlatform, update: BotUpdate, media?: MediaAttachment | null): ChatMessage {
+  const sender = update.senderName || BOT_PLATFORMS.find((p) => p.id === platform)!.handle;
+  // Explain missing files (over 20 MB or unreachable) instead of showing an empty bubble.
+  const missing = update.media && !media ? `📎 ${update.media.fileName || 'فایل'} (بیش از ۲۰ مگابایت یا دانلود نشد)` : '';
+  const message = makeMessage(platform, `bot-update-${platform}-${update.id}`, [update.text, missing].filter(Boolean).join('\n'), false, update.timestamp, sender);
+  return media ? { ...message, media } : message;
 }
 
 export function ensureBotChats(state: GerehAppState): GerehAppState {

@@ -18,6 +18,7 @@ import {
   CyrusComments, CyrusReels, CyrusViewer, viewKey, type CyrusCommentEntry, type CyrusSocial, type CyrusViewPost, type NetRef,
 } from './CyrusPlayback';
 import '../cyrus.css';
+import { useBackLayer } from '../core/backStack';
 
 const base = '/';
 const SAMPLES: CyrusViewPost[] = [
@@ -75,8 +76,12 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
   const [resume, setResume] = useState<'reel' | 'story' | null>(null);
   const [viewer, setViewer] = useState<{ list: CyrusViewPost[]; index: number } | null>(null);
   const [commentsFor, setCommentsFor] = useState<CyrusViewPost | null>(null);
+  useBackLayer(Boolean(editor), () => setEditor(null));
+  useBackLayer(Boolean(viewer), () => setViewer(null));
+  useBackLayer(Boolean(commentsFor), () => setCommentsFor(null));
   const [pendingLikes, setPendingLikes] = useState<Set<string>>(() => new Set());
   const [author, setAuthor] = useState<string | null>(null);
+  useBackLayer(Boolean(author), () => setAuthor(null));
   const [profileTab, setProfileTab] = useState<'reels' | 'stories'>('reels');
   const [clock, setClock] = useState(Date.now);
   const [missing, setMissing] = useState(false);

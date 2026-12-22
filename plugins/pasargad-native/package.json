@@ -1,0 +1,9 @@
+{
+  "name": "pasargad-native",
+  "version": "1.0.0",
+  "description": "Pasargad native Android bridge: notifications, background keep-alive, back button, CORS-free HTTP with Google fronting, media proxy.",
+  "license": "GPL-3.0-or-later",
+  "files": ["android/"],
+  "capacitor": { "android": { "src": "android" } },
+  "peerDependencies": { "@capacitor/core": ">=7.0.0" }
+}

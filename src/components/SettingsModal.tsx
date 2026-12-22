@@ -25,7 +25,8 @@ import type { AppSettings, LocalIdentity, ThemeMode, WallpaperStyle } from '../c
 import type { CyrusReport, ModerationKind } from '../core/cyrusNet';
 import type { ModerationState } from '../core/moderation';
 import { enableWebPush, cloudHealth, disableWebPush, pushSupported, resolveCloud } from '../core/cloud';
-import { requestNotificationPermission } from '../core/notifications';
+import { playMessageSound, requestNotificationPermission, showSystemNotification } from '../core/notifications';
+import { AiSettingsCard } from './AiSettingsCard';
 import { BOT_API_HOST, detectBotChatId, resolveBotConfig, sendBotMessage, verifyBotToken, type BotPlatform } from '../core/bots';
 import { BOT_PLATFORMS } from '../core/botChat';
 import { BrandArtwork } from './Brand';
@@ -442,6 +443,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onChange={(v) => onUpdateSettings({ systemNotifications: v })}
               />
               <ToggleRow
+                title="دریافت دائمی در پس‌زمینه (اندروید)"
+                subtitle="برنامه بعد از خروج روشن می‌ماند تا پیام‌ها را دریافت و با صدا اعلان کند"
+                checked={settings.keepAliveBackground !== false}
+                onChange={(v) => onUpdateSettings({ keepAliveBackground: v })}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  playMessageSound();
+                  void requestNotificationPermission().then(() => showSystemNotification('پاسارگاد', 'این یک اعلان آزمایشی است.'));
+                }}
+                className="w-full py-2 rounded-xl text-xs font-bold border cursor-pointer"
+                style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-accent)' }}
+              >آزمایش اعلان و صدا</button>
+              <ToggleRow
                 title="دانلود خودکار عکس"
                 subtitle="رمزگشایی و نمایش خودکار تصاویر دریافتی"
                 checked={settings.mediaAutoDownload}
@@ -508,6 +524,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <br />
                 <span className="opacity-85">نکته دربارهٔ بله و روبیکا: سرورهای بله/روبیکا در مرورگر محدودیت CORS دارند و گاهی به سرورهای خارج از ایران پاسخ نمی‌دهند؛ روی APK اندروید مستقیم کار می‌کنند و در نسخهٔ وب می‌توانید یک نشانی پل اختیاری داخل ایران هم وارد کنید.</span>
               </div>
+              <AiSettingsCard settings={settings} onUpdateSettings={onUpdateSettings} />
               {BOT_PLATFORMS.map((meta) => {
                 const config = resolveBotConfig(settings, meta.id);
                 const setConfig = (patch: { token?: string; chatId?: string; bridgeUrl?: string }) => onUpdateSettings({

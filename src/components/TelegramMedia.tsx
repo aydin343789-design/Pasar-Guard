@@ -1,7 +1,29 @@
 import React, { useEffect, useState } from 'react';
-import { Download, ExternalLink, FileText, Film, Headphones, Music2, PlayCircle } from 'lucide-react';
-import { formatBytesFa } from '../core/encoding';
+import { CheckCircle2, Download, FileText, Film, Headphones, LoaderCircle, Music2, PlayCircle } from 'lucide-react';
+import { formatBytesFa, toFaDigits } from '../core/encoding';
+import { startDownload, useDownloadState, type DownloadState } from '../core/downloads';
 import type { MediaAttachment } from '../core/types';
+
+const downloadText = (state: DownloadState, label: string) => (state.status === 'loading'
+  ? `در حال دانلود… ${state.percent ? toFaDigits(state.percent) + '٪' : ''}`
+  : state.status === 'done' ? 'ذخیره شد · باز کردن'
+    : state.status === 'error' ? 'دانلود نشد — دوباره بزنید' : label);
+
+/** Saves the media inside Pasargad; never opens Telegram. */
+function DownloadButton({ media, label, dark = false }: { media: MediaAttachment; label: string; dark?: boolean }) {
+  const state = useDownloadState(media);
+  return (
+    <button
+      type="button"
+      onClick={(e) => { e.stopPropagation(); void startDownload(media); }}
+      className={`relative z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold cursor-pointer ${dark ? 'bg-black/70 text-white' : ''}`}
+      style={dark ? undefined : { backgroundColor: 'var(--tg-accent-soft)', color: 'var(--tg-accent)' }}
+    >
+      {state.status === 'loading' ? <LoaderCircle size={13} className="spin" /> : state.status === 'done' ? <CheckCircle2 size={13} /> : <Download size={13} />}
+      <span>{downloadText(state, label)}</span>
+    </button>
+  );
+}
 
 function fileExtBadge(name: string, subtype?: string): { ext: string; bg: string } {
   const match = /\.([a-zA-Z0-9]{1,5})$/.exec(name || '');
@@ -46,19 +68,8 @@ export const TelegramPhoto: React.FC<{
   const src = candidates[idx];
 
   if (!src) {
-    if (!media.postLink) return null;
-    return (
-      <a
-        href={media.postLink}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium"
-        style={{ backgroundColor: 'var(--tg-accent-soft)', color: 'var(--tg-accent)' }}
-      >
-        <ExternalLink size={14} />
-        <span>مشاهده تصویر در تلگرام</span>
-      </a>
-    );
+    if (!media.postLink && !media.botRef) return null;
+    return <div className="mb-1.5"><DownloadButton media={media} label="دانلود تصویر" /></div>;
   }
 
   return (
@@ -107,18 +118,7 @@ export const TelegramVideo: React.FC<{
         <PlayCircle size={36} className="relative z-10 opacity-95" />
         <div className="relative z-10 text-center text-[11px] font-medium">
           {media.durationLabel ? <span className="px-2 py-0.5 rounded-full bg-black/60 mr-1" dir="ltr">{media.durationLabel}</span> : null}
-          {media.postLink && (
-            <a
-              href={media.postLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={(e) => e.stopPropagation()}
-              className="mt-1 inline-flex items-center gap-1 px-3 py-1 rounded-full bg-black/70 hover:bg-black/85 text-white text-[11px] font-semibold"
-            >
-              <ExternalLink size={12} />
-              پخش ویدئو در تلگرام
-            </a>
-          )}
+          <DownloadButton media={media} label="دانلود ویدئو" dark />
         </div>
       </div>
     );
@@ -146,17 +146,16 @@ export const TelegramVideo: React.FC<{
           {media.durationLabel}
         </span>
       )}
-      {media.postLink && !compact && !isRound && (
-        <a
-          href={media.postLink}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          title="باز کردن پست اصلی در تلگرام"
-          className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center"
+      {!compact && !isRound && (
+        <button
+          type="button"
+          onClick={(e) => { e.stopPropagation(); void startDownload(media); }}
+          title="دانلود ویدئو"
+          aria-label="دانلود ویدئو"
+          className="absolute top-2 right-2 w-8 h-8 rounded-full bg-black/60 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer"
         >
-          <ExternalLink size={13} />
-        </a>
+          <Download size={14} />
+        </button>
       )}
     </div>
   );
@@ -191,19 +190,9 @@ export const TelegramAudio: React.FC<{ media: MediaAttachment }> = ({ media }) =
       </div>
       {isDirectStream ? (
         <audio controls preload="metadata" src={src} className="w-full h-9" />
-      ) : media.postLink ? (
-        <a
-          href={media.postLink}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="inline-flex items-center gap-1.5 text-[11px] font-bold underline"
-          style={{ color: 'var(--tg-accent)' }}
-        >
-          <ExternalLink size={12} />
-          پخش فایل صوتی در تلگرام
-        </a>
-      ) : null}
+      ) : (
+        <DownloadButton media={media} label="دانلود فایل صوتی" />
+      )}
     </div>
   );
 };
@@ -213,8 +202,7 @@ export const TelegramDocumentCard: React.FC<{
   onDownload: (media: MediaAttachment) => void;
 }> = ({ media, onDownload }) => {
   const badge = fileExtBadge(media.name, media.mediaSubtype);
-  const target = media.externalUrl || media.fallbackUrl || media.postLink || '';
-  const isExternalTelegramPost = target.startsWith('https://t.me/');
+  const state = useDownloadState(media);
 
   return (
     <button
@@ -227,7 +215,11 @@ export const TelegramDocumentCard: React.FC<{
         className="relative w-11 h-11 rounded-xl flex flex-col items-center justify-center text-white shrink-0 font-bold"
         style={{ backgroundColor: badge.bg }}
       >
-        {badge.ext === 'MP4' || media.mimeType.startsWith('video/') ? (
+        {state.status === 'loading' ? (
+          <LoaderCircle size={16} className="spin" />
+        ) : state.status === 'done' ? (
+          <CheckCircle2 size={16} />
+        ) : badge.ext === 'MP4' || media.mimeType.startsWith('video/') ? (
           <Film size={16} />
         ) : (
           <Download size={16} />
@@ -239,9 +231,9 @@ export const TelegramDocumentCard: React.FC<{
           {media.name}
         </div>
         <div className="text-[10.5px] flex items-center gap-1.5 mt-0.5" style={{ color: 'var(--tg-text-secondary)' }}>
-          {media.sizeBytes > 0 && <span className="tabular-nums">{formatBytesFa(media.sizeBytes)}</span>}
+          {media.sizeBytes > 0 && <span className="tabular-nums whitespace-nowrap">{formatBytesFa(media.sizeBytes)}</span>}
           <span className="inline-flex items-center gap-1 font-medium" style={{ color: 'var(--tg-accent)' }}>
-            {isExternalTelegramPost ? <><ExternalLink size={10} /> دریافت از تلگرام</> : 'دانلود فایل'}
+            {downloadText(state, 'دانلود فایل')}
           </span>
         </div>
       </div>

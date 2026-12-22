@@ -1,6 +1,9 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { base64UrlToBytes, bytesToBase64Url, utf8ToBytes } from './encoding';
 import type { LocalIdentity } from './types';
+import { nativeBridge } from './native';
+import { shrinkImageDataUrl } from './storage';
+import { nativeConnectAdd, nativeConnectConfigs, nativeConnectProbe, nativeConnectRefresh, nativeConnectSnapshot } from './connectNative';
 
 export interface ConnectChannel {
   id: string;
@@ -74,7 +77,7 @@ function base(url: string) { return url.replace(/\/+$/, ''); }
 
 /** Same-origin Pasargad server (fetches Telegram via public t.me / Google Translate mirror, never via VPN). */
 export function localConnectOrigin(): string {
-  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+  if (typeof window !== 'undefined' && !nativeBridge() && window.location?.origin && window.location.origin !== 'null') {
     return window.location.origin;
   }
   return '';
@@ -142,6 +145,7 @@ const workerVersionCache = new Map<string, { version: string; at: number }>();
 
 /** Detect live worker capabilities so older deployed workers (1.1.0-connect) keep showing avatars cleanly. */
 export async function detectConnectWorkerVersion(url: string): Promise<string> {
+  if (nativeBridge()) return '1.3.0-device';
   const key = base(url);
   const hit = workerVersionCache.get(key);
   if (hit && Date.now() - hit.at < 5 * 60_000) return hit.version;
@@ -166,6 +170,8 @@ export const workerSupportsMediaProxy = (version: string) => /^1\.[3-9]\.|^[2-9]
 export function resolveChannelAvatars(url: string, channel: Pick<ConnectChannel, 'username' | 'avatarUrl'>, version: string) {
   const direct = directTelegramAvatarUrl(channel.username);
   const relay = avatarRelayUrl(url, channel.username);
+  // APK media is already served by the on-device non-VPN proxy.
+  if (channel.avatarUrl?.includes('/_pg_media')) return { avatarUrl: channel.avatarUrl, fallbackAvatarUrl: direct };
   // If worker itself already returned a concrete https:// avatar (e.g. cdn*.telesco.pe), prefer it.
   if (channel.avatarUrl && /^https:\/\//i.test(channel.avatarUrl) && !channel.avatarUrl.includes('/connect/avatar/')) {
     return {
@@ -183,11 +189,17 @@ export function resolveChannelAvatars(url: string, channel: Pick<ConnectChannel,
 export const connectStatus = (url: string) => request<{ ok: true; status: ConnectStatus }>(url, '/api/v1/connect/status');
 export const connectListChannels = (url: string) => request<{ ok: true; channels: ConnectChannel[] }>(url, '/api/v1/connect/channels');
 export const connectListPosts = (url: string, channelId: string, before?: number) => request<{ ok: true; posts: ConnectPost[]; nextBefore?: number; subscribers?: number; route?: string; avatarUrl?: string; title?: string }>(url, `/api/v1/connect/channels/${encodeURIComponent(channelId)}/posts${before ? `?before=${before}` : ''}`);
-export const connectAddChannel = (url: string, identity: LocalIdentity, username: string) => request<{ ok: true; channel: ConnectChannel }>(url, '/api/v1/connect/channels', { method: 'POST', body: JSON.stringify({ ...auth(identity), username }) });
+export const connectAddChannel = async (url: string, identity: LocalIdentity, username: string): Promise<{ ok: true; channel: ConnectChannel }> => {
+  const post = () => request<{ ok: true; channel: ConnectChannel }>(url, '/api/v1/connect/channels', { method: 'POST', body: JSON.stringify({ ...auth(identity), username }) });
+  if (!nativeBridge()) return post();
+  const channel = await nativeConnectAdd(base(url), username);
+  void post().catch(() => {}); // keep the shared relay list in sync when it is reachable
+  return { ok: true, channel };
+};
 export const connectSyncChannel = (url: string, identity: LocalIdentity, channelId: string) => request<{ ok: true; imported: number; route?: string; title?: string; subscribers?: number; avatarUrl?: string; channel?: ConnectChannel }>(url, `/api/v1/connect/channels/${encodeURIComponent(channelId)}/sync`, { method: 'POST', body: JSON.stringify(auth(identity)) });
-export const connectProbeRoutes = (url: string, username = 'telegram') => request<{ ok: true; channel: string; routes: ConnectRouteProbe[] }>(url, `/api/v1/connect/routes?username=${encodeURIComponent(username)}`);
+export const connectProbeRoutes = (url: string, username = 'telegram') => nativeBridge() ? nativeConnectProbe(base(url), username).then((routes) => ({ ok: true as const, channel: username, routes })) : request<{ ok: true; channel: string; routes: ConnectRouteProbe[] }>(url, `/api/v1/connect/routes?username=${encodeURIComponent(username)}`);
 export const connectFetchMirror = (url: string, username: string, route?: string) => request<{ ok: true; title: string; subscribers?: number; avatarUrl?: string; route?: string; posts: ConnectPost[] }>(url, `/api/v1/connect/mirror?username=${encodeURIComponent(username)}${route ? `&route=${encodeURIComponent(route)}` : ''}`);
-export const connectFetchConfigs = (url: string, channel: string) => request<{ ok: true; channel: string; route?: string; links: ConnectDiscoveredLink[] }>(url, `/api/v1/connect/configs?channel=${encodeURIComponent(channel)}`);
+export const connectFetchConfigs = (url: string, channel: string) => nativeBridge() ? nativeConnectConfigs(base(url), channel) : request<{ ok: true; channel: string; route?: string; links: ConnectDiscoveredLink[] }>(url, `/api/v1/connect/configs?channel=${encodeURIComponent(channel)}`);
 
 /** Run the same ingest path used for the first import, then re-read the cached posts. */
 export async function connectRefreshChannel(
@@ -195,6 +207,7 @@ export async function connectRefreshChannel(
   identity: LocalIdentity,
   channelId: string,
 ): Promise<{ posts: ConnectPost[]; subscribers?: number; route?: string; title?: string; avatarUrl?: string }> {
+  if (nativeBridge()) return nativeConnectRefresh(base(url), channelId);
   const username = channelId.replace(/^tg_/i, '');
   const [version, synced, response, mirror] = await Promise.all([
     detectConnectWorkerVersion(url),
@@ -238,6 +251,7 @@ function withProxiedMedia(relayUrl: string, post: ConnectPost): ConnectPost {
 }
 
 export async function connectListSnapshot(url: string): Promise<ConnectSnapshot> {
+  if (nativeBridge()) return nativeConnectSnapshot(base(url));
   const resolvedBase = activeConnectBase(url);
   const [version, statusResponse, channelResponse] = await Promise.all([
     detectConnectWorkerVersion(resolvedBase),
@@ -298,7 +312,7 @@ export async function avatarToDataUrl(avatarUrl: string, fallbackUrl?: string): 
         reader.onerror = () => resolve(null);
         reader.readAsDataURL(blob);
       });
-      if (dataUrl) return dataUrl;
+      if (dataUrl) return await shrinkImageDataUrl(dataUrl).catch(() => dataUrl);
     } catch {
       // Try next avatar candidate
     }

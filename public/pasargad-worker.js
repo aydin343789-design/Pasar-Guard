@@ -1,4 +1,4 @@
-const CACHE = 'pasargad-shell-3';
+const CACHE = 'pasargad-shell-4';
 const root = self.registration.scope;
 const shell = [
   '', 'pasargad.webmanifest', 'images/pasargad-emblem.jpg', 'images/pasargad-landscape.jpg',
@@ -26,6 +26,7 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET' || !url.href.startsWith(root)) return;
+  if (url.pathname.startsWith('/_pg_media') || url.pathname.startsWith('/api/') || url.pathname.startsWith('/downloads/')) return;
   if (request.headers.has('Range') && request.destination === 'video') {
     event.respondWith((async () => {
       const stored = await (await caches.open(CACHE)).match(url.href);

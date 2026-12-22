@@ -13,7 +13,7 @@
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
 
-const VERSION = '1.3.0-lml-telegram-exact';
+const VERSION = '1.5.0-files';
 const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
 const AUTH_WINDOW_MS = 10 * 60 * 1000;
 const MAX_WIRE = 400 * 1024;
@@ -41,7 +41,7 @@ const CONNECT_DIRECT_FALLBACK = true;
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Max-Age': '86400',
 };
 
@@ -824,6 +824,65 @@ async function handleBlobGet(env, id, index) {
 const BOT_BASE = { telegram: 'https://api.telegram.org/bot', bale: 'https://tapi.bale.ai/bot', rubika: 'https://botapi.rubika.ir/v3/' };
 
 /** Stateless relay for Telegram/Bale/Rubika when the browser cannot reach their API directly (CORS). Token is forwarded, never stored or logged. */
+const BOT_UPLOAD_FIELDS = { sendPhoto: 'photo', sendVideo: 'video', sendDocument: 'document', sendVoice: 'voice', sendAudio: 'audio' };
+
+/** Forward a bot photo/video/file upload (Telegram & Bale). The token is never stored. */
+async function handleBotUpload(request) {
+  const form = await request.formData().catch(() => null);
+  const platform = String(form?.get('platform') || '');
+  const token = String(form?.get('token') || '');
+  const method = String(form?.get('method') || '');
+  const file = form?.get('file');
+  if ((platform !== 'telegram' && platform !== 'bale') || !/^[A-Za-z0-9:_.-]{8,220}$/.test(token) || !BOT_UPLOAD_FIELDS[method] || !file || typeof file === 'string') {
+    return json({ ok: false, error: 'bad_request' }, 400);
+  }
+  const upstream = new FormData();
+  upstream.append('chat_id', String(form.get('chat_id') || ''));
+  if (form.get('caption')) upstream.append('caption', String(form.get('caption')).slice(0, 1000));
+  upstream.append(BOT_UPLOAD_FIELDS[method], file, file.name || 'file');
+  try {
+    const response = await fetch(`${BOT_BASE[platform]}${token}/${method}`, { method: 'POST', body: upstream, signal: AbortSignal.timeout(60000) });
+    return new Response(await response.text(), { status: response.status, headers: { 'Content-Type': 'application/json', ...CORS } });
+  } catch {
+    return json({ ok: false, error: 'upstream_failed' }, 502);
+  }
+}
+
+async function handleBotFile(request) {
+  const body = await readJson(request);
+  const bases = { telegram: 'https://api.telegram.org/file/bot', bale: 'https://tapi.bale.ai/file/bot' };
+  const base = bases[String(body?.platform || '')];
+  const path = String(body?.file_path || '');
+  if (!base || !/^[A-Za-z0-9:_.-]{8,220}$/.test(String(body.token || '')) || !/^[A-Za-z0-9_\-./]{1,300}$/.test(path) || path.includes('..')) return json({ error: 'bad_request' }, 400);
+  const response = await fetch(`${base}${body.token}/${path}`, { signal: AbortSignal.timeout(45000) });
+  return new Response(response.body, { status: response.status, headers: { 'Content-Type': response.headers.get('content-type') || 'application/octet-stream', ...CORS } });
+}
+
+/** OpenRouter pass-through with the user's own key, for networks that filter openrouter.ai. */
+async function handleAiChat(request) {
+  const auth = request.headers.get('Authorization') || '';
+  if (!auth.startsWith('Bearer ')) return json({ error: { message: 'missing_key' } }, 401);
+  const body = await request.text();
+  if (body.length > 6000000) return json({ error: { message: 'too_large' } }, 413);
+  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: auth, 'X-Title': 'Pasargad' }, body, signal: AbortSignal.timeout(60000) });
+  return new Response(await response.text(), { status: response.status, headers: { 'Content-Type': 'application/json', ...CORS } });
+}
+
+/** Public channel files (through the TelegramRSS service) for phones that cannot reach it directly. */
+async function handleConnectFile(url) {
+  const channel = String(url.searchParams.get('channel') || '');
+  const id = String(url.searchParams.get('id') || '');
+  if (!/^[A-Za-z0-9_]{4,64}$/.test(channel) || !/^\d{1,12}$/.test(id)) return json({ error: 'bad_request' }, 400);
+  const response = await fetch(`https://tg.i-c-a.su/media/${channel}/${id}`);
+  if (!response.ok) return json({ error: 'file_unavailable' }, response.status === 429 ? 429 : 502);
+  const headers = new Headers(CORS);
+  for (const name of ['content-type', 'content-length', 'content-disposition']) {
+    const value = response.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return new Response(response.body, { headers });
+}
+
 async function handleBotCall(request) {
   const body = await readJson(request);
   if (!body) return json({ ok: false, error: 'bad_request', diagnostic: 'invalid_json' }, 400);
@@ -936,9 +995,13 @@ export default {
       if (path === '/api/v1/reels' && request.method === 'GET') return handleReelsList(url, env);
       if (path === '/api/v1/reels' && request.method === 'POST') return handleReelPublish(request, env);
       if (path === '/api/v1/bot/call' && request.method === 'POST') return handleBotCall(request);
+      if (path === '/api/v1/bot/upload' && request.method === 'POST') return handleBotUpload(request);
+      if (path === '/api/v1/bot/file' && request.method === 'POST') return handleBotFile(request);
+      if (path === '/api/v1/ai/chat' && request.method === 'POST') return handleAiChat(request);
       const avatarRoute = /^\/api\/v1\/connect\/avatar\/([A-Za-z0-9_]{4,64})$/.exec(path);
       if (avatarRoute && request.method === 'GET') return handleConnectAvatar(avatarRoute[1], env);
       if (path === '/api/v1/connect/media' && (request.method === 'GET' || request.method === 'HEAD')) return handleConnectMedia(request, url);
+      if (path === '/api/v1/connect/file' && request.method === 'GET') return handleConnectFile(url);
       if (path === '/api/v1/connect/status' && request.method === 'GET') return handleConnectStatus(env);
       if (path === '/api/v1/connect/mirror' && request.method === 'GET') return handleConnectMirror(url);
       if (path === '/api/v1/connect/routes' && request.method === 'GET') return handleConnectRoutesProbe(url);

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useBackLayer } from '../core/backStack';
 import {
   Bookmark, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Flag, Heart, LoaderCircle, MessageCircle,
   MoreVertical, Network, Play, RefreshCw, SendHorizontal, Share2, ShieldBan, ShieldCheck, ShieldOff, Trash2,
@@ -235,6 +236,7 @@ function CyrusStage({ post, reaction, actions, social, mesh, assetVersion, own, 
   const [failed, setFailed] = useState(false);
   const [deletePrompt, setDeletePrompt] = useState(false);
   const [sheet, setSheet] = useState<null | 'menu' | 'report' | 'block'>(null);
+  useBackLayer(Boolean(sheet), () => setSheet(null));
   const [progressRatio, setProgressRatio] = useState(0);
   const elapsed = useRef(0);
   const video = useRef<HTMLVideoElement>(null);

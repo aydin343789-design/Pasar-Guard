@@ -134,7 +134,17 @@ import {
   readConnectSnapshot,
   writeConnectSnapshot,
 } from './core/connectChat';
-import { fetchBotUpdates, resolveBotConfig, sendBotMessage, type BotPlatform } from './core/bots';
+import { fetchBotUpdates, rememberBotChat, resolveBotConfig, sendBotMessage, type BotPlatform } from './core/bots';
+import { downloadBotMedia, outgoingKind, sendBotFile, type OutgoingBotFile } from './core/botMedia';
+import { AI_CHAT_ID, aiMessage, appendChatMessage, askAi, buildAiMessages, buildAutoReply, ensureAiChat } from './core/ai';
+import { blobToBase64, enableNativeDownloads, isNativeApp, nativeBridge, onNative } from './core/native';
+import { useIncomingAlerts } from './core/useIncomingAlerts';
+import { dismissRelease, findNewRelease } from './core/updateCheck';
+import { closeTopLayer, useBackLayer } from './core/backStack';
+import { KEEP_MESSAGES, orphanedAssetIds, trimMessages } from './core/retention';
+import { capBySize, shrinkImageDataUrl } from './core/storage';
+import { parseReaction, reactionMsgId, setReaction } from './core/reactions';
+import { configureDownloads } from './core/downloads';
 import {
   appendBotMessages,
   appendBotOutgoing,
@@ -150,8 +160,7 @@ import {
 } from './core/botChat';
 
 const RELAY_PREFIX = 'gereh/v2';
-const APP_RELEASE_NUMBER = Number(process.env.NEXT_PUBLIC_RELEASE_NUMBER || 16);
-const RELEASES_API = 'https://api.github.com/repos/aydin343789-design/Pasar-Guard/releases/latest';
+const APP_RELEASE_NUMBER = Number(process.env.NEXT_PUBLIC_RELEASE_NUMBER || 0);
 const EMPTY_MESH: MeshSnapshot = { peers: [], pending: 0, sent: 0, received: 0 };
 const CYRUS_FEED_KEY = 'pasargad_cyrus_feed_v1';
 const CYRUS_REPORTS_KEY = 'pasargad_cyrus_reports_v1';
@@ -349,6 +358,11 @@ export function App() {
 
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
   const activeChatIdRef = useRef<string | null>(null);
+  const appHiddenRef = useRef(false);
+  const botPollRef = useRef<() => void>(() => {});
+  const selectChatRef = useRef<(chatId: string) => void>(() => {});
+  const downloadLargeRef = useRef<(media: MediaAttachment) => void>(() => {});
+  const [aiBusy, setAiBusy] = useState(false);
   activeChatIdRef.current = activeChatId;
   const [mobileShowChat, setMobileShowChat] = useState(false);
   const [section, setSection] = useState<'chats' | 'cyrus' | 'connect' | 'routes'>(() => window.location.hash.startsWith('#routes') || window.location.hash.startsWith('#shield') ? 'routes' : window.location.hash.startsWith('#connect') ? 'connect' : window.location.hash.startsWith('#cyrus') ? 'cyrus' : 'chats');
@@ -424,26 +438,17 @@ export function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
-  // Check the public GitHub Release whenever the app opens. The APK stays hosted
-  // by GitHub; Android shows its own security confirmation before installation.
+  // APK only: show the dialog when a release newer than this build is published.
   useEffect(() => {
     let cancelled = false;
-    void fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' }, credentials: 'omit' })
-      .then((res) => res.ok ? res.json() as Promise<{ tag_name?: string; name?: string; html_url?: string; assets?: Array<{ name?: string; browser_download_url?: string }> }> : null)
-      .then((release) => {
-        if (cancelled || !release?.tag_name) return;
-        const match = release.tag_name.match(/(\d+)$/);
-        const number = match ? Number(match[1]) : 0;
-        const apk = release.assets?.find((asset) => asset.name?.toLowerCase().endsWith('.apk') && asset.browser_download_url);
-        if (number > APP_RELEASE_NUMBER && apk?.browser_download_url) {
-          setAppUpdate({ tag: release.tag_name, name: release.name || release.tag_name,
-            apkUrl: apk.browser_download_url,
-            releaseUrl: release.html_url || 'https://github.com/aydin343789-design/Pasar-Guard/releases' });
-        }
-      })
-      .catch(() => {});
+    void findNewRelease(APP_RELEASE_NUMBER).then((info) => { if (!cancelled && info) setAppUpdate(info); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
+  const closeUpdate = () => {
+    if (appUpdate) dismissRelease(appUpdate.tag);
+    setAppUpdate(null);
+  };
+  useBackLayer(Boolean(appUpdate), closeUpdate);
 
   // Publish a short-link record locally and as a retained MQTT message
   const publishShortLink = useCallback((code: string, payload: string) => {
@@ -561,11 +566,14 @@ export function App() {
   // Android/browser back always closes the topmost UI layer first. The current
   // history entry is turned into a root sentinel and a fresh active entry is
   // pushed, so even the root screen can never navigate back out of the app.
-  const handleBack = useCallback(() => {
+  const handleBack = useCallback((): boolean => {
     const current = navigationRef.current;
     let nextSection = current.section;
+    let handled = true;
 
-    if (current.lightbox) {
+    if (closeTopLayer()) {
+      // Closed an inner layer (menu, search, reel viewer…).
+    } else if (current.lightbox) {
       setLightbox(null);
     } else if (current.meshOpen) {
       setMeshOpen(false);
@@ -598,6 +606,8 @@ export function App() {
     } else if (current.mobileShowChat) {
       setMobileShowChat(false);
       setInfoOpen(false);
+    } else {
+      handled = false;
     }
 
     // Keep the URL and the React section in sync after every Back action.
@@ -605,6 +615,7 @@ export function App() {
     url.hash = nextSection === 'chats' ? '' : `#${nextSection}`;
     window.history.replaceState({ pasargadGuard: true }, '', url);
     window.history.pushState({ pasargadGuard: false }, '', url);
+    return handled;
   }, []);
 
   useEffect(() => {
@@ -802,6 +813,7 @@ export function App() {
         }
 
         const chatId = `dm-${data.contact.id}`;
+        const reaction = parseReaction(data.msgId, data.text);
         const viewing = activeChatIdRef.current === chatId;
         const message: ChatMessage = {
           id: data.msgId,
@@ -863,9 +875,11 @@ export function App() {
         const nextState: GerehAppState = {
           ...current,
           contacts: updatedContacts,
-          chats: updatedChats,
-          messages: { ...current.messages, [chatId]: [...(current.messages[chatId] || []), message] },
-          seenEnvelopeIds: [...current.seenEnvelopeIds.slice(-450), data.envelopeId],
+          chats: reaction ? current.chats : updatedChats,
+          messages: { ...current.messages, [chatId]: reaction
+            ? setReaction(current.messages[chatId] || [], reaction.targetId, reaction.emoji, data.contact.id, reaction.remove)
+            : [...(current.messages[chatId] || []), message] },
+          seenEnvelopeIds: [...current.seenEnvelopeIds.slice(-2000), data.envelopeId],
         };
         stateRef.current = nextState;
         setState(nextState);
@@ -878,15 +892,11 @@ export function App() {
           relayRef.current?.publish(`${RELAY_PREFIX}/ack/${data.contact.mailboxTag}`, data.envelopeId);
         }
 
-        if (current.settings.notifications && !viewing) {
+        if (current.settings.notifications && !viewing && !reaction) {
           const preview = current.settings.notificationPreview
             ? `${data.contact.displayName}: ${data.text || 'رسانه جدید'}`
             : 'پیام جدید دریافت شد.';
           notify(preview);
-          if (document.hidden && current.settings.systemNotifications !== false) {
-            void showSystemNotification(current.settings.notificationPreview ? data.contact.displayName : 'پاسارگاد',
-              data.text ? data.text.slice(0, 120) : 'رسانهٔ جدید', { tag: chatId, onClickChat: chatId });
-          }
         }
         return { ok: true, chatId };
       }
@@ -907,6 +917,19 @@ export function App() {
         const d = res.data;
         seenIdsRef.current.add(d.envelopeId);
         const viewing = activeChatIdRef.current === chat.id;
+        const groupReaction = parseReaction(d.msgId, d.text);
+        if (groupReaction) {
+          const reacted: GerehAppState = {
+            ...current,
+            chats: current.chats.map((c) => (c.id === chat.id ? { ...c, senderKey: d.nextSenderKey } : c)),
+            messages: { ...current.messages, [chat.id]: setReaction(current.messages[chat.id] || [], groupReaction.targetId, groupReaction.emoji, d.senderId, groupReaction.remove) },
+            seenEnvelopeIds: [...current.seenEnvelopeIds.slice(-2000), d.envelopeId],
+          };
+          stateRef.current = reacted;
+          setState(reacted);
+          if (transport !== 'mesh') busRef.current?.sendAck(d.envelopeId);
+          return { ok: true, chatId: chat.id };
+        }
         const nextState: GerehAppState = {
           ...current,
           chats: current.chats.map((c) =>
@@ -940,16 +963,12 @@ export function App() {
               },
             ],
           },
-          seenEnvelopeIds: [...current.seenEnvelopeIds.slice(-450), d.envelopeId],
+          seenEnvelopeIds: [...current.seenEnvelopeIds.slice(-2000), d.envelopeId],
         };
         stateRef.current = nextState;
         setState(nextState);
         if (d.media?.transfer && meshRef.current) void meshRef.current.storage.pin(d.media.transfer.id).catch(() => {});
         if (transport !== 'mesh') busRef.current?.sendAck(d.envelopeId);
-        if (current.settings.notifications && !viewing && document.hidden && current.settings.systemNotifications !== false) {
-          void showSystemNotification(chat.title, current.settings.notificationPreview
-            ? `${d.senderName}: ${d.text || 'رسانهٔ جدید'}` : 'پیام جدید در گروه', { tag: chat.id, onClickChat: chat.id });
-        }
         return { ok: true, chatId: chat.id };
       }
 
@@ -975,6 +994,11 @@ export function App() {
         if (!res.ok) return { ok: false, detail: res.code };
         const d = res.data;
         seenIdsRef.current.add(d.envelopeId);
+        // A post older than everything kept was already removed by the 10-message limit.
+        const kept = current.messages[chat.id] || [];
+        if (d.event !== 'reaction' && kept.length >= KEEP_MESSAGES && kept.every((m) => d.timestamp < m.timestamp)) {
+          return { ok: false, detail: 'older' };
+        }
         const viewing = activeChatIdRef.current === chat.id;
         const isMine = d.senderPubKey === current.identity.ed25519Public;
         if (
@@ -1004,7 +1028,7 @@ export function App() {
                 : c
             ),
             messages: { ...current.messages, [chat.id]: nextMessages },
-            seenEnvelopeIds: [...current.seenEnvelopeIds.slice(-450), d.envelopeId],
+            seenEnvelopeIds: [...current.seenEnvelopeIds.slice(-2000), d.envelopeId],
           };
           stateRef.current = nextState;
           setState(nextState);
@@ -1042,7 +1066,7 @@ export function App() {
               },
             ],
           },
-          seenEnvelopeIds: [...current.seenEnvelopeIds.slice(-450), d.envelopeId],
+          seenEnvelopeIds: [...current.seenEnvelopeIds.slice(-2000), d.envelopeId],
         };
         stateRef.current = nextState;
         setState(nextState);
@@ -1221,6 +1245,87 @@ export function App() {
     };
   }, [meshIdentityId, locked, drainInbox]);
 
+  useIncomingAlerts(state, !locked, activeChatIdRef, appHiddenRef);
+
+  // Only the newest messages of every chat are kept, so storage never fills up.
+  useEffect(() => {
+    const current = stateRef.current;
+    if (!current || locked) return;
+    const { state: next, removed } = trimMessages(current);
+    if (next === current) return;
+    stateRef.current = next;
+    setState(next);
+    const storage = meshRef.current?.storage;
+    if (storage) orphanedAssetIds(removed, next).forEach((id) => { void storage.delete(id).catch(() => {}); });
+  }, [state?.messages, locked]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Older versions stored full-size profile pictures, which filled the storage.
+  const shrunkPictures = useRef(false);
+  useEffect(() => {
+    if (shrunkPictures.current || locked || !state?.identity) return;
+    shrunkPictures.current = true;
+    void (async () => {
+      const current = stateRef.current;
+      if (!current) return;
+      const smaller = new Map<string, string>();
+      for (const item of [...current.chats, ...current.contacts]) {
+        const url = item.avatarUrl;
+        if (url?.startsWith('data:image/') && url.length > 40_000 && !smaller.has(url)) {
+          smaller.set(url, await shrinkImageDataUrl(url).catch(() => url));
+        }
+      }
+      const latest = stateRef.current;
+      if (!smaller.size || !latest) return;
+      const swap = <T extends { avatarUrl?: string }>(item: T): T => (smaller.has(item.avatarUrl || '') ? { ...item, avatarUrl: smaller.get(item.avatarUrl || '') } : item);
+      const next = { ...latest, chats: latest.chats.map(swap), contacts: latest.contacts.map(swap) };
+      stateRef.current = next;
+      setState(next);
+    })();
+  }, [locked, state?.identity?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    configureDownloads({
+      getSettings: () => stateRef.current?.settings,
+      notify,
+      saveTransfer: (media) => downloadLargeRef.current(media),
+    });
+  }, [notify]);
+
+  // Android back button: one step back; at the root the app goes to background (not closed).
+  useEffect(() => onNative('backButton', () => {
+    if (!handleBack()) void nativeBridge()?.moveToBackground();
+  }), [handleBack]);
+  useEffect(() => onNative('appState', ({ active }) => {
+    appHiddenRef.current = !active;
+    if (active) { botPollRef.current(); void drainInbox(false); }
+  }), [drainInbox]);
+  // The keep-alive service ticks while hidden, because WebView timers are throttled.
+  useEffect(() => onNative('tick', () => {
+    botPollRef.current();
+    void drainInbox(false);
+  }), [drainInbox]);
+  useEffect(() => onNative('notificationTap', ({ chatId }) => {
+    if (chatId) window.setTimeout(() => selectChatRef.current(chatId), 300);
+  }), []);
+
+  useEffect(() => enableNativeDownloads(), []);
+  // Ask for notification permission right after installation, then keep receiving in background.
+  const keepAliveEnabled = state?.settings?.keepAliveBackground !== false;
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    void (async () => {
+      const granted = await requestNotificationPermission();
+      const bridge = nativeBridge();
+      if (!bridge) return;
+      if (!granted || !keepAliveEnabled) { await bridge.stopKeepAlive(); return; }
+      await bridge.startKeepAlive();
+      if (!localStorage.getItem('pasargad_battery_asked_v1')) {
+        localStorage.setItem('pasargad_battery_asked_v1', '1');
+        await bridge.requestBatteryExemption();
+      }
+    })().catch(() => {});
+  }, [keepAliveEnabled]);
+
   const unreadTotal = state ? state.chats.reduce((sum, c) => sum + (c.id === activeChatId ? 0 : c.unreadCount || 0), 0) : 0;
   useEffect(() => { void setAppBadge(unreadTotal); }, [unreadTotal]);
 
@@ -1267,7 +1372,7 @@ export function App() {
     const timer = window.setTimeout(() => {
       try {
         const keep = cyrusRecords.filter((r) => r.event.type !== 'like' || r.event.active).slice(0, 900);
-        localStorage.setItem(CYRUS_FEED_KEY, JSON.stringify(keep));
+        localStorage.setItem(CYRUS_FEED_KEY, JSON.stringify(capBySize(keep, 300_000)));
       } catch { /* storage full — feed cache is optional */ }
     }, 1200);
     return () => window.clearTimeout(timer);
@@ -1556,6 +1661,8 @@ export function App() {
     );
   };
 
+  selectChatRef.current = selectChat;
+
   const addContactCard = (card: ContactCard, verified = false) => {
     const cur = stateRef.current;
     if (!cur?.identity) return;
@@ -1650,6 +1757,13 @@ export function App() {
     try {
       const item = await local.storage.get(media.transfer.id);
       if (!item) { notify('فایل هنوز کامل نرسیده است. اتصال محلی را باز نگه دارید.'); return; }
+      const bridge = nativeBridge();
+      if (bridge) {
+        const blob = await openAsset(item, media.transfer, media.mimeType);
+        const saved = await bridge.saveFile({ fileName: media.name, mimeType: media.mimeType || 'application/octet-stream', base64: await blobToBase64(blob), open: true });
+        notify(`ذخیره شد: ${saved.path}`);
+        return;
+      }
       const url = URL.createObjectURL(await openAsset(item, media.transfer));
       const link = document.createElement('a');
       link.href = url;
@@ -1661,26 +1775,63 @@ export function App() {
     }
   };
 
+  const commit = (next: GerehAppState) => {
+    stateRef.current = next;
+    setState(next);
+    return next;
+  };
+
+  const sendToAi = async (payload: { text: string; media?: MediaAttachment }) => {
+    const current = stateRef.current;
+    if (!current) return false;
+    const outgoing = { ...aiMessage(payload.text, true), ...(payload.media ? { media: payload.media } : {}) };
+    const withOutgoing = commit(appendChatMessage(current, AI_CHAT_ID, outgoing, true));
+    setAiBusy(true);
+    const reply = await askAi(withOutgoing.settings, buildAiMessages(withOutgoing.messages[AI_CHAT_ID] || []));
+    setAiBusy(false);
+    const viewing = activeChatIdRef.current === AI_CHAT_ID && !appHiddenRef.current && document.visibilityState === 'visible';
+    commit(appendChatMessage(stateRef.current || withOutgoing, AI_CHAT_ID,
+      aiMessage(reply.ok ? reply.text! : reply.error!, false, reply.ok ? 'ai-reply' : 'ai-error'), viewing));
+    return true;
+  };
+
+  /** Plain bytes of an attachment picked in the composer (inline data or a large local asset). */
+  const botFileFrom = async (media?: MediaAttachment, asset?: MeshItem): Promise<OutgoingBotFile | null> => {
+    if (!media) return null;
+    let blob: Blob | null = null;
+    if (asset && media.transfer) blob = await openAsset(asset, media.transfer, media.mimeType);
+    else if (media.dataUrl.startsWith('data:')) blob = await (await fetch(media.dataUrl)).blob();
+    if (!blob || !blob.size) return null;
+    const mimeType = (media.mimeType || blob.type || 'application/octet-stream').split(';')[0];
+    return { blob, name: media.name || 'file', mimeType, kind: outgoingKind({ ...media, mimeType }) };
+  };
+
+  downloadLargeRef.current = (media) => { void downloadLarge(media); };
+
   const sendMessage = async (payload: { text: string; media?: MediaAttachment; replyTo?: MessageReplyRef; asset?: MeshItem }) => {
     const chatId = activeChatIdRef.current;
     const botStart = stateRef.current;
     const botChat = botStart?.chats.find((c) => c.id === chatId);
+    if (botChat?.aiAssistant) return sendToAi(payload);
     if (botChat?.botPlatform) {
       const platform = botChat.botPlatform;
-      const outgoing = botOutgoingMessage(platform, payload.text);
-      const withOutgoing = appendBotOutgoing(botStart!, platform, outgoing);
-      stateRef.current = withOutgoing;
-      setState(withOutgoing);
-      const result = await sendBotMessage(withOutgoing.settings, platform, payload.text);
-      const latest = stateRef.current || withOutgoing;
-      const appended = appendBotMessages(
-        latest,
-        platform,
-        [botReplyMessage(platform, result.ok ? `ارسال شد به ${BOT_PLATFORMS.find((p) => p.id === platform)?.handle}.` : result.error || 'ارسال انجام نشد.')]
-      );
-      const next = activeChatIdRef.current === botChatId(platform) ? markBotChatRead(appended, platform) : appended;
-      stateRef.current = next;
-      setState(next);
+      if (payload.asset && meshRef.current) await meshRef.current.storage.put({ ...payload.asset, keep: true, private: true }).catch(() => {});
+      const withOutgoing = commit(appendBotOutgoing(botStart!, platform, botOutgoingMessage(platform, payload.text, payload.media)));
+      let result: { ok: boolean; error?: string };
+      try {
+        const file = await botFileFrom(payload.media, payload.asset);
+        result = payload.media
+          ? file ? await sendBotFile(withOutgoing.settings, platform, file, payload.text) : { ok: false, error: 'این نوع پیوست قابل ارسال به ربات نیست.' }
+          : await sendBotMessage(withOutgoing.settings, platform, payload.text);
+      } catch {
+        result = { ok: false, error: 'خواندن یا ارسال فایل انجام نشد.' };
+      }
+      // Only failures get a bubble: a status line per message would use up half of the 10 kept messages.
+      const latestState = stateRef.current || withOutgoing;
+      const appended = result.ok
+        ? latestState
+        : appendBotMessages(latestState, platform, [botReplyMessage(platform, result.error || 'ارسال انجام نشد.')]);
+      commit(activeChatIdRef.current === botChatId(platform) ? markBotChatRead(appended, platform) : appended);
       notify(result.ok ? 'پیام مستقیم به ربات ارسال شد.' : (result.error || 'ارسال انجام نشد.'));
       return result.ok;
     }
@@ -1774,7 +1925,7 @@ export function App() {
             },
           ],
         },
-        seenEnvelopeIds: [...cur.seenEnvelopeIds.slice(-450), sealed.envelope.id],
+        seenEnvelopeIds: [...cur.seenEnvelopeIds.slice(-2000), sealed.envelope.id],
       };
       stateRef.current = nextState;
       setState(nextState);
@@ -1824,7 +1975,7 @@ export function App() {
             },
           ],
         },
-        seenEnvelopeIds: [...cur.seenEnvelopeIds.slice(-450), sealed.envelope.id],
+        seenEnvelopeIds: [...cur.seenEnvelopeIds.slice(-2000), sealed.envelope.id],
       };
       stateRef.current = nextState;
       setState(nextState);
@@ -1874,7 +2025,7 @@ export function App() {
             },
           ],
         },
-        seenEnvelopeIds: [...cur.seenEnvelopeIds.slice(-450), signed.envelope.id],
+        seenEnvelopeIds: [...cur.seenEnvelopeIds.slice(-2000), signed.envelope.id],
       };
       stateRef.current = nextState;
       setState(nextState);
@@ -1928,33 +2079,62 @@ export function App() {
     const cur = stateRef.current;
     const chat = cur?.chats.find((item) => item.id === chatId);
     const target = cur?.messages[chatId]?.find((item) => item.id === msgId);
-    if (!cur?.identity || !chat || chat.kind !== 'channel' || chat.connectChannelId || !target) return;
+    if (!cur?.identity || !chat || !target) return;
     const identity = cur.identity;
-    const currentUsers = target.reactions?.[emoji] || [];
-    const remove = currentUsers.includes(identity.id);
-    const reactions = { ...(target.reactions || {}) };
-    const nextUsers = remove
-      ? currentUsers.filter((id) => id !== identity.id)
-      : [...currentUsers, identity.id];
-    if (nextUsers.length) reactions[emoji] = nextUsers;
-    else delete reactions[emoji];
-    const nextState: GerehAppState = {
+    const remove = (target.reactions?.[emoji] || []).includes(identity.id);
+    let next: GerehAppState = {
       ...cur,
-      messages: {
-        ...cur.messages,
-        [chatId]: (cur.messages[chatId] || []).map((item) =>
-          item.id === msgId ? { ...item, reactions } : item
-        ),
-      },
+      messages: { ...cur.messages, [chatId]: setReaction(cur.messages[chatId] || [], msgId, emoji, identity.id, remove) },
     };
-    stateRef.current = nextState;
-    setState(nextState);
+    const commitReaction = () => {
+      stateRef.current = next;
+      setState(next);
+    };
+    const localOnly = Boolean(cur.settings.meshOnly || !cur.transport.online || !navigator.onLine);
+    const transport = localOnly ? 'mesh' as const : 'relay' as const;
+
+    // Private and group chats: the other side gets the like too.
+    const contact = chat.kind === 'direct' ? cur.contacts.find((c) => c.id === chat.contactId) : undefined;
+    if (contact && !target.isSystem) {
+      const sealed = sealDirectMessage({
+        sender: identity, recipientX25519Pub: contact.x25519Public, ratchet: contact.ratchet,
+        msgId: reactionMsgId(msgId, remove), timestamp: Date.now(), text: emoji, transport,
+      });
+      seenIdsRef.current.add(sealed.envelope.id);
+      next = {
+        ...next,
+        contacts: next.contacts.map((c) => (c.id === contact.id ? { ...c, ratchet: sealed.nextRatchet } : c)),
+        seenEnvelopeIds: [...next.seenEnvelopeIds.slice(-2000), sealed.envelope.id],
+      };
+      commitReaction();
+      routeEnvelope(sealed.proof, `${RELAY_PREFIX}/dm/${contact.mailboxTag}`, localOnly);
+      const { url } = resolveCloud(cur.settings);
+      if (!localOnly && url) void cloudStoreEnvelope(url, contact.ed25519Public, sealed.envelope.id, sealed.wirePacket).catch(() => {});
+      return;
+    }
+    if (chat.kind === 'group' && chat.senderKey && !target.isSystem) {
+      const sealed = sealGroupMessage({
+        groupId: chat.id, senderKey: chat.senderKey, sender: identity,
+        msgId: reactionMsgId(msgId, remove), timestamp: Date.now(), text: emoji, transport,
+      });
+      seenIdsRef.current.add(sealed.envelope.id);
+      next = {
+        ...next,
+        chats: next.chats.map((c) => (c.id === chat.id ? { ...c, senderKey: sealed.nextSenderKey } : c)),
+        seenEnvelopeIds: [...next.seenEnvelopeIds.slice(-2000), sealed.envelope.id],
+      };
+      commitReaction();
+      routeEnvelope(sealed.proof, `${RELAY_PREFIX}/g/${sealed.envelope.mb}`, localOnly);
+      return;
+    }
+    commitReaction();
+    // Telegram channels, bots, AI and saved messages keep the like on this device.
+    if (chat.kind !== 'channel' || chat.connectChannelId || !chat.channelId) return;
 
     const isOwner = Boolean(chat.isOwner && chat.channelPrivKey && chat.channelPubKey
       && (chat.channelPubKey === OWNER_PUBKEYS[0] ? identity.ed25519Public === OWNER_PUBKEYS[0] : true));
     const signerPub = isOwner ? chat.channelPubKey! : identity.ed25519Public;
     const signerPriv = isOwner ? chat.channelPrivKey! : identity.ed25519Private;
-    const localOnly = Boolean(cur.settings.meshOnly || !cur.transport.online || !navigator.onLine);
     const signed = signChannelPost({
       channelId: chat.channelId!,
       channelPubKey: signerPub,
@@ -2303,7 +2483,7 @@ export function App() {
       chats = chats.map((c) => (c.id === dmId ? { ...c, lastMessageAt: now } : c));
     });
 
-    setState((prev) => (prev ? { ...prev, chats, contacts, messages, seenEnvelopeIds: seen.slice(-450) } : prev));
+    setState((prev) => (prev ? { ...prev, chats, contacts, messages, seenEnvelopeIds: seen.slice(-2000) } : prev));
     notify(`لینک کوتاه دعوت برای ${toFaDigits(contactIds.length)} مخاطب ارسال شد.`);
   };
 
@@ -2385,7 +2565,7 @@ export function App() {
   useEffect(() => {
     const current = stateRef.current;
     if (!current?.identity || locked) return;
-    const next = ensureBotChats(current);
+    const next = ensureAiChat(ensureBotChats(current));
     if (next !== current) {
       stateRef.current = next;
       setState(next);
@@ -2411,12 +2591,17 @@ export function App() {
           const result = await fetchBotUpdates(current.settings, meta.id, offsets[meta.id] || 0);
           if (cancelled) return;
           if (!result.ok) continue;
-          const updates = config.chatId
-            ? result.updates.filter((update) => !update.chatId || update.chatId === config.chatId)
-            : result.updates;
+          // Show everything that reaches the bot: a mistyped Chat ID used to hide every message.
+          if (result.lastChatId) rememberBotChat(meta.id, result.lastChatId);
+          const updates = result.updates;
+          const incoming: ChatMessage[] = [];
+          for (const update of updates) {
+            const media = update.media ? await downloadBotMedia(current.settings, meta.id, update.media).catch(() => null) : null;
+            incoming.push(botIncomingMessage(meta.id, update, media));
+          }
           const latest = stateRef.current;
           if (latest) {
-            const appended = appendBotMessages(latest, meta.id, updates.map((update) => botIncomingMessage(meta.id, update)));
+            const appended = appendBotMessages(latest, meta.id, incoming);
             const next = activeChatIdRef.current === botChatId(meta.id) ? markBotChatRead(appended, meta.id) : appended;
             if (next !== latest) {
               stateRef.current = next;
@@ -2427,14 +2612,29 @@ export function App() {
             offsets[meta.id] = result.nextOffset;
             writeBotOffsets(offsets);
           }
+          const settings = current.settings;
+          if (settings.aiBotAutoReply && settings.aiApiKey) {
+            for (const update of updates.filter((u) => u.text && u.chatId && u.timestamp > Date.now() - 10 * 60_000).slice(-3)) {
+              const reply = await askAi(settings, buildAutoReply(update.text, update.senderName));
+              if (!reply.ok || !reply.text) break;
+              const sent = await sendBotMessage(settings, meta.id, reply.text, update.chatId);
+              const now = stateRef.current;
+              if (sent.ok && now) {
+                const next = appendBotOutgoing(now, meta.id, botOutgoingMessage(meta.id, `🤖 ${reply.text}`));
+                stateRef.current = next;
+                setState(next);
+              }
+            }
+          }
         }
       } finally {
         inFlight = false;
       }
     };
+    botPollRef.current = () => void poll();
     void poll();
     const timer = window.setInterval(() => void poll(), 20_000);
-    return () => { cancelled = true; window.clearInterval(timer); };
+    return () => { cancelled = true; botPollRef.current = () => {}; window.clearInterval(timer); };
   }, [browserOnline, locked, state?.identity?.id, state?.settings?.botConfigs, state?.settings?.botToken]);
 
   useEffect(() => {
@@ -2462,7 +2662,7 @@ export function App() {
         if (cancelled || !chat.channelId) continue;
         const messages = await cloudListChannelMessages(url, chat.channelId, 100);
         if (cancelled) return;
-        for (const message of messages) ingest(message.wire, 'relay');
+        for (const message of [...messages].reverse()) ingest(message.wire, 'relay'); // oldest first
       }
     };
     void sync();
@@ -2594,7 +2794,7 @@ export function App() {
       style={{ backgroundColor: 'var(--tg-bg)', color: 'var(--tg-text)' }}
       dir="rtl"
     >
-      {appUpdate && <UpdateNotice update={appUpdate} onClose={() => setAppUpdate(null)} />}
+      {appUpdate && <UpdateNotice update={appUpdate} onClose={closeUpdate} />}
       <header className={`pas-topbar ${mobileShowChat && section === 'chats' ? 'hidden md:flex' : 'flex'}`}>
         <button type="button" className="pas-brand-button" onClick={() => navigate('chats')}>
           <BrandLogo src={state.settings.artwork?.logo} size={41} />
@@ -2641,6 +2841,25 @@ export function App() {
           duplicateTabDetected={dupDetected}
           isolatedMode={isolatedMode}
           onSelectChat={selectChat}
+          onDeleteChat={(cid) => {
+            if (PROTECTED_CHAT_IDS.includes(cid)) {
+              notify('این کانال رسمی پاسارگاد قابل حذف نیست.');
+              return;
+            }
+            setState((prev) => {
+              if (!prev) return prev;
+              const messages = { ...prev.messages };
+              delete messages[cid];
+              const removedChatIds = Array.from(new Set([...(prev.removedChatIds || []), cid]));
+              return { ...prev, chats: prev.chats.filter((c) => c.id !== cid), messages, removedChatIds };
+            });
+            setActiveChatId((current) => {
+              if (current !== cid) return current;
+              return state.chats.find((c) => c.id !== cid)?.id || null;
+            });
+            setMobileShowChat(false);
+            notify('گفتگو از فهرست پیام‌ها حذف شد.');
+          }}
           onOpenDrawer={() => setDrawerOpen(true)}
           onOpenAddContact={() => {
             setAddContactTab('code');
@@ -2740,7 +2959,7 @@ export function App() {
           onOpenMesh={() => setMeshOpen(true)}
           onDownloadLarge={(media) => { void downloadLarge(media); }}
           textSize={state.settings.textSize}
-          isPeerTyping={false}
+          isPeerTyping={aiBusy && Boolean(activeChat?.aiAssistant)}
           onBack={closeChat}
           onSendMessage={sendMessage}
           onRefreshChannel={refreshConnectChannel}

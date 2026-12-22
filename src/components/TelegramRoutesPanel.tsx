@@ -25,6 +25,9 @@ import { LML_TELEGRAM_CHANNELS } from '../core/lmlChannels';
 import { connectFetchConfigs, connectProbeRoutes, type ConnectRouteProbe } from '../core/connect';
 import { cloudHealth, resolveCloud } from '../core/cloud';
 import { toFaDigits } from '../core/encoding';
+import { useBackLayer } from '../core/backStack';
+import { nativeBridge } from '../core/native';
+import '../telegram-routes.css';
 import type { AppSettings } from '../core/types';
 
 type RoutesPanelTab = 'routes' | 'configs';
@@ -64,6 +67,7 @@ function downloadTextFile(filename: string, content: string, mime = 'application
 export function TelegramRoutesPanel({ settings, relayLive, onAddTelegramChannel, notify }: TelegramRoutesPanelProps) {
   const cloud = resolveCloud(settings).url;
   const [tab, setTab] = useState<RoutesPanelTab>('routes');
+  useBackLayer(tab === 'configs', () => setTab('routes'));
 
   // Telegram & Relay route tester state
   const [routeProbing, setRouteProbing] = useState(false);
@@ -105,7 +109,7 @@ export function TelegramRoutesPanel({ settings, relayLive, onAddTelegramChannel,
       setRelayHealth(health);
       if (tg?.routes) {
         setTelegramRoutes(tg.routes);
-      } else {
+      } else if (!nativeBridge()) {
         // Fallback probe through our same-origin non-VPN server route.
         try {
           const res = await fetch(`/api/v1/connect/routes?username=telegram`, { credentials: 'omit' });
@@ -126,7 +130,7 @@ export function TelegramRoutesPanel({ settings, relayLive, onAddTelegramChannel,
       if (cloud) {
         res = await connectFetchConfigs(cloud, channelName).catch(() => null);
       }
-      if (!res) {
+      if (!res && !nativeBridge()) {
         const local = await fetch(`/api/v1/connect/configs?channel=${encodeURIComponent(channelName)}`, { credentials: 'omit' });
         if (local.ok) {
           const body = (await local.json()) as Awaited<ReturnType<typeof connectFetchConfigs>>;

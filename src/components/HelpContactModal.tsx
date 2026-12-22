@@ -16,12 +16,12 @@ export const HelpContactModal: React.FC<{
   const open = (url: string) => window.open(url, '_blank', 'noopener,noreferrer');
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" style={{ backgroundColor: 'var(--tg-overlay)' }} onClick={onClose}>
-      <section className="w-full max-w-xl max-h-[90vh] overflow-hidden rounded-3xl border shadow-2xl" style={{ backgroundColor: 'var(--tg-modal-bg)', borderColor: 'var(--tg-border)' }} dir="rtl" onClick={(e) => e.stopPropagation()}>
-        <header className="px-5 py-4 flex items-center justify-between border-b" style={{ borderColor: 'var(--tg-border)' }}>
+      <section className="w-full max-w-xl max-h-[88dvh] flex flex-col overflow-hidden rounded-3xl border shadow-2xl" style={{ backgroundColor: 'var(--tg-modal-bg)', borderColor: 'var(--tg-border)' }} dir="rtl" onClick={(e) => e.stopPropagation()}>
+        <header className="shrink-0 px-5 py-4 flex items-center justify-between border-b" style={{ borderColor: 'var(--tg-border)' }}>
           <div className="flex items-center gap-2 font-bold"><span style={{ color: 'var(--tg-accent)' }}>{mode === 'help' ? <BookOpen size={19} /> : <MessageCircle size={19} />}</span>{mode === 'help' ? 'آموزش پاسارگاد' : 'تماس با سازنده'}</div>
           <button type="button" className="p-2 rounded-full cursor-pointer hover:bg-[var(--tg-bg-hover)]" onClick={onClose} aria-label="بستن"><X size={18} /></button>
         </header>
-        <div className="p-5 overflow-y-auto tg-scroll space-y-4 text-xs leading-7">
+        <div className="flex-1 min-h-0 p-5 overflow-y-auto overscroll-contain tg-scroll space-y-4 text-xs leading-7" data-testid="help-body">
           {mode === 'help' ? <>
             <div className="p-3 rounded-2xl" style={{ backgroundColor: 'var(--tg-accent-soft)', color: 'var(--tg-text)' }}><b>شروع سریع:</b> هویت شما روی همین دستگاه ساخته و در vault رمزگذاری‌شده نگه‌داری می‌شود. برای آزمایش واقعی، از منوی سه‌خط «پروفایل و لینک دعوت» را باز کنید و لینک خود را به مخاطب بدهید.</div>
             {[
@@ -30,7 +30,11 @@ export const HelpContactModal: React.FC<{
               ['کانال‌های عمومی تلگرام / Connect', 'در بخش Connect شناسهٔ عمومی کانال را وارد کنید یا از بانک ۶۰۰ کانال LML-VPN انتخاب کنید. دریافت پست‌ها، آلبوم‌ها، ویدئوها و مشخصات فایل بدون فیلترشکن از مسیرهای آینه‌ای Google انجام می‌شود و کانال مستقیم در صفحهٔ گفتگوها قرار می‌گیرد.'],
               ['مسیرهای تلگرام و کانفیگ', 'در این بخش فقط دو تب «مسیرهای تلگرام و رله» و «کانفیگ و ۶۰۰ کانال» باقی مانده‌اند. دریافت پست‌ها و اطلاعات تلگرام همچنان بدون فیلترشکن از صفحات عمومی تلگرام و آینه‌های Google انجام می‌شود.'],
               ['ربات‌ها', 'در تنظیمات → ربات‌ها، برای تلگرام، روبیکا و بله جداگانه توکن و Chat ID وارد کنید. پاسارگاد بدون سرور واسط مستقیم به API رسمی همان پلتفرم وصل میشود و برای هرکدام یک چت جداگانه در گفتگوها وجود دارد.'],
-              ['اعلان، رسانه و حریم خصوصی', 'رسانه‌های خصوصی در vault محلی رمزگذاری می‌شوند. برای اعلان کامل در APK محدودیت WebView وجود دارد؛ اعلان‌های درون‌برنامه‌ای فعال هستند. توکن ربات داخل vault است و در Git یا APK قرار نمی‌گیرد.'],
+              ['لایک و واکنش', 'برای پسندیدن هر پیام، دکمهٔ قلب کنار آن را بزنید یا روی پیام دو بار ضربه بزنید. با نگه‌داشتن انگشت روی پیام واکنش‌های دیگر هم نمایش داده می‌شود. در گفتگوی خصوصی و گروه، طرف مقابل هم لایک شما را می‌بیند (نسخهٔ او هم باید به‌روز باشد).'],
+              ['دانلود فایل‌ها', 'روی هر فایل، ویدئو یا صدا بزنید تا داخل پاسارگاد دانلود و در پوشهٔ Download/Pasargad ذخیره شود؛ برنامه شما را به تلگرام نمی‌برد. فایل کانال‌های عمومی از سرویس عمومی tg.i-c-a.su گرفته می‌شود و فایل ربات‌ها تا ۲۰ مگابایت از خود ربات.'],
+              ['نگه‌داری پیام‌ها', 'برای پر نشدن حافظهٔ گوشی، در هر گفتگو فقط ۱۰ پیام آخر نگه داشته می‌شود و پیام‌های قدیمی‌تر خودکار حذف می‌شوند. «پیام‌های ذخیره‌شده» حذف نمی‌شوند؛ پیام‌های مهم را آنجا بنویسید.'],
+              ['اعلان‌ها و دستیار هوشمند', 'اجازهٔ اعلان را بدهید تا پیام‌های تازه با صدا خبر داده شوند. برای دستیار هوشمند، کلید OpenRouter را در «تنظیمات ← ربات‌ها» وارد کنید.'],
+              ['رسانه و حریم خصوصی', 'رسانه‌های خصوصی در vault محلی رمزگذاری می‌شوند. توکن ربات و کلید هوش مصنوعی داخل vault همین دستگاه می‌مانند و در Git یا APK قرار نمی‌گیرند.'],
               ['شبکهٔ مش و کوروش بزرگ', 'شبکهٔ مش برای انتقال محلی پیام و رسانه بین دستگاه‌های جفت‌شده است. کوروش بزرگ فضای انتشار عمومی ریلز و استوری است و با گفتگوهای خصوصی تفاوت دارد.'],
               ['پشتیبان و قفل', 'در تنظیمات → داده می‌توانید پشتیبان رمزگذاری‌شده بگیرید. رمز vault را فراموش نکنید؛ بازیابی بدون رمز ممکن نیست.'],
             ].map(([title, text]) => <article key={title}><h3 className="font-bold text-sm" style={{ color: 'var(--tg-text)' }}>{title}</h3><p style={{ color: 'var(--tg-text-secondary)' }}>{text}</p></article>)}

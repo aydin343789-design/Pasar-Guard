@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Download, ShieldCheck, X } from 'lucide-react';
+import { CheckCircle2, Download, LoaderCircle, ShieldCheck, X } from 'lucide-react';
+import { startDownload, useDownloadState } from '../core/downloads';
 import { formatBytesFa } from '../core/encoding';
 import type { MediaAttachment } from '../core/types';
 
@@ -35,17 +36,6 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ item, onClose }) =
   if (!item) return null;
   const src = candidates[idx] || candidates[0] || '';
 
-  const handleDownload = () => {
-    if (item.media.externalUrl || item.media.fallbackUrl) {
-      window.open(item.media.fallbackUrl || src, '_blank', 'noopener,noreferrer');
-      return;
-    }
-    const a = document.createElement('a');
-    a.href = src;
-    a.download = item.media.name;
-    a.click();
-  };
-
   return (
     <div
       role="dialog"
@@ -67,14 +57,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ item, onClose }) =
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleDownload}
-            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
-            aria-label="دانلود تصویر"
-          >
-            <Download size={18} />
-          </button>
+          <LightboxDownload media={item.media} src={src} />
           <button
             type="button"
             onClick={onClose}
@@ -111,3 +94,19 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ item, onClose }) =
     </div>
   );
 };
+
+/** Saves the picture inside Pasargad (never opens a browser or Telegram). */
+function LightboxDownload({ media, src }: { media: MediaAttachment; src: string }) {
+  const target = media.dataUrl || media.externalUrl || media.fallbackUrl ? media : { ...media, externalUrl: src };
+  const state = useDownloadState(target);
+  return (
+    <button
+      type="button"
+      onClick={() => void startDownload(target)}
+      className="h-10 min-w-10 px-2 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center gap-1 cursor-pointer text-[11px]"
+      aria-label="دانلود تصویر"
+    >
+      {state.status === 'loading' ? <LoaderCircle size={18} className="spin" /> : state.status === 'done' ? <><CheckCircle2 size={18} /> ذخیره شد</> : <Download size={18} />}
+    </button>
+  );
+}

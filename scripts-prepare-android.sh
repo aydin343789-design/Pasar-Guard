@@ -34,3 +34,10 @@ PY
 # Remove it so the repository's Pasargad foreground bitmap is used by adaptive icons.
 rm -f "$RES/drawable-v24/ic_launcher_foreground.xml"
 echo "Pasargad launcher icons and Android permissions are ready."
+
+# Give every release its own version so the in-app update check knows what is installed.
+BUILD_NUMBER="${VITE_RELEASE_NUMBER:-${GITHUB_RUN_NUMBER:-0}}"
+if [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] && (( BUILD_NUMBER > 1 )); then
+  sed -i -E "s/versionCode [0-9]+/versionCode ${BUILD_NUMBER}/; s/versionName \"[^\"]*\"/versionName \"1.0.${BUILD_NUMBER}\"/" "$ROOT/android/app/build.gradle"
+  echo "Android versionCode set to ${BUILD_NUMBER}."
+fi

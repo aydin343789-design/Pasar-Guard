@@ -408,3 +408,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .spin { animation: pas-spin .8s linear infinite; }
 @keyframes pas-spin { to { transform: rotate(360deg); } }
 @media (max-width: 640px) { .connect-page { padding: 15px 12px 86px; } .connect-hero, .connect-add { align-items: stretch; flex-direction: column; } .connect-add input { width: 100%; box-sizing: border-box; } .connect-add button { align-self: flex-start; } .connect-posts { grid-template-columns: 1fr; } }
+
+/* Like button: always visible on touch screens, on hover with a mouse. */
+.msg-like { width: 28px; height: 28px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: pointer; color: var(--tg-text-muted); background: color-mix(in srgb, var(--tg-bg) 82%, transparent); opacity: 0; transition: opacity .15s, transform .15s; }
+.group:hover .msg-like, .msg-like[aria-pressed="true"] { opacity: 1; }
+.msg-like[aria-pressed="true"] { color: #e53935; }
+.msg-like:active { transform: scale(1.25); }
+@media (hover: none) { .msg-like { opacity: .85; } }

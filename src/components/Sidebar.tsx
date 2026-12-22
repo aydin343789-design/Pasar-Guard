@@ -15,6 +15,7 @@ import {
   Pin,
   Search,
   Smartphone,
+  Trash2,
   UserPlus,
   Users,
   VolumeX,
@@ -36,6 +37,7 @@ interface SidebarProps {
   duplicateTabDetected: boolean;
   isolatedMode: boolean;
   onSelectChat: (chatId: string) => void;
+  onDeleteChat: (chatId: string) => void;
   onOpenDrawer: () => void;
   onOpenAddContact: () => void;
   onOpenCreateGroup: () => void;
@@ -62,6 +64,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   duplicateTabDetected,
   isolatedMode,
   onSelectChat,
+  onDeleteChat,
   onOpenDrawer,
   onOpenAddContact,
   onOpenCreateGroup,
@@ -344,7 +347,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 key={chat.id}
                 type="button"
                 onClick={() => onSelectChat(chat.id)}
-                className={`w-full flex items-center gap-3 px-2.5 rounded-2xl text-right transition-colors cursor-pointer ${compact ? 'py-1.5' : 'py-2.5'}`}
+                className={`group w-full flex items-center gap-3 px-2.5 rounded-2xl text-right transition-colors cursor-pointer ${compact ? 'py-1.5' : 'py-2.5'}`}
                 style={{
                   backgroundColor: active ? 'var(--tg-bg-active)' : 'transparent',
                 }}
@@ -465,6 +468,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     ) : null}
                   </div>
                 </div>
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`حذف ${chat.title}`}
+                  title="حذف گفتگو از فهرست"
+                  className="shrink-0 p-1.5 rounded-lg opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
+                  style={{ color: active ? '#ffd0d0' : 'var(--tg-danger)' }}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (window.confirm(`«${chat.title}» از فهرست پیام‌ها حذف شود؟`)) onDeleteChat(chat.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (window.confirm(`«${chat.title}» از فهرست پیام‌ها حذف شود؟`)) onDeleteChat(chat.id);
+                    }
+                  }}
+                >
+                  <Trash2 size={15} />
+                </span>
               </button>
             );
           })

@@ -106,6 +106,7 @@ export interface MediaAttachment {
   durationLabel?: string; // e.g. "01:24" for video / voice / audio
   mediaSubtype?: 'photo' | 'video' | 'roundvideo' | 'voice' | 'audio' | 'file' | 'sticker';
   postLink?: string; // original https://t.me/<channel>/<id> link
+  botRef?: { platform: 'telegram' | 'bale' | 'rubika'; fileId: string }; // bot file downloaded on demand
   transfer?: LargeMediaReference;
   width?: number;
   height?: number;
@@ -187,6 +188,7 @@ export interface ChatInviteCard {
 }
 
 export interface Chat {
+  aiAssistant?: boolean;
   id: string;
   kind: ChatKind;
   title: string;
@@ -265,6 +267,10 @@ export interface AppSettings {
   bridgeUrl?: string; // optional self-hosted bridge for bot sending
   botPlatform?: 'telegram' | 'bale' | 'rubika';
   botToken?: string; // encrypted inside the vault; never bundled in the APK
+  aiApiKey?: string; // OpenRouter key, encrypted inside the vault; never bundled in the APK
+  aiModel?: string;
+  aiBotAutoReply?: boolean; // answer incoming bot messages with the AI
+  keepAliveBackground?: boolean; // Android foreground service for background messages
   botChatId?: string;
   botConfigs?: Partial<Record<'telegram' | 'bale' | 'rubika', { token?: string; chatId?: string; bridgeUrl?: string }>>;
   artwork?: { logo?: string; wallpaper?: string };

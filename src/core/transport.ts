@@ -1,3 +1,4 @@
+import { capBySize } from './storage';
 import { bytesToHex, randomBytes, utf8ToBytes } from './encoding';
 import type {
   BlindRelayEnvelope,
@@ -110,10 +111,11 @@ export function readBlindRelayPool(): BlindRelayEnvelope[] {
 
 function writeBlindRelayPool(items: BlindRelayEnvelope[]): void {
   try {
-    // Keep at most 120 recent sealed envelopes so storage stays light
-    const trimmed = items
+    // Keep only recent sealed envelopes (~300 KB) so storage stays light
+    const recent = items
       .filter((item) => utf8ToBytes(item.wire || '').length <= MAX_BLIND_WIRE_BYTES)
-      .slice(-120);
+      .slice(-40);
+    const trimmed = capBySize([...recent].reverse(), 300_000, (item) => (item.wire || '').length + 300).reverse();
     localStorage.setItem(BLIND_RELAY_POOL_KEY, JSON.stringify(trimmed));
   } catch {
     // Ignore storage quota overflow without leaking plaintext

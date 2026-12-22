@@ -1,3 +1,4 @@
+import { freeDisposableStorage } from './storage';
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { pbkdf2 } from '@noble/hashes/pbkdf2.js';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -108,8 +109,8 @@ export function saveVault(state: GerehAppState, passcode?: string): number {
     encoded = serialize(compact);
     store.setItem(VAULT_DATA_KEY, encoded);
   } catch (error) {
-    // If the browser is already near quota, aggressively externalize inline
-    // media and retain only the latest 20 messages per chat before retrying.
+    // Out of space: drop re-creatable caches and move every attachment to IndexedDB.
+    freeDisposableStorage();
     const fallback = compactVaultState(state, true);
     encoded = serialize(fallback);
     store.setItem(VAULT_DATA_KEY, encoded);

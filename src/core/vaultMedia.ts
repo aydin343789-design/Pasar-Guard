@@ -1,14 +1,14 @@
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { base64UrlToBytes, bytesToBase64Url, bytesToUtf8, randomBytes, utf8ToBytes } from './encoding';
+import { keepRecentMessages, KEEP_MESSAGES } from './retention';
 import type { ChatMessage, GerehAppState, MediaAttachment } from './types';
 
 const DB_NAME = 'pasargad-vault-media-v1';
 const STORE_NAME = 'values';
-const INLINE_LIMIT = 700_000;
-const LARGE_VALUE_LENGTH = 32_000;
-const MESSAGE_LIMIT = 100;
-const FORCE_MESSAGE_LIMIT = 20;
+// Anything bigger than a few KB lives in IndexedDB, not in the ~5 MB localStorage.
+const INLINE_LIMIT = 200_000;
+const LARGE_VALUE_LENGTH = 4_000;
 const VALUE_PREFIX = 'v1';
 
 let dbPromise: Promise<IDBDatabase> | undefined;
@@ -159,7 +159,7 @@ export function compactVaultState(state: GerehAppState, force = false): GerehApp
     const cached = compactCache.get(state);
     if (cached) return cached;
   }
-  const tooManyMessages = Object.values(state.messages || {}).some((messages) => messages.length > MESSAGE_LIMIT);
+  const tooManyMessages = Object.values(state.messages || {}).some((messages) => messages.length > KEEP_MESSAGES);
   if (!force && !hasVaultReferences(state) && !tooManyMessages && estimatedSize(state) <= INLINE_LIMIT) {
     void pruneVaultMedia(state).catch(() => {});
     return state;
@@ -167,9 +167,9 @@ export function compactVaultState(state: GerehAppState, force = false): GerehApp
 
   const writes: Promise<void>[] = [];
   const messages: GerehAppState['messages'] = {};
-  const limit = force ? FORCE_MESSAGE_LIMIT : MESSAGE_LIMIT;
+  const kinds = new Map(state.chats.map((chat) => [chat.id, chat.kind]));
   for (const [chatId, list] of Object.entries(state.messages || {})) {
-    messages[chatId] = list.slice(-limit).map((message) => externalizeMessage(message, chatId, force, writes, state));
+    messages[chatId] = keepRecentMessages(list, kinds.get(chatId)).map((message) => externalizeMessage(message, chatId, force, writes, state));
   }
   const compact = { ...state, messages };
   void pruneVaultMedia(compact).catch(() => {});

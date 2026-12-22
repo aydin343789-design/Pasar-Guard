@@ -1,6 +1,6 @@
 export const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'Content-Type, Range',
+  'Access-Control-Allow-Headers': 'Content-Type, Range, Authorization',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, HEAD, OPTIONS',
   'Access-Control-Max-Age': '86400',
 };

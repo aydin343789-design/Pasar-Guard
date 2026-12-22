@@ -1,4 +1,6 @@
 import { pickAvatarColor } from './encoding';
+import { KEEP_MESSAGES } from './retention';
+import { keepReactions } from './reactions';
 import { cleanTelegramText } from './telegramFormat';
 import type { ConnectChannel, ConnectPost, ConnectPostsByChannel } from './connect';
 import type { Chat, ChatMessage, GerehAppState, MediaAttachment } from './types';
@@ -7,7 +9,7 @@ export type { ConnectPostsByChannel } from './connect';
 
 export const CONNECT_SNAPSHOT_KEY = 'pasargad_connect_snapshot_v1';
 /** Imported channels and bot chats keep only the most recent messages to bound storage. */
-export const MESSAGE_CAP = 20;
+export const MESSAGE_CAP = KEEP_MESSAGES;
 export const connectChatId = (channelId: string) => `connect-${channelId}`;
 
 const trimmed = (messages: ChatMessage[]) => messages.slice(-MESSAGE_CAP);
@@ -205,7 +207,7 @@ export function mergeConnectSnapshot(
       if (!Object.prototype.hasOwnProperty.call(postsByChannel, channel.id)) {
         return connectChannelToChat(channel, chat, chat.lastMessageAt);
       }
-      const incoming = trimmed(connectPostsToMessages(channel, postsByChannel[channel.id] || []));
+      const incoming = keepReactions(trimmed(connectPostsToMessages(channel, postsByChannel[channel.id] || [])), messages[chat.id] || []);
       messages[chat.id] = incoming;
       return connectChannelToChat(channel, chat, latestTime(incoming) || chat.lastMessageAt);
     });
@@ -234,13 +236,14 @@ export function mergeConnectPosts(
   const id = connectChatId(channel.id);
   const existing = state.messages[id] || [];
   const existingIds = new Set(existing.map((message) => message.id));
-  const freshMessages = connectPostsToMessages(channel, posts);
-  const added = freshMessages.filter((message) => !existingIds.has(message.id)).length;
+  const freshMessages = keepReactions(trimmed(connectPostsToMessages(channel, posts)), existing);
   // Replace matching IDs with freshly cleaned/upgraded post objects (fixes old "\\n" / video thumbs!)
   const byId = new Map<string, ChatMessage>();
   for (const msg of existing) byId.set(msg.id, msg);
   for (const msg of freshMessages) byId.set(msg.id, msg);
   const messages = trimmed([...byId.values()].sort((a, b) => a.timestamp - b.timestamp));
+  // Count only posts that are really new and visible (older ones are not kept).
+  const added = messages.filter((message) => !existingIds.has(message.id)).length;
   const current = state.chats.find((chat) => chat.id === id);
   return {
     added,
@@ -291,8 +294,9 @@ export function readConnectSnapshot(): { channels: ConnectChannel[]; posts: Conn
 
 export function writeConnectSnapshot(channels: ConnectChannel[], posts: ConnectPostsByChannel) {
   try {
-    const capped = Object.fromEntries(Object.entries(posts).map(([id, list]) => [id, list.slice(-MESSAGE_CAP)]));
-    localStorage.setItem(CONNECT_SNAPSHOT_KEY, JSON.stringify({ channels, posts: capped }));
+    // Posts already live in the encrypted vault; caching them twice filled the storage.
+    void posts;
+    localStorage.setItem(CONNECT_SNAPSHOT_KEY, JSON.stringify({ channels, posts: {} }));
   } catch {
     // Storage full: the vault remains the source of truth.
   }
