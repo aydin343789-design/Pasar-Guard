@@ -868,6 +868,50 @@ async function handleAiChat(request) {
   return new Response(await response.text(), { status: response.status, headers: { 'Content-Type': 'application/json', ...CORS } });
 }
 
+/** Owner-only backend management assistant. It receives operational summaries, never message contents. */
+async function handleAdminAiAnalyze(request, env) {
+  const expected = String(env.PASARGAD_ADMIN_AI_TOKEN || '');
+  const supplied = String(request.headers.get('Authorization') || '').replace(/^Bearer\\s+/i, '');
+  if (!expected || supplied.length !== expected.length) return json({ error: 'unauthorized' }, 401);
+  let matched = 0;
+  for (let i = 0; i < expected.length; i += 1) matched |= expected.charCodeAt(i) ^ supplied.charCodeAt(i);
+  if (matched !== 0) return json({ error: 'unauthorized' }, 401);
+  const key = String(env.OPENROUTER_API_KEY || '').trim();
+  if (!key) return json({ error: 'admin_ai_not_configured' }, 503);
+  const body = await readJson(request);
+  const snapshot = body?.snapshot;
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return json({ error: 'bad_request' }, 400);
+  const safe = {
+    capturedAt: String(snapshot.capturedAt || new Date().toISOString()).slice(0, 40),
+    relayStatus: String(snapshot.relayStatus || 'unknown').slice(0, 40),
+    activeConnections: Math.max(0, Math.min(1000000, Number(snapshot.activeConnections) || 0)),
+    queuedMessages: Math.max(0, Math.min(1000000, Number(snapshot.queuedMessages) || 0)),
+    failedMessages: Math.max(0, Math.min(1000000, Number(snapshot.failedMessages) || 0)),
+    recentErrors: Array.isArray(snapshot.recentErrors)
+      ? snapshot.recentErrors.slice(0, 12).map((value) => String(value).replace(/[\\r\\n\\t]/g, ' ').slice(0, 240))
+      : [],
+  };
+  try {
+    const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'X-Title': 'Pasargad Admin AI' },
+      body: JSON.stringify({
+        model: String(env.PASARGAD_ADMIN_AI_MODEL || 'openrouter/free'),
+        max_tokens: 1200,
+        messages: [
+          { role: 'system', content: 'You are Pasargad backend operations assistant. Analyze only the supplied aggregate operational metrics. Respond in Persian with: وضعیت، علت‌های محتمل، اولویت اقدام‌ها. Never request secrets or message contents. Do not claim to execute changes; provide recommendations only.' },
+          { role: 'user', content: JSON.stringify(safe) },
+        ],
+      }),
+      signal: AbortSignal.timeout(45000),
+    });
+    const text = await upstream.text();
+    return new Response(text, { status: upstream.status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS } });
+  } catch {
+    return json({ error: 'openrouter_unreachable' }, 502);
+  }
+}
+
 /** Public channel files (through the TelegramRSS service) for phones that cannot reach it directly. */
 async function handleConnectFile(url) {
   const channel = String(url.searchParams.get('channel') || '');
@@ -998,6 +1042,7 @@ export default {
       if (path === '/api/v1/bot/upload' && request.method === 'POST') return handleBotUpload(request);
       if (path === '/api/v1/bot/file' && request.method === 'POST') return handleBotFile(request);
       if (path === '/api/v1/ai/chat' && request.method === 'POST') return handleAiChat(request);
+      if (path === '/api/v1/admin/ai/analyze' && request.method === 'POST') return handleAdminAiAnalyze(request, env);
       const avatarRoute = /^\/api\/v1\/connect\/avatar\/([A-Za-z0-9_]{4,64})$/.exec(path);
       if (avatarRoute && request.method === 'GET') return handleConnectAvatar(avatarRoute[1], env);
       if (path === '/api/v1/connect/media' && (request.method === 'GET' || request.method === 'HEAD')) return handleConnectMedia(request, url);
