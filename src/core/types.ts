@@ -268,6 +268,8 @@ export interface AppSettings {
   botPlatform?: 'telegram' | 'bale' | 'rubika';
   botToken?: string; // encrypted inside the vault; never bundled in the APK
   aiApiKey?: string; // OpenRouter key, encrypted inside the vault; never bundled in the APK
+  aiGroqApiKey?: string; // Groq key, encrypted inside the vault; never bundled in the APK
+  aiProvider?: 'auto' | 'openrouter' | 'groq'; // auto tries OpenRouter first, then Groq
   aiModel?: string;
   aiBotAutoReply?: boolean; // answer incoming bot messages with the AI
   keepAliveBackground?: boolean; // Android foreground service for background messages
