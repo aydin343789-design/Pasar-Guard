@@ -868,6 +868,40 @@ async function handleAiChat(request) {
   return new Response(await response.text(), { status: response.status, headers: { 'Content-Type': 'application/json', ...CORS } });
 }
 
+/** Paasta is called only from the Worker; its API key is never sent to the APK. */
+async function handlePaastaAiChat(request, env) {
+  const key = String(env.PAASTA_API_KEY || '').trim();
+  if (!key) return json({ error: { message: 'paasta_not_configured' } }, 503);
+  const raw = await request.text();
+  if (raw.length > 512000) return json({ error: { message: 'too_large' } }, 413);
+  let body;
+  try { body = JSON.parse(raw); } catch { return json({ error: { message: 'bad_json' } }, 400); }
+  const allowed = new Set([
+    'paasta/deepseek-v4-flash:free',
+    'paasta/gemma-4-31b:free',
+    'paasta/qwen3.5-9b:free',
+    'paasta/qwen3.8-27b:free',
+  ]);
+  const model = String(body?.model || 'paasta/deepseek-v4-flash:free');
+  if (!allowed.has(model)) return json({ error: { message: 'model_not_allowed' } }, 400);
+  if (!Array.isArray(body?.messages) || body.messages.length > 40) return json({ error: { message: 'bad_messages' } }, 400);
+  const payload = JSON.stringify({ model, messages: body.messages, max_tokens: Math.min(2048, Math.max(64, Number(body.max_tokens) || 1200)) });
+  try {
+    const upstream = await fetch('https://console.paasta.cloud/api/ai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: payload,
+      signal: AbortSignal.timeout(60000),
+    });
+    return new Response(await upstream.text(), {
+      status: upstream.status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
+    });
+  } catch {
+    return json({ error: { message: 'paasta_unreachable' } }, 502);
+  }
+}
+
 /** Owner-only backend management assistant. It receives operational summaries, never message contents. */
 async function handleAdminAiAnalyze(request, env) {
   const expected = String(env.PASARGAD_ADMIN_AI_TOKEN || '');
@@ -1070,6 +1104,7 @@ export default {
       if (path === '/api/v1/bot/upload' && request.method === 'POST') return handleBotUpload(request);
       if (path === '/api/v1/bot/file' && request.method === 'POST') return handleBotFile(request);
       if (path === '/api/v1/ai/chat' && request.method === 'POST') return handleAiChat(request);
+      if (path === '/api/v1/ai/paasta' && request.method === 'POST') return handlePaastaAiChat(request, env);
       if (path === '/api/v1/admin/ai/analyze' && request.method === 'POST') return handleAdminAiAnalyze(request, env);
       const avatarRoute = /^\/api\/v1\/connect\/avatar\/([A-Za-z0-9_]{4,64})$/.exec(path);
       if (avatarRoute && request.method === 'GET') return handleConnectAvatar(avatarRoute[1], env);
