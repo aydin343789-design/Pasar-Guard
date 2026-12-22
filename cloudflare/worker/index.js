@@ -896,9 +896,9 @@ async function handleAdminAiAnalyze(request, env) {
     { role: 'system', content: 'You are Pasargad backend operations assistant. Analyze only the supplied aggregate operational metrics. Respond in Persian with: وضعیت، علت‌های محتمل، اولویت اقدام‌ها. Never request secrets or message contents. Do not claim to execute changes; provide recommendations only.' },
     { role: 'user', content: JSON.stringify(safe) },
   ];
-  try {
-    let lastResponse = null;
-    if (openRouterKey) {
+  let lastResponse = null;
+  if (openRouterKey) {
+    try {
       const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openRouterKey}`, 'X-Title': 'Pasargad Admin AI' },
@@ -912,8 +912,12 @@ async function handleAdminAiAnalyze(request, env) {
       const text = await upstream.text();
       if (upstream.ok) return new Response(text, { status: upstream.status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS } });
       lastResponse = { text, status: upstream.status };
+    } catch {
+      lastResponse = { text: JSON.stringify({ error: 'openrouter_unreachable' }), status: 502 };
     }
-    if (groqKey) {
+  }
+  if (groqKey) {
+    try {
       const upstream = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
@@ -926,14 +930,14 @@ async function handleAdminAiAnalyze(request, env) {
       });
       const text = await upstream.text();
       return new Response(text, { status: upstream.status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS } });
+    } catch {
+      return json({ error: 'groq_unreachable' }, 502);
     }
-    return new Response(lastResponse?.text || JSON.stringify({ error: 'ai_provider_unavailable' }), {
-      status: lastResponse?.status || 502,
-      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
-    });
-  } catch {
-    return json({ error: 'ai_providers_unreachable' }, 502);
   }
+  return new Response(lastResponse?.text || JSON.stringify({ error: 'ai_provider_unavailable' }), {
+    status: lastResponse?.status || 502,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
+  });
 }
 
 /** Public channel files (through the TelegramRSS service) for phones that cannot reach it directly. */
