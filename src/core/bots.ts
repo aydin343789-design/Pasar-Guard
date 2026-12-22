@@ -159,7 +159,10 @@ export async function callBot(
         timeoutMs: 9000,
       });
       const data = await response.json().catch(() => null);
-      if (data && response.ok) return { data, via: 'bridge' };
+      if (data && response.ok) {
+        if (data.diagnostic === 'upstream_timeout' || data.diagnostic === 'upstream_unreachable') continue;
+        return { data, via: 'bridge' };
+      }
     } catch {
       // Continue to the next independent bridge.
     }
