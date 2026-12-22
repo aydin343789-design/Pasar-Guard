@@ -896,7 +896,7 @@ async function handleAdminAiAnalyze(request, env) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'X-Title': 'Pasargad Admin AI' },
       body: JSON.stringify({
-        model: String(env.PASARGAD_ADMIN_AI_MODEL || 'openrouter/free'),
+        model: (() => { const candidate = String(env.PASARGAD_ADMIN_AI_MODEL || 'openrouter/free'); return candidate === 'openrouter/free' || candidate.endsWith(':free') ? candidate : 'openrouter/free'; })(),
         max_tokens: 1200,
         messages: [
           { role: 'system', content: 'You are Pasargad backend operations assistant. Analyze only the supplied aggregate operational metrics. Respond in Persian with: وضعیت، علت‌های محتمل، اولویت اقدام‌ها. Never request secrets or message contents. Do not claim to execute changes; provide recommendations only.' },
