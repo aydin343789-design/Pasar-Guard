@@ -154,12 +154,12 @@ export async function callBot(
       const response = await smartFetch(`${candidate}/api/v1/bot/call`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ platform, token, method, params }),
         credentials: 'omit',
         timeoutMs: 9000,
       });
       const data = await response.json().catch(() => null);
-      if (data && response.status >= 200 && response.status < 500) return { data, via: 'bridge' };
+      if (data && response.ok) return { data, via: 'bridge' };
     } catch {
       // Continue to the next independent bridge.
     }
