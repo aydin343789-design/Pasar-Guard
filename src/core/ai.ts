@@ -7,7 +7,8 @@ import { bytesToHex, randomBytes } from './encoding';
 
 export const DEFAULT_AI_MODEL = 'openrouter/free';
 export const DEFAULT_GROQ_MODEL = 'openai/gpt-oss-20b';
-export type AiProvider = 'auto' | 'openrouter' | 'groq';
+export const DEFAULT_PAASTA_MODEL = 'paasta/deepseek-v4-flash:free';
+export type AiProvider = 'auto' | 'paasta' | 'openrouter' | 'groq';
 export const AI_CHAT_ID = 'ai-assistant';
 const HISTORY = 16;
 const SYSTEM_PROMPT = 'تو دستیار هوشمند پیام‌رسان پاسارگاد هستی. به زبان کاربر (معمولاً فارسی) دقیق، مفید و مختصر پاسخ بده. اگر چیزی را نمی‌دانی صادقانه بگو.';
@@ -71,6 +72,29 @@ async function requestOpenRouter(settings: AppSettings, key: string, model: stri
   return { ok: false, error: lastError };
 }
 
+async function requestPaasta(settings: AppSettings, model: string, messages: AiMessage[]): Promise<AiReply> {
+  const relay = resolveCloud(settings).url;
+  if (!relay) return { ok: false, error: 'نشانی Cloudflare Worker در تنظیمات پاسارگاد وارد نشده است.' };
+  try {
+    const response = await smartFetch(`${relay}/api/v1/ai/paasta`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, messages, max_tokens: 1500 }),
+      credentials: 'omit',
+      timeoutMs: 65_000,
+    });
+    const data = await response.json().catch(() => null) as { choices?: Array<{ message?: { content?: string } }>; model?: string; error?: { message?: string } | string } | null;
+    const text = data?.choices?.[0]?.message?.content?.trim();
+    if (response.ok && text) return { ok: true, text, model: data?.model || model };
+    const detail = typeof data?.error === 'string' ? data.error : data?.error?.message || '';
+    if (response.status === 503 || detail === 'paasta_not_configured') return { ok: false, error: 'کلید Paasta هنوز در Cloudflare Worker تنظیم نشده است (PAASTA_API_KEY).' };
+    if (response.status === 429) return { ok: false, error: 'سهمیه یا ظرفیت رایگان Paasta موقتاً پر شده است؛ بعداً دوباره تلاش کنید.' };
+    return { ok: false, error: detail || `خطای Paasta (${response.status}).` };
+  } catch {
+    return { ok: false, error: 'ارتباط با درگاه Paasta از طریق Cloudflare برقرار نشد.' };
+  }
+}
+
 async function requestGroq(key: string, model: string, messages: AiMessage[]): Promise<AiReply> {
   if (messages.some((message) => Array.isArray(message.content))) {
     return { ok: false, error: 'مدل پیش‌فرض Groq در این تنظیم از ورودی تصویر پشتیبانی نمی‌کند؛ برای گفتگو با عکس، OpenRouter را انتخاب کنید.' };
@@ -99,23 +123,28 @@ export async function askAi(settings: AppSettings, messages: AiMessage[]): Promi
   const openRouterKey = (settings.aiApiKey || '').trim();
   const groqKey = (settings.aiGroqApiKey || '').trim();
   const provider = settings.aiProvider || 'auto';
-  const candidates: Array<'openrouter' | 'groq'> = provider === 'openrouter'
-    ? ['openrouter']
-    : provider === 'groq'
-      ? ['groq']
-      : [...(openRouterKey ? ['openrouter' as const] : []), ...(groqKey ? ['groq' as const] : [])];
+  const candidates: Array<'paasta' | 'openrouter' | 'groq'> = provider === 'paasta'
+    ? ['paasta']
+    : provider === 'openrouter'
+      ? ['openrouter']
+      : provider === 'groq'
+        ? ['groq']
+        : ['paasta', ...(openRouterKey ? ['openrouter' as const] : []), ...(groqKey ? ['groq' as const] : [])];
 
+  if (provider === 'paasta' && !resolveCloud(settings).url) return { ok: false, error: 'ابتدا نشانی Cloudflare Worker را در تنظیمات وارد کنید.' };
   if (provider === 'openrouter' && !openRouterKey) return { ok: false, error: 'ابتدا کلید OpenRouter را در تنظیمات → ربات‌ها وارد کنید.' };
   if (provider === 'groq' && !groqKey) return { ok: false, error: 'ابتدا کلید Groq را در تنظیمات → ربات‌ها وارد کنید.' };
-  if (!candidates.length) return { ok: false, error: 'ابتدا حداقل یکی از کلیدهای OpenRouter یا Groq را در تنظیمات → ربات‌ها وارد کنید.' };
+  if (!candidates.length) return { ok: false, error: 'ارائه‌دهنده هوش مصنوعی در دسترس نیست؛ تنظیمات Worker و کلیدهای سرویس را بررسی کنید.' };
 
   let lastError = 'ارتباط با سرویس هوش مصنوعی برقرار نشد.';
   for (const candidate of candidates) {
-    const reply = candidate === 'openrouter'
-      ? await requestOpenRouter(settings, openRouterKey, settings.aiModel || DEFAULT_AI_MODEL, messages)
-      : await requestGroq(groqKey, DEFAULT_GROQ_MODEL, messages);
+    const reply = candidate === 'paasta'
+      ? await requestPaasta(settings, settings.aiPaastaModel || DEFAULT_PAASTA_MODEL, messages)
+      : candidate === 'openrouter'
+        ? await requestOpenRouter(settings, openRouterKey, settings.aiModel || DEFAULT_AI_MODEL, messages)
+        : await requestGroq(groqKey, DEFAULT_GROQ_MODEL, messages);
     if (reply.ok) return reply;
-    lastError = `${candidate === 'openrouter' ? 'OpenRouter' : 'Groq'}: ${reply.error || 'خطای نامشخص'}`;
+    lastError = `${candidate === 'paasta' ? 'Paasta' : candidate === 'openrouter' ? 'OpenRouter' : 'Groq'}: ${reply.error || 'خطای نامشخص'}`;
   }
   return { ok: false, error: lastError };
 }
