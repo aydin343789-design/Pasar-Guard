@@ -68,7 +68,7 @@ export function resolveBotConfig(settings: BotSettings, platform: BotPlatform): 
   const bridgeRaw = (own?.bridgeUrl || legacy.bridgeUrl || '').trim();
   // Accept several independently hosted bridges, separated by commas, semicolons or newlines.
   // Keep only explicit HTTP(S) endpoints and cap the list to avoid long retry chains.
-  const safeBridge = [...new Set(bridgeRaw.split(/[\\n,;]+/).map((value) => value.trim().replace(/\\/+$/, '')))]
+  const safeBridge = [...new Set(bridgeRaw.split(/[\n,;]+/).map((value) => value.trim().replace(/\/+$/, '')))]
     .filter((value) => /^https?:\\/\\//i.test(value) && !value.includes('example.com'))
     .slice(0, 5)
     .join(',');
@@ -148,7 +148,7 @@ export async function callBot(
   }
 
   // Tier 2: independently hosted bridges. A failed bridge never blocks the next one.
-  const bridgeCandidates = [...new Set((bridgeUrl || '').split(/[\\n,;]+/).map((value) => value.trim().replace(/\\/+$/, '')).filter(Boolean))].slice(0, 5);
+  const bridgeCandidates = [...new Set((bridgeUrl || '').split(/[\n,;]+/).map((value) => value.trim().replace(/\/+$/, '')).filter(Boolean))].slice(0, 5);
   for (const candidate of bridgeCandidates) {
     try {
       const path = method === 'sendMessage' ? '/api/v1/send-manual' : '/api/v1/bot/call';
