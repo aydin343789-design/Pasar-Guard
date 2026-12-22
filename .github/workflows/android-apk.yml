@@ -3,7 +3,7 @@ name: Build and Release Signed Pasargad APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, feat/telegram-resilient-transport]
     paths:
       - 'src/**'
       - 'public/**'
