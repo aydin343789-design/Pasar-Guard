@@ -108,6 +108,8 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
+        # Keep the signed APK artifact usable even when repository-level token policy blocks Releases.
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: pasargad-${{ github.run_number }}
