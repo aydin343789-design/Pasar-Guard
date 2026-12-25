@@ -549,13 +549,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      handleSubmit();
-    }
-  };
-
   const scrollToMessage = (id: string) => {
     const node = msgNodesRef.current[id];
     if (!node) return;
@@ -1636,7 +1629,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                         e.target.style.height = 'auto';
                         e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`;
                       }}
-                      onKeyDown={handleKeyDown}
                       placeholder={
                         chat.kind === 'channel'
                           ? isOpenPublicChannel
