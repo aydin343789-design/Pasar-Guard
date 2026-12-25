@@ -48,6 +48,7 @@ import {
   cloudListChannelMessages,
   cloudListReels,
   resolveCloud,
+  cloudTurnIceServers,
 } from './core/cloud';
 import { claimNotificationEvent, requestNotificationPermission, setAppBadge, showSystemNotification } from './core/notifications';
 import { PasargadAgent } from './core/pasargadAgent';
@@ -1112,6 +1113,12 @@ export function App() {
       space: meshIdentityId,
       identity: () => stateRef.current?.identity?.id === meshIdentityId ? stateRef.current.identity : null,
       shouldForward: () => stateRef.current?.settings.meshForward !== false,
+      getIceServers: async () => {
+        const current = stateRef.current;
+        if (!current?.identity || current.identity.id !== meshIdentityId) return [];
+        const cloud = resolveCloud(current.settings || { cloudUrl: '', vapidKey: '' });
+        return cloudTurnIceServers(cloud.url, current.identity);
+      },
       onStatus: setMeshStatus,
       onItem: async (item) => {
         const current = stateRef.current;
