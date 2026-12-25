@@ -1,13 +1,6 @@
 name: Deploy Pasargad Worker with backend AI
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/telegram-resilient-transport]
-    paths:
-      - 'cloudflare/worker/**'
-      - 'cloudflare/package.json'
-      - 'cloudflare/wrangler.toml'
-      - '.github/workflows/cloudflare-ai-deploy.yml'
 
 permissions:
   contents: read
@@ -64,6 +57,20 @@ jobs:
             printf '%s' "$PAASTA_API_KEY" | npx wrangler secret put PAASTA_API_KEY --config wrangler.toml
           else
             echo "PAASTA_API_KEY is not configured; Paasta provider will return 503."
+          fi
+      - name: Configure optional Cloudflare TURN credentials
+        working-directory: cloudflare
+        env:
+          TURN_KEY_ID: ${{ secrets.TURN_KEY_ID }}
+          TURN_KEY_API_TOKEN: ${{ secrets.TURN_KEY_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TURN_KEY_ID" ] && [ -n "$TURN_KEY_API_TOKEN" ]; then
+            printf '%s' "$TURN_KEY_ID" | npx wrangler secret put TURN_KEY_ID --config wrangler.toml
+            printf '%s' "$TURN_KEY_API_TOKEN" | npx wrangler secret put TURN_KEY_API_TOKEN --config wrangler.toml
+          else
+            echo "TURN_KEY_ID/TURN_KEY_API_TOKEN are not configured; Mesh will use STUN fallback."
           fi
       - name: Deploy Worker
         working-directory: cloudflare
