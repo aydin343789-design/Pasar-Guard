@@ -252,8 +252,11 @@ export function decodeContactCard(raw: string): ContactCard | null {
       handle: parsed.handle || makeHandle(parsed.displayName, id),
       avatarColor: parsed.avatarColor || pickAvatarColor(id),
       avatarUrl:
-        typeof parsed.avatarUrl === 'string' && parsed.avatarUrl.startsWith('data:image/')
-          ? parsed.avatarUrl.slice(0, 300_000)
+        typeof parsed.avatarUrl === 'string' && (
+          (parsed.avatarUrl.startsWith('data:image/') && parsed.avatarUrl.length <= 300_000)
+          || (parsed.avatarUrl.startsWith('https://') && parsed.avatarUrl.length <= 2_048)
+        )
+          ? parsed.avatarUrl
           : undefined,
       ed25519Public: parsed.ed25519Public,
       x25519Public: parsed.x25519Public,
