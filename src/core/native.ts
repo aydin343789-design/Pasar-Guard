@@ -114,7 +114,7 @@ let downloadsPatched = false;
 
 /** Android WebView ignores <a download>; save blob:/data: downloads into Downloads/Pasargad instead. */
 export function enableNativeDownloads() {
-  const bridge = nativeBridge();
+  const bridge = nativeFilesBridge();
   if (!bridge || downloadsPatched) return;
   downloadsPatched = true;
   const save = (href: string, name: string) => {
