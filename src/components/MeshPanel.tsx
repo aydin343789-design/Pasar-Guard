@@ -71,9 +71,9 @@ export function MeshPanel({ open, controller, snapshot, only, forward, initialCo
   return (
     <div className="pas-overlay" onClick={onClose}>
       <section className="pas-dialog mesh-dialog anim-modal" role="dialog" aria-modal="true" aria-labelledby="mesh-title" onClick={(e) => e.stopPropagation()}>
-        <header className="pas-dialog-head"><div className="pas-icon-title"><Network size={21} /><div><h2 id="mesh-title">شبکهٔ مش</h2><p>ارتباط محلی بدون اینترنت</p></div></div><button type="button" className="pas-icon" onClick={onClose} aria-label="بستن شبکه مش"><X size={20} /></button></header>
+        <header className="pas-dialog-head"><div className="pas-icon-title"><Network size={21} /><div><h2 id="mesh-title">شبکهٔ مش</h2><p>ارتباط مستقیم محلی یا اینترنتی</p></div></div><button type="button" className="pas-icon" onClick={onClose} aria-label="بستن شبکه مش"><X size={20} /></button></header>
         <div className="pas-dialog-body mesh-body">
-          <div className="mesh-state"><div className="mesh-orbit"><Radio size={21} /></div><div><strong>{connected.length ? `${toFaDigits(connected.length)} دستگاه متصل` : snapshot.pending ? 'در انتظار تکمیل اتصال' : 'برای اتصال محلی آماده است'}</strong><p>هر دو دستگاه به یک وای‌فای یا هات‌اسپات وصل باشند.</p></div><span className={connected.length ? 'pas-live-dot is-live' : 'pas-live-dot'} /></div>
+          <div className="mesh-state"><div className="mesh-orbit"><Radio size={21} /></div><div><strong>{connected.length ? `${toFaDigits(connected.length)} دستگاه متصل` : snapshot.pending ? 'در انتظار تکمیل اتصال' : 'برای اتصال محلی آماده است'}</strong><p>برای اتصال محلی هر دو دستگاه روی یک وای‌فای باشند؛ اتصال از راه دور به اینترنت نیاز دارد و در بعضی شبکه‌ها ممکن است به TURN نیاز باشد.</p></div><span className={connected.length ? 'pas-live-dot is-live' : 'pas-live-dot'} /></div>
           <div className="mesh-steps">
             <div><span>۱</span><p>روی دستگاه اول «ساخت کد اتصال» را بزنید.</p></div>
             <div><span>۲</span><p>کد را روی دستگاه دوم وارد کنید و کد پاسخ را بگیرید.</p></div>
@@ -116,7 +116,7 @@ export function MeshPanel({ open, controller, snapshot, only, forward, initialCo
             </div>)}
           </div>}
           <label className="mesh-toggle"><span><strong>فقط شبکهٔ محلی</strong><small>رله‌های اینترنتی خاموش می‌شوند.</small></span><input type="checkbox" checked={only} onChange={(e) => onOnly(e.currentTarget.checked)} /></label>
-          <label className="mesh-toggle"><span><strong>کمک به رساندن پیام‌ها</strong><small>بسته‌های مش را حداکثر ۴۸ ساعت نگه می‌دارد و در اتصال بعدی منتقل می‌کند.</small></span><input type="checkbox" checked={forward} onChange={(e) => onForward(e.currentTarget.checked)} /></label>
+          <label className="mesh-toggle"><span><strong>کمک به رساندن پیام‌ها</strong><small>ذخیرهٔ محلی پیام‌ها تا ۴۸ ساعت؛ صندوق ابری رمزگذاری‌شده تا ۷ روز نگه می‌دارد. پس از انقضا حذف می‌شوند.</small></span><input type="checkbox" checked={forward} onChange={(e) => onForward(e.currentTarget.checked)} /></label>
         </div>
       </section>
     </div>

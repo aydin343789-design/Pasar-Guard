@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
 import { Film, Globe2, MessageCircle, Network, Radio, Settings, Users } from 'lucide-react';
 import {
   createChannelKeyPair,
@@ -47,6 +48,7 @@ import {
   cloudListChannelMessages,
   cloudListReels,
   resolveCloud,
+  cloudTurnIceServers,
 } from './core/cloud';
 import { claimNotificationEvent, requestNotificationPermission, setAppBadge, showSystemNotification } from './core/notifications';
 import { PasargadAgent } from './core/pasargadAgent';
@@ -563,6 +565,30 @@ export function App() {
     return () => window.removeEventListener('pagehide', flush);
   }, [locked]);
 
+  // Private-chat history is ephemeral: once a direct chat is read and left,
+  // remove its local messages and any now-unreferenced large attachments.
+  const purgeReadPrivateChat = (chatId: string | null) => {
+    if (!chatId) return;
+    const current = stateRef.current;
+    const chat = current?.chats.find((item) => item.id === chatId);
+    if (!current || chat?.kind !== 'direct' || (chat.unreadCount || 0) > 0) return;
+    const oldMessages = current.messages[chatId] || [];
+    if (!oldMessages.length) return;
+    // Never discard an outgoing item that is still waiting for delivery.
+    const pending = oldMessages.filter((message) => message.outgoing
+      && (message.status === 'queued' || message.status === 'relayed'));
+    const removed = oldMessages.filter((message) => !pending.some((item) => item.id === message.id));
+    const next = { ...current, messages: { ...current.messages, [chatId]: pending } };
+    stateRef.current = next;
+    setState(next);
+    const orphaned = orphanedAssetIds(removed, next);
+    const space = current.identity?.id;
+    if (space && orphaned.length) {
+      const storage = new MeshStorage(space);
+      void Promise.all(orphaned.map((id) => storage.delete(id))).catch(() => {});
+    }
+  };
+
   // Android/browser back always closes the topmost UI layer first. The current
   // history entry is turned into a root sentinel and a fresh active entry is
   // pushed, so even the root screen can never navigate back out of the app.
@@ -604,6 +630,7 @@ export function App() {
       setMobileShowChat(false);
       nextSection = 'chats';
     } else if (current.mobileShowChat) {
+      purgeReadPrivateChat(activeChatIdRef.current);
       setMobileShowChat(false);
       setInfoOpen(false);
     } else {
@@ -1086,6 +1113,12 @@ export function App() {
       space: meshIdentityId,
       identity: () => stateRef.current?.identity?.id === meshIdentityId ? stateRef.current.identity : null,
       shouldForward: () => stateRef.current?.settings.meshForward !== false,
+      getIceServers: async () => {
+        const current = stateRef.current;
+        if (!current?.identity || current.identity.id !== meshIdentityId) return [];
+        const cloud = resolveCloud(current.settings || { cloudUrl: '', vapidKey: '' });
+        return cloudTurnIceServers(cloud.url, current.identity);
+      },
       onStatus: setMeshStatus,
       onItem: async (item) => {
         const current = stateRef.current;
@@ -1291,10 +1324,21 @@ export function App() {
     });
   }, [notify]);
 
-  // Android back button: one step back; at the root the app goes to background (not closed).
-  useEffect(() => onNative('backButton', () => {
-    if (!handleBack()) void nativeBridge()?.moveToBackground();
-  }), [handleBack]);
+  // Use Capacitor's maintained Android back-button event. The previous custom
+  // bridge is not bundled as a native Android plugin in this repository, so
+  // listening only through onNative silently missed the hardware Back event.
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let active = true;
+    let removeListener: (() => void) | undefined;
+    void CapacitorApp.addListener('backButton', () => {
+      if (!handleBack()) void CapacitorApp.minimizeApp();
+    }).then((listener) => {
+      if (active) removeListener = () => { void listener.remove(); };
+      else void listener.remove();
+    }).catch(() => {});
+    return () => { active = false; removeListener?.(); };
+  }, [handleBack]);
   useEffect(() => onNative('appState', ({ active }) => {
     appHiddenRef.current = !active;
     if (active) { botPollRef.current(); void drainInbox(false); }
@@ -1620,7 +1664,12 @@ export function App() {
 
   const unlock = (code: string) => {
     const loaded = loadVault(code);
-    if (!loaded) return false;
+    // The owner explicitly requested a destructive lock policy: any failed
+    // unlock attempt wipes this installation's Pasargad-local data.
+    if (!loaded) {
+      wipeAll();
+      return false;
+    }
     passcodeRef.current = code;
     const migrated = upgradeStateIfNeeded(loaded);
     seenIdsRef.current = new Set(migrated.seenEnvelopeIds);
@@ -1636,6 +1685,9 @@ export function App() {
     meshRef.current?.close();
     if (space) void new MeshStorage(space).clear().catch(() => {});
     void clearVaultMedia().catch(() => {});
+    // This WebView origin is dedicated to Pasargad; clear its cached contacts,
+    // channel snapshots, bot offsets, app preferences and other local metadata.
+    try { localStorage.clear(); sessionStorage.clear(); } catch { /* storage may be restricted */ }
     wipeVaultCompletely();
     passcodeRef.current = undefined;
     seenIdsRef.current = new Set();
@@ -1647,6 +1699,9 @@ export function App() {
   };
 
   const selectChat = (chatId: string) => {
+    if (activeChatIdRef.current && activeChatIdRef.current !== chatId) {
+      purgeReadPrivateChat(activeChatIdRef.current);
+    }
     setSection('chats');
     setActiveChatId(chatId);
     setMobileShowChat(true);
@@ -2722,6 +2777,7 @@ export function App() {
   };
 
   const openBotChat = (platform: BotPlatform) => {
+    if (activeChatIdRef.current) purgeReadPrivateChat(activeChatIdRef.current);
     setSettingsOpen(false);
     setSection('chats');
     setActiveChatId(botChatId(platform));
@@ -2751,6 +2807,7 @@ export function App() {
   };
 
   const navigate = (target: 'chats' | 'cyrus' | 'connect' | 'routes') => {
+    if (target !== 'chats' && mobileShowChat) purgeReadPrivateChat(activeChatIdRef.current);
     setSection(target);
     if (target !== 'chats') setMobileShowChat(false);
     setContactsOpen(false);

@@ -114,7 +114,7 @@ let downloadsPatched = false;
 
 /** Android WebView ignores <a download>; save blob:/data: downloads into Downloads/Pasargad instead. */
 export function enableNativeDownloads() {
-  const bridge = nativeBridge();
+  const bridge = nativeFilesBridge();
   if (!bridge || downloadsPatched) return;
   downloadsPatched = true;
   const save = (href: string, name: string) => {
@@ -136,4 +136,15 @@ export function enableNativeDownloads() {
       save(link.href, link.download);
     }
   }, true);
+}
+
+
+export interface PasargadFilesApi {
+  saveFile(options: { fileName: string; mimeType: string; base64: string; open?: boolean }): Promise<NativeSavedFile>;
+  downloadFile(options: { id: string; requests: NativeDownloadSource[]; fileName: string; mimeType?: string }): Promise<NativeSavedFile>;
+  openFile(options: { uri: string; mimeType?: string }): Promise<void>;
+}
+const filesPlugin = registerPlugin<PasargadFilesApi>('PasargadFiles');
+export function nativeFilesBridge(): PasargadFilesApi | null {
+  return isNativeApp() && Capacitor.isPluginAvailable('PasargadFiles') ? filesPlugin : null;
 }

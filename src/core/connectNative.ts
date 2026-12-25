@@ -79,7 +79,7 @@ function raceRoutes(username: string, cloudUrl: string): Promise<PublicMirrorRes
     let pending = 0;
     let done = false;
     let timer: number | undefined;
-    let lastError: unknown = new Error('all_routes_failed');
+    const failures: string[] = [];
     const start = () => {
       window.clearTimeout(timer);
       if (done || next >= attempts.length) return;
@@ -97,12 +97,12 @@ function raceRoutes(username: string, cloudUrl: string): Promise<PublicMirrorRes
         },
         (error) => {
           pending -= 1;
-          lastError = error;
+          failures.push(`${attempt.id}: ${String((error as Error)?.message || error).slice(0, 140)}`);
           if (done) return;
           if (next < attempts.length) start();
           else if (!pending) {
             done = true;
-            reject(lastError);
+            reject(new Error(failures.join(' | ') || 'all_routes_failed'));
           }
         },
       );
@@ -178,8 +178,9 @@ export async function nativeConnectRefresh(cloudUrl: string, channelId: string) 
 
 export async function nativeConnectAdd(cloudUrl: string, rawUsername: string): Promise<ConnectChannel> {
   const username = normalizeUsername(rawUsername);
-  const data = await raceRoutes(username, cloudUrl).catch(() => {
-    throw new Error('دریافت کانال از مسیرهای بدون فیلتر ممکن نشد. اتصال اینترنت را بررسی کنید.');
+  const data = await raceRoutes(username, cloudUrl).catch((error) => {
+    const detail = String((error as Error)?.message || error || 'خطای نامشخص');
+    throw new Error(`دریافت کانال ناموفق بود. جزئیات مسیرها: ${detail}`);
   });
   const channel = channelFrom(username, data, cloudUrl);
   saveChannel(channel);
@@ -222,8 +223,12 @@ export async function nativeConnectSnapshot(cloudUrl: string): Promise<ConnectSn
           subscribers: refreshed.subscribers ?? channel.subscribers,
           route: refreshed.route || channel.route,
         };
-      } catch {
-        // Keep the saved messages of this channel (no posts entry = unchanged).
+      } catch (error) {
+        // Preserve previously saved messages, but expose the actual refresh failure.
+        const detail = String((error as Error)?.message || error || 'خطای نامشخص').slice(0, 500);
+        const failed = { ...channel, status: 'error' as const, lastError: detail };
+        channels[position] = failed;
+        saveChannel(failed);
       }
     }
   };

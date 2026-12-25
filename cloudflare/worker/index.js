@@ -868,6 +868,118 @@ async function handleAiChat(request) {
   return new Response(await response.text(), { status: response.status, headers: { 'Content-Type': 'application/json', ...CORS } });
 }
 
+/** Paasta is called only from the Worker; its API key is never sent to the APK. */
+async function handlePaastaAiChat(request, env) {
+  const key = String(env.PAASTA_API_KEY || '').trim();
+  if (!key) return json({ error: { message: 'paasta_not_configured' } }, 503);
+  const clientIp = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const minute = Math.floor(Date.now() / 60000);
+  const rateKey = `paasta_ai_rate:${clientIp}:${minute}`;
+  const used = Number(await env.PUSH.get(rateKey).catch(() => '0')) || 0;
+  if (used >= 10) return json({ error: { message: 'rate_limited' } }, 429);
+  await env.PUSH.put(rateKey, String(used + 1), { expirationTtl: 120 }).catch(() => {});
+  const raw = await request.text();
+  if (raw.length > 512000) return json({ error: { message: 'too_large' } }, 413);
+  let body;
+  try { body = JSON.parse(raw); } catch { return json({ error: { message: 'bad_json' } }, 400); }
+  const allowed = new Set([
+    'paasta/deepseek-v4-flash:free',
+    'paasta/gemma-4-31b:free',
+    'paasta/qwen3.5-9b:free',
+    'paasta/qwen3.8-27b:free',
+  ]);
+  const model = String(body?.model || 'paasta/deepseek-v4-flash:free');
+  if (!allowed.has(model)) return json({ error: { message: 'model_not_allowed' } }, 400);
+  if (!Array.isArray(body?.messages) || body.messages.length > 40) return json({ error: { message: 'bad_messages' } }, 400);
+  const payload = JSON.stringify({ model, messages: body.messages, max_tokens: Math.min(2048, Math.max(64, Number(body.max_tokens) || 1200)) });
+  try {
+    const upstream = await fetch('https://console.paasta.cloud/api/ai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: payload,
+      signal: AbortSignal.timeout(60000),
+    });
+    return new Response(await upstream.text(), {
+      status: upstream.status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
+    });
+  } catch {
+    return json({ error: { message: 'paasta_unreachable' } }, 502);
+  }
+}
+
+/** Owner-only backend management assistant. It receives operational summaries, never message contents. */
+async function handleAdminAiAnalyze(request, env) {
+  const expected = String(env.PASARGAD_ADMIN_AI_TOKEN || '');
+  const supplied = String(request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  if (!expected || supplied.length !== expected.length) return json({ error: 'unauthorized' }, 401);
+  let matched = 0;
+  for (let i = 0; i < expected.length; i += 1) matched |= expected.charCodeAt(i) ^ supplied.charCodeAt(i);
+  if (matched !== 0) return json({ error: 'unauthorized' }, 401);
+  const openRouterKey = String(env.OPENROUTER_API_KEY || '').trim();
+  const groqKey = String(env.GROQ_API_KEY || '').trim();
+  if (!openRouterKey && !groqKey) return json({ error: 'admin_ai_not_configured' }, 503);
+  const body = await readJson(request);
+  const snapshot = body?.snapshot;
+  if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return json({ error: 'bad_request' }, 400);
+  const safe = {
+    capturedAt: String(snapshot.capturedAt || new Date().toISOString()).slice(0, 40),
+    relayStatus: String(snapshot.relayStatus || 'unknown').slice(0, 40),
+    activeConnections: Math.max(0, Math.min(1000000, Number(snapshot.activeConnections) || 0)),
+    queuedMessages: Math.max(0, Math.min(1000000, Number(snapshot.queuedMessages) || 0)),
+    failedMessages: Math.max(0, Math.min(1000000, Number(snapshot.failedMessages) || 0)),
+    recentErrors: Array.isArray(snapshot.recentErrors)
+      ? snapshot.recentErrors.slice(0, 12).map((value) => String(value).replace(/[\r\n\t]/g, ' ').slice(0, 240))
+      : [],
+  };
+  const messages = [
+    { role: 'system', content: 'You are Pasargad backend operations assistant. Analyze only the supplied aggregate operational metrics. Respond in Persian with: وضعیت، علت‌های محتمل، اولویت اقدام‌ها. Never request secrets or message contents. Do not claim to execute changes; provide recommendations only.' },
+    { role: 'user', content: JSON.stringify(safe) },
+  ];
+  let lastResponse = null;
+  if (openRouterKey) {
+    try {
+      const upstream = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${openRouterKey}`, 'X-Title': 'Pasargad Admin AI' },
+        body: JSON.stringify({
+          model: (() => { const candidate = String(env.PASARGAD_ADMIN_AI_MODEL || 'openrouter/free'); return candidate === 'openrouter/free' || candidate.endsWith(':free') ? candidate : 'openrouter/free'; })(),
+          max_tokens: 1200,
+          messages,
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const text = await upstream.text();
+      if (upstream.ok) return new Response(text, { status: upstream.status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS } });
+      lastResponse = { text, status: upstream.status };
+    } catch {
+      lastResponse = { text: JSON.stringify({ error: 'openrouter_unreachable' }), status: 502 };
+    }
+  }
+  if (groqKey) {
+    try {
+      const upstream = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${groqKey}` },
+        body: JSON.stringify({
+          model: String(env.PASARGAD_ADMIN_GROQ_MODEL || 'openai/gpt-oss-20b'),
+          max_completion_tokens: 1200,
+          messages,
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+      const text = await upstream.text();
+      return new Response(text, { status: upstream.status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS } });
+    } catch {
+      return json({ error: 'groq_unreachable' }, 502);
+    }
+  }
+  return new Response(lastResponse?.text || JSON.stringify({ error: 'ai_provider_unavailable' }), {
+    status: lastResponse?.status || 502,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS },
+  });
+}
+
 /** Public channel files (through the TelegramRSS service) for phones that cannot reach it directly. */
 async function handleConnectFile(url) {
   const channel = String(url.searchParams.get('channel') || '');
@@ -931,6 +1043,46 @@ async function handleBotCall(request) {
   }, 502);
 }
 
+/** Issue short-lived Cloudflare TURN credentials only to a signed-in Pasargad identity. */
+async function handleTurnCredentials(request, env) {
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) {
+    return json({ error: 'turn_not_configured' }, 503);
+  }
+  const body = await readJson(request);
+  const pub = body && await authenticate(body);
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+
+  // Avoid repeated credential minting from a single identity in a short window.
+  const rateKey = `turn_rate:${pub}`;
+  if (await env.PUSH.get(rateKey).catch(() => null)) {
+    return json({ error: 'rate_limited' }, 429);
+  }
+  await env.PUSH.put(rateKey, '1', { expirationTtl: 30 }).catch(() => {});
+
+  try {
+    const response = await fetch(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.TURN_KEY_ID)}/credentials/generate-ice-servers`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ttl: 86400 }),
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (!response.ok) return json({ error: 'turn_provider_failed' }, 502);
+    const result = await response.json();
+    if (!Array.isArray(result.iceServers) || !result.iceServers.length) {
+      return json({ error: 'turn_invalid_response' }, 502);
+    }
+    return json({ iceServers: result.iceServers, expiresIn: 86400 });
+  } catch {
+    return json({ error: 'turn_unavailable' }, 502);
+  }
+}
+
 /** Channel profile picture, preferring saved exact og:image/page photo URL, cached 24h at edge. */
 async function handleConnectAvatar(username, env) {
   const cache = caches.default;
@@ -984,6 +1136,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     try {
+      if (path === '/api/v1/turn/credentials' && request.method === 'POST') return handleTurnCredentials(request, env);
       if (path === '/api/v1/health' && request.method === 'GET') {
         return json({ ok: true, version: VERSION, push: Boolean(env.VAPID_PRIVATE && env.VAPID_PUBLIC) });
       }
@@ -998,6 +1151,8 @@ export default {
       if (path === '/api/v1/bot/upload' && request.method === 'POST') return handleBotUpload(request);
       if (path === '/api/v1/bot/file' && request.method === 'POST') return handleBotFile(request);
       if (path === '/api/v1/ai/chat' && request.method === 'POST') return handleAiChat(request);
+      if (path === '/api/v1/ai/paasta' && request.method === 'POST') return handlePaastaAiChat(request, env);
+      if (path === '/api/v1/admin/ai/analyze' && request.method === 'POST') return handleAdminAiAnalyze(request, env);
       const avatarRoute = /^\/api\/v1\/connect\/avatar\/([A-Za-z0-9_]{4,64})$/.exec(path);
       if (avatarRoute && request.method === 'GET') return handleConnectAvatar(avatarRoute[1], env);
       if (path === '/api/v1/connect/media' && (request.method === 'GET' || request.method === 'HEAD')) return handleConnectMedia(request, url);

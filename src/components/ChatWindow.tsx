@@ -549,13 +549,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      handleSubmit();
-    }
-  };
-
   const scrollToMessage = (id: string) => {
     const node = msgNodesRef.current[id];
     if (!node) return;
@@ -930,6 +923,12 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                         : 'justify-end'
                   }`}
                   onContextMenu={(e) => {
+                    const selection = window.getSelection();
+                    const selectedText = selection?.toString().trim();
+                    const anchor = selection?.anchorNode;
+                    // Keep the native text-selection/copy menu available for selected
+                    // portions of long Telegram links and configuration messages.
+                    if (selectedText && anchor && e.currentTarget.contains(anchor)) return;
                     e.preventDefault();
                     e.stopPropagation();
                     setActiveActionMsgId(actionsVisible ? null : msg.id);
@@ -1268,8 +1267,15 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                             <button
                               type="button"
                               onClick={() => {
-                                navigator.clipboard?.writeText(msg.text);
-                                onNotify('متن پیام کپی شد.');
+                                const selection = window.getSelection();
+                                const selectedText = selection?.toString().trim();
+                                const messageNode = msgNodesRef.current[msg.id];
+                                const anchor = selection?.anchorNode;
+                                const textToCopy = selectedText && anchor && messageNode?.contains(anchor)
+                                  ? selectedText
+                                  : msg.text;
+                                void navigator.clipboard?.writeText(textToCopy);
+                                onNotify(selectedText ? 'بخش انتخاب‌شده کپی شد.' : 'متن پیام کپی شد.');
                                 setActiveActionMsgId(null);
                               }}
                               className="px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--tg-bg-hover)] cursor-pointer"
@@ -1623,7 +1629,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                         e.target.style.height = 'auto';
                         e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`;
                       }}
-                      onKeyDown={handleKeyDown}
                       placeholder={
                         chat.kind === 'channel'
                           ? isOpenPublicChannel
