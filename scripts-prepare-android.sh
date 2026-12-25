@@ -40,10 +40,10 @@ p.parent.mkdir(parents=True, exist_ok=True)
 if p.exists():
     s=p.read_text()
 else:
-    s='<?xml version="1.0" encoding="utf-8"?>\\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\\n</paths>\\n'
+    s='<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n</paths>\n'
 entry='<external-files-path name="pasargad_downloads" path="Download/" />'
 if entry not in s:
-    s=s.replace('</paths>', f'    {entry}\\n</paths>')
+    s=s.replace('</paths>', f'    {entry}\n</paths>')
 p.write_text(s)
 PY
 
