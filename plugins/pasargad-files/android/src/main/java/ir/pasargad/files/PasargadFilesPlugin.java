@@ -54,7 +54,9 @@ public class PasargadFilesPlugin extends Plugin {
             File pendingFile = null;
             try {
                 JSONObject request = requests.getJSONObject(i);
-                connection = (HttpURLConnection) new URL(request.getString("url")).openConnection();
+                URL sourceUrl = new URL(request.getString("url"));
+                if (!"https".equalsIgnoreCase(sourceUrl.getProtocol())) throw new Exception("https_required");
+                connection = (HttpURLConnection) sourceUrl.openConnection();
                 connection.setConnectTimeout(20000);
                 connection.setReadTimeout(120000);
                 connection.setInstanceFollowRedirects(true);
