@@ -27,7 +27,8 @@
     "react": "19.2.6",
     "react-dom": "19.2.6",
     "tailwind-merge": "^3.7.3",
-    "@capacitor/app": "^7.0.1"
+    "@capacitor/app": "^7.0.1",
+    "pasargad-files": "file:plugins/pasargad-files"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.6.11",
