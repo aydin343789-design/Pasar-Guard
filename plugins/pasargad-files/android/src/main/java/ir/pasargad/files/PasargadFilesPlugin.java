@@ -159,7 +159,7 @@ public class PasargadFilesPlugin extends Plugin {
             outputUri = uri;
             path = "Download/Pasargad/" + name;
         } else {
-            outputUri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".pasargad.files", file);
+            outputUri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
             path = file.getAbsolutePath();
         }
         JSObject result = new JSObject();
