@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
 import { Film, Globe2, MessageCircle, Network, Radio, Settings, Users } from 'lucide-react';
 import {
   createChannelKeyPair,
@@ -1291,10 +1292,21 @@ export function App() {
     });
   }, [notify]);
 
-  // Android back button: one step back; at the root the app goes to background (not closed).
-  useEffect(() => onNative('backButton', () => {
-    if (!handleBack()) void nativeBridge()?.moveToBackground();
-  }), [handleBack]);
+  // Use Capacitor's maintained Android back-button event. The previous custom
+  // bridge is not bundled as a native Android plugin in this repository, so
+  // listening only through onNative silently missed the hardware Back event.
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let active = true;
+    let removeListener: (() => void) | undefined;
+    void CapacitorApp.addListener('backButton', () => {
+      if (!handleBack()) void CapacitorApp.minimizeApp();
+    }).then((listener) => {
+      if (active) removeListener = () => { void listener.remove(); };
+      else void listener.remove();
+    }).catch(() => {});
+    return () => { active = false; removeListener?.(); };
+  }, [handleBack]);
   useEffect(() => onNative('appState', ({ active }) => {
     appHiddenRef.current = !active;
     if (active) { botPollRef.current(); void drainInbox(false); }
