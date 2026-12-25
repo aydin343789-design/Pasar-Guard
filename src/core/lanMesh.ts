@@ -96,8 +96,8 @@ async function gather(rtc: RTCPeerConnection) {
     });
   }
   const sdp = rtc.localDescription?.sdp;
-  if (!sdp || !/\ba=candidate:.*\btyp host\b/m.test(sdp)) {
-    throw new Error('این مرورگر مسیر محلی پیدا نکرد. اتصال به وای‌فای و اجازهٔ شبکهٔ محلی را بررسی کنید.');
+  if (!sdp || !/\ba=candidate:.*\btyp (?:host|srflx|relay)\b/m.test(sdp)) {
+    throw new Error('مسیر شبکه پیدا نشد. اینترنت یا شبکهٔ محلی را بررسی کنید؛ برای بعضی مودم‌ها و اپراتورها سرور TURN لازم است.');
   }
   return sdp;
 }
