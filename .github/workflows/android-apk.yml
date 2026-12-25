@@ -112,5 +112,6 @@ jobs:
         with:
           tag_name: pasargad-${{ github.run_number }}
           name: Pasargad Android Release ${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
           generate_release_notes: true
           files: android/app/build/outputs/apk/debug/pasargad-release.apk
