@@ -139,6 +139,7 @@ export class LanMesh {
       shouldForward: () => boolean;
       onItem: (item: MeshItem) => void | Promise<void>;
       onStatus: (value: MeshSnapshot) => void;
+      getIceServers?: () => Promise<RTCIceServer[]>;
     }
   ) {
     this.storage = new MeshStorage(options.space);
@@ -173,14 +174,16 @@ export class LanMesh {
     this.emit();
   }
 
-  private link(id: string, expiresAt: number) {
+  private async link(id: string, expiresAt: number) {
     if (!this.options.identity()) throw new Error('ابتدا وارد پاسارگاد شوید.');
     if (typeof RTCPeerConnection === 'undefined') throw new Error('این مرورگر از اتصال مستقیم محلی پشتیبانی نمی‌کند.');
     if (this.links.size >= MAX_PEERS) throw new Error('حداکثر ۸ اتصال هم‌زمان ممکن است.');
+    // Prefer short-lived authenticated Cloudflare TURN credentials when configured.
+    // If the Worker has no TURN key yet, retain free STUN-only connectivity.
+    let iceServers: RTCIceServer[] = [];
+    try { iceServers = await this.options.getIceServers?.() || []; } catch { /* use STUN fallback */ }
     const rtc = new RTCPeerConnection({
-      // STUN enables ICE address discovery across many remote networks.
-      // A TURN relay is still required for symmetric NAT / restrictive firewalls.
-      iceServers: [
+      iceServers: iceServers.length ? iceServers : [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
       ],
@@ -208,7 +211,7 @@ export class LanMesh {
   }
 
   async offer() {
-    const link = this.link(bytesToHex(randomBytes(12)), Date.now() + CODE_TTL);
+    const link = await this.link(bytesToHex(randomBytes(12)), Date.now() + CODE_TTL);
     try {
       this.attach(link, link.rtc.createDataChannel(LABEL, { ordered: true }));
       await link.rtc.setLocalDescription(await link.rtc.createOffer());
@@ -232,7 +235,7 @@ export class LanMesh {
       return { type: 'connecting' };
     }
     if (this.links.has(code.id)) throw new Error('این دعوت قبلاً ثبت شده است.');
-    const link = this.link(code.id, code.expiresAt);
+    const link = await this.link(code.id, code.expiresAt);
     link.card = card;
     link.state = 'connecting';
     try {
