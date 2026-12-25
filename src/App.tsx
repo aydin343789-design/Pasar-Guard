@@ -1657,7 +1657,12 @@ export function App() {
 
   const unlock = (code: string) => {
     const loaded = loadVault(code);
-    if (!loaded) return false;
+    // The owner explicitly requested a destructive lock policy: any failed
+    // unlock attempt wipes this installation's Pasargad-local data.
+    if (!loaded) {
+      wipeAll();
+      return false;
+    }
     passcodeRef.current = code;
     const migrated = upgradeStateIfNeeded(loaded);
     seenIdsRef.current = new Set(migrated.seenEnvelopeIds);
@@ -1673,6 +1678,9 @@ export function App() {
     meshRef.current?.close();
     if (space) void new MeshStorage(space).clear().catch(() => {});
     void clearVaultMedia().catch(() => {});
+    // This WebView origin is dedicated to Pasargad; clear its cached contacts,
+    // channel snapshots, bot offsets, app preferences and other local metadata.
+    try { localStorage.clear(); sessionStorage.clear(); } catch { /* storage may be restricted */ }
     wipeVaultCompletely();
     passcodeRef.current = undefined;
     seenIdsRef.current = new Set();
