@@ -177,7 +177,14 @@ export class LanMesh {
     if (!this.options.identity()) throw new Error('ابتدا وارد پاسارگاد شوید.');
     if (typeof RTCPeerConnection === 'undefined') throw new Error('این مرورگر از اتصال مستقیم محلی پشتیبانی نمی‌کند.');
     if (this.links.size >= MAX_PEERS) throw new Error('حداکثر ۸ اتصال هم‌زمان ممکن است.');
-    const rtc = new RTCPeerConnection({ iceServers: [] });
+    const rtc = new RTCPeerConnection({
+      // STUN enables ICE address discovery across many remote networks.
+      // A TURN relay is still required for symmetric NAT / restrictive firewalls.
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+      ],
+    });
     const link: Link = { id, rtc, expiresAt, state: 'pairing', queue: new Set(), requested: new Map(), sending: false };
     this.links.set(id, link);
     rtc.onconnectionstatechange = () => {
