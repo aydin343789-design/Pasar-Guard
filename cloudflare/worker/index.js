@@ -1043,6 +1043,46 @@ async function handleBotCall(request) {
   }, 502);
 }
 
+/** Issue short-lived Cloudflare TURN credentials only to a signed-in Pasargad identity. */
+async function handleTurnCredentials(request, env) {
+  if (!env.TURN_KEY_ID || !env.TURN_KEY_API_TOKEN) {
+    return json({ error: 'turn_not_configured' }, 503);
+  }
+  const body = await readJson(request);
+  const pub = body && await authenticate(body);
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+
+  // Avoid repeated credential minting from a single identity in a short window.
+  const rateKey = `turn_rate:${pub}`;
+  if (await env.PUSH.get(rateKey).catch(() => null)) {
+    return json({ error: 'rate_limited' }, 429);
+  }
+  await env.PUSH.put(rateKey, '1', { expirationTtl: 30 }).catch(() => {});
+
+  try {
+    const response = await fetch(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(env.TURN_KEY_ID)}/credentials/generate-ice-servers`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ ttl: 86400 }),
+        signal: AbortSignal.timeout(10000),
+      },
+    );
+    if (!response.ok) return json({ error: 'turn_provider_failed' }, 502);
+    const result = await response.json();
+    if (!Array.isArray(result.iceServers) || !result.iceServers.length) {
+      return json({ error: 'turn_invalid_response' }, 502);
+    }
+    return json({ iceServers: result.iceServers, expiresIn: 86400 });
+  } catch {
+    return json({ error: 'turn_unavailable' }, 502);
+  }
+}
+
 /** Channel profile picture, preferring saved exact og:image/page photo URL, cached 24h at edge. */
 async function handleConnectAvatar(username, env) {
   const cache = caches.default;
@@ -1096,6 +1136,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     try {
+      if (path === '/api/v1/turn/credentials' && request.method === 'POST') return handleTurnCredentials(request, env);
       if (path === '/api/v1/health' && request.method === 'GET') {
         return json({ ok: true, version: VERSION, push: Boolean(env.VAPID_PRIVATE && env.VAPID_PUBLIC) });
       }
