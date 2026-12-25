@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import { resolveBotDownload } from './botMedia';
 import { resolveCloud } from './cloud';
-import { nativeBridge, onNative, smartFetch, type NativeDownloadSource } from './native';
+import { nativeBridge, nativeFilesBridge, onNative, smartFetch, type NativeDownloadSource } from './native';
 import type { AppSettings, MediaAttachment } from './types';
 
 export interface DownloadState {
@@ -121,7 +121,7 @@ function anchorDownload(href: string, name: string) {
 }
 
 async function download(media: MediaAttachment, key: string): Promise<Omit<DownloadState, 'status'>> {
-  const bridge = nativeBridge();
+  const bridge = nativeFilesBridge();
   const settings = context?.getSettings();
   if (!settings) throw new Error('برنامه هنوز آماده نیست.');
   const name = safeFileName(media.name, media.mimeType);
@@ -170,7 +170,7 @@ export async function startDownload(media: MediaAttachment) {
   const current = states.get(key);
   if (current?.status === 'loading') return;
   if (media.transfer) { context?.saveTransfer(media); return; }
-  const bridge = nativeBridge();
+  const bridge = nativeFilesBridge();
   if (current?.status === 'done' && current.uri && bridge) {
     await bridge.openFile({ uri: current.uri, mimeType: current.mimeType || media.mimeType })
       .catch(() => context?.notify(`برنامه‌ای برای باز کردن این فایل نیست. فایل در ${current.path || 'Download/Pasargad'} است.`));
