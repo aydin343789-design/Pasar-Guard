@@ -564,6 +564,30 @@ export function App() {
     return () => window.removeEventListener('pagehide', flush);
   }, [locked]);
 
+  // Private-chat history is ephemeral: once a direct chat is read and left,
+  // remove its local messages and any now-unreferenced large attachments.
+  const purgeReadPrivateChat = (chatId: string | null) => {
+    if (!chatId) return;
+    const current = stateRef.current;
+    const chat = current?.chats.find((item) => item.id === chatId);
+    if (!current || chat?.kind !== 'direct' || (chat.unreadCount || 0) > 0) return;
+    const oldMessages = current.messages[chatId] || [];
+    if (!oldMessages.length) return;
+    // Never discard an outgoing item that is still waiting for delivery.
+    const pending = oldMessages.filter((message) => message.outgoing
+      && (message.status === 'queued' || message.status === 'relayed'));
+    const removed = oldMessages.filter((message) => !pending.some((item) => item.id === message.id));
+    const next = { ...current, messages: { ...current.messages, [chatId]: pending } };
+    stateRef.current = next;
+    setState(next);
+    const orphaned = orphanedAssetIds(removed, next);
+    const space = current.identity?.id;
+    if (space && orphaned.length) {
+      const storage = new MeshStorage(space);
+      void Promise.all(orphaned.map((id) => storage.delete(id))).catch(() => {});
+    }
+  };
+
   // Android/browser back always closes the topmost UI layer first. The current
   // history entry is turned into a root sentinel and a fresh active entry is
   // pushed, so even the root screen can never navigate back out of the app.
@@ -605,6 +629,7 @@ export function App() {
       setMobileShowChat(false);
       nextSection = 'chats';
     } else if (current.mobileShowChat) {
+      purgeReadPrivateChat(activeChatIdRef.current);
       setMobileShowChat(false);
       setInfoOpen(false);
     } else {
@@ -1659,6 +1684,9 @@ export function App() {
   };
 
   const selectChat = (chatId: string) => {
+    if (activeChatIdRef.current && activeChatIdRef.current !== chatId) {
+      purgeReadPrivateChat(activeChatIdRef.current);
+    }
     setSection('chats');
     setActiveChatId(chatId);
     setMobileShowChat(true);
@@ -2734,6 +2762,7 @@ export function App() {
   };
 
   const openBotChat = (platform: BotPlatform) => {
+    if (activeChatIdRef.current) purgeReadPrivateChat(activeChatIdRef.current);
     setSettingsOpen(false);
     setSection('chats');
     setActiveChatId(botChatId(platform));
@@ -2763,6 +2792,7 @@ export function App() {
   };
 
   const navigate = (target: 'chats' | 'cyrus' | 'connect' | 'routes') => {
+    if (target !== 'chats' && mobileShowChat) purgeReadPrivateChat(activeChatIdRef.current);
     setSection(target);
     if (target !== 'chats') setMobileShowChat(false);
     setContactsOpen(false);
