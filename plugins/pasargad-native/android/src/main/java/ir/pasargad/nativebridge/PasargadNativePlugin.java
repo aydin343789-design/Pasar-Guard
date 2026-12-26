@@ -116,7 +116,7 @@ public class PasargadNativePlugin extends Plugin {
 
     @PluginMethod
     public void showNotification(PluginCall call) {
-        if (!permissionResult().getBool("granted", false)) {
+        if (!Boolean.TRUE.equals(permissionResult().getBool("granted"))) {
             JSObject result = new JSObject(); result.put("shown", false); call.resolve(result); return;
         }
         String title = call.getString("title", "پاسارگاد");
