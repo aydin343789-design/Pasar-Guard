@@ -3,9 +3,10 @@ name: Build and Release Signed Pasargad APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master, feat/telegram-resilient-transport]
+    branches: [main, master, feat/telegram-resilient-transport, fix/android-native-notifications]
     paths:
       - 'src/**'
+      - 'tests/**'
       - 'public/**'
       - 'index.html'
       - 'package.json'
@@ -19,7 +20,6 @@ on:
 permissions:
   contents: write
 
-# Every release rebuild includes the latest client fixes and update notice.
 env:
   CI: true
 
@@ -29,48 +29,39 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-
       - name: Install dependencies
         run: npm install
-
       - name: Type check
         run: npx tsc --noEmit
-
+      - name: Native notification contract test
+        run: npm run test:native-notifications
       - name: Build web app
         env:
           VITE_RELEASE_NUMBER: ${{ github.run_number }}
         run: npx vite build
-
       - name: Generate Android project
         run: npx cap add android
-
       - name: Sync Capacitor assets
         run: npx cap sync android
-
       - name: Apply Pasargad Android icon and permissions
         run: bash scripts-prepare-android.sh
-
       - name: Build debug APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug
-
       - name: Sign APK with supplied release keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -89,16 +80,9 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
           chmod 600 "$KEYSTORE_PATH"
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$APKSIGNER" sign \
-            --ks "$KEYSTORE_PATH" \
-            --ks-key-alias "$ANDROID_KEY_ALIAS" \
-            --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
-            --key-pass env:ANDROID_KEY_PASSWORD \
-            --out android/app/build/outputs/apk/debug/pasargad-release.apk \
-            android/app/build/outputs/apk/debug/app-debug.apk
+          "$APKSIGNER" sign --ks "$KEYSTORE_PATH" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out android/app/build/outputs/apk/debug/pasargad-release.apk android/app/build/outputs/apk/debug/app-debug.apk
           "$APKSIGNER" verify --verbose android/app/build/outputs/apk/debug/pasargad-release.apk
           rm -f "$KEYSTORE_PATH"
-
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -106,9 +90,7 @@ jobs:
           path: android/app/build/outputs/apk/debug/pasargad-release.apk
           if-no-files-found: error
           retention-days: 30
-
       - name: Publish GitHub Release
-        # Keep the signed APK artifact usable even when repository-level token policy blocks Releases.
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
