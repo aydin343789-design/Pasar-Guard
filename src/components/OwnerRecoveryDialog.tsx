@@ -25,6 +25,7 @@ export function OwnerRecoveryDialog({
 }) {
   const [busy, setBusy] = React.useState(false);
   const [message, setMessage] = React.useState('');
+  const [messageTone, setMessageTone] = React.useState<'success' | 'error' | 'info'>('info');
   const [recoveryCode, setRecoveryCode] = React.useState('');
   const [inputCode, setInputCode] = React.useState('');
   const [copied, setCopied] = React.useState(false);
@@ -34,6 +35,7 @@ export function OwnerRecoveryDialog({
     if (!open) {
       setBusy(false);
       setMessage('');
+      setMessageTone('info');
       setRecoveryCode('');
       setInputCode('');
       setCopied(false);
@@ -45,6 +47,7 @@ export function OwnerRecoveryDialog({
   const createBackup = async () => {
     if (!identity || !owner || busy) return;
     setBusy(true);
+    setMessageTone('info');
     setMessage('در حال رمزنگاری و ذخیرهٔ پشتیبان…');
     try {
       const code = createOwnerRecoveryCode();
@@ -52,8 +55,10 @@ export function OwnerRecoveryDialog({
       const stored = await cloudSaveOwnerRecovery(cloudUrl, identity, ownerRecoveryLookup(code), bundle);
       if (!stored) throw new Error('ذخیره در رلهٔ ابری انجام نشد. اتصال اینترنت و Worker را بررسی کنید.');
       setRecoveryCode(code);
-      setMessage('پشتیبان رمزنگاری‌شده ذخیره شد. کد زیر را خارج از گوشی نگه دارید.');
+      setMessageTone('success');
+      setMessage('ثبت پشتیبان موفق بود؛ کد بازیابی ساخته و روی رله ذخیره شد. کد را خارج از گوشی نگه دارید.');
     } catch (error) {
+      setMessageTone('error');
       setMessage(error instanceof Error ? error.message : 'ساخت پشتیبان انجام نشد.');
     } finally {
       setBusy(false);
@@ -64,16 +69,19 @@ export function OwnerRecoveryDialog({
     if (busy) return;
     if (identity && !window.confirm('هویت فعلی و داده‌های محلی این نصب با هویت اصلی مالک جایگزین می‌شود. گفتگوها و اطلاعات محلی این نصب حفظ نخواهند شد. ادامه می‌دهید؟')) return;
     setBusy(true);
+    setMessageTone('info');
     setMessage('در حال دریافت پشتیبان رمزنگاری‌شده…');
     try {
       const code = inputCode.trim().replace(/\s+/g, '');
       const bundle = await cloudLoadOwnerRecovery(cloudUrl, ownerRecoveryLookup(code));
       if (!bundle) throw new Error('پشتیبان پیدا نشد. کد را بررسی کنید و اتصال اینترنت را فعال کنید.');
       const recovered = decryptOwnerIdentity(bundle, code);
-      setMessage('هویت اصلی مالک بازیابی شد.');
       onRestore(recovered);
-      onClose();
+      setInputCode('');
+      setMessageTone('success');
+      setMessage('بازیابی هویت مالک با موفقیت انجام شد. لینک اصلی مالک دوباره فعال است. این پنجره را می‌توانید ببندید.');
     } catch (error) {
+      setMessageTone('error');
       setMessage(error instanceof Error ? error.message : 'بازیابی انجام نشد؛ کد یا پشتیبان معتبر نیست.');
     } finally {
       setBusy(false);
@@ -85,6 +93,7 @@ export function OwnerRecoveryDialog({
       await navigator.clipboard.writeText(recoveryCode);
       setCopied(true);
     } catch {
+      setMessageTone('error');
       setMessage('کپی خودکار ممکن نیست؛ کد را به‌صورت دستی انتخاب و ذخیره کنید.');
     }
   };
@@ -123,8 +132,8 @@ export function OwnerRecoveryDialog({
 
         <div className="space-y-2">
           <b className="text-sm">بازیابی با کد</b>
-          <input value={inputCode} onChange={(event) => setInputCode(event.currentTarget.value)}
-            dir="ltr" autoComplete="off" spellCheck={false} placeholder="کد ۳۲ نویسه‌ای بازیابی"
+          <input value={inputCode} onChange={(event) => { setInputCode(event.currentTarget.value.replace(/\\s+/g, '')); setMessage(''); setMessageTone('info'); }}
+            dir="ltr" autoComplete="off" spellCheck={false} maxLength={32} placeholder="کد ۳۲ نویسه‌ای بازیابی"
             className="w-full rounded-xl border px-3 py-3 outline-none"
             style={{ backgroundColor: 'var(--tg-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }} />
           <button type="button" disabled={busy || inputCode.replace(/\s+/g, '').length !== 32} onClick={() => void restore()}
@@ -132,7 +141,7 @@ export function OwnerRecoveryDialog({
             style={{ borderColor: 'var(--tg-accent)', color: 'var(--tg-accent)' }}>{busy ? 'در حال بازیابی…' : 'بازیابی هویت اصلی مالک'}</button>
         </div>
 
-        {message && <p role="status" className="text-xs leading-6" style={{ color: 'var(--tg-text-secondary)' }}>{message}</p>}
+        {message && <p role="status" aria-live="polite" className="text-xs leading-6 rounded-xl px-3 py-2" style={{ color: messageTone === 'success' ? 'var(--tg-green)' : messageTone === 'error' ? 'var(--tg-danger)' : 'var(--tg-text-secondary)', backgroundColor: messageTone === 'success' ? 'var(--tg-green-soft)' : messageTone === 'error' ? 'var(--tg-danger-soft)' : 'var(--tg-search-bg)' }}>{message}</p>}
         <p className="text-[10px] leading-5" style={{ color: 'var(--tg-text-secondary)' }}>این بازیابی هویت رمزنگاری‌شده و لینک اصلی مالک را برمی‌گرداند؛ تاریخچهٔ گفتگوها و فایل‌های محلی که با حذف برنامه پاک شده‌اند از این پشتیبان بازنمی‌گردند.</p>
       </section>
     </div>
