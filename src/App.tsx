@@ -3381,7 +3381,7 @@ export function App() {
         }}
       />
 
-      <HelpContactModal mode={helpContact} onClose={() => setHelpContact(null)} />
+      <HelpContactModal mode={helpContact} onClose={() => setHelpContact(null)} identity={identity} cloudUrl={resolveCloud(state.settings).url} onRestoreIdentity={completeOnboarding} />
 
       <SettingsModal
         open={settingsOpen}
