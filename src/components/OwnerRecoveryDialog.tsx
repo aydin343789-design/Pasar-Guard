@@ -62,7 +62,7 @@ export function OwnerRecoveryDialog({
 
   const restore = async () => {
     if (busy) return;
-    if (identity && !owner && !window.confirm('هویت فعلی و داده‌های محلی این نصب با هویت اصلی مالک جایگزین می‌شود. گفتگوها و اطلاعات محلی این نصب حفظ نخواهند شد. ادامه می‌دهید؟')) return;
+    if (identity && !window.confirm('هویت فعلی و داده‌های محلی این نصب با هویت اصلی مالک جایگزین می‌شود. گفتگوها و اطلاعات محلی این نصب حفظ نخواهند شد. ادامه می‌دهید؟')) return;
     setBusy(true);
     setMessage('در حال دریافت پشتیبان رمزنگاری‌شده…');
     try {
