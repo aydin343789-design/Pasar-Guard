@@ -206,8 +206,32 @@ public class PasargadNativePlugin extends Plugin {
                 Iterator<String> keys = headers.keys();
                 while (keys.hasNext()) { String key = keys.next(); connection.setRequestProperty(key, headers.getString(key)); }
             }
+            JSArray multipart = call.getArray("multipart");
             String body = call.getString("body");
-            if (body != null) {
+            if (multipart != null && multipart.length() > 0) {
+                String boundary = "PasargadBoundary" + Long.toHexString(System.currentTimeMillis());
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+                try (OutputStream out = connection.getOutputStream()) {
+                    for (int i = 0; i < multipart.length(); i++) {
+                        JSObject part = multipart.getJSONObject(i);
+                        String name = part.getString("name", "file").replace("\\"", "");
+                        out.write(("--" + boundary + "\\r\\n").getBytes("UTF-8"));
+                        if (part.has("base64")) {
+                            String filename = part.getString("fileName", "upload.bin").replace("\\"", "");
+                            String mime = part.getString("mimeType", "application/octet-stream");
+                            out.write(("Content-Disposition: form-data; name=\\"" + name + "\\"; filename=\\"" + filename + "\\"\\r\\n").getBytes("UTF-8"));
+                            out.write(("Content-Type: " + mime + "\\r\\n\\r\\n").getBytes("UTF-8"));
+                            out.write(Base64.decode(part.getString("base64"), Base64.DEFAULT));
+                            out.write("\\r\\n".getBytes("UTF-8"));
+                        } else {
+                            String value = part.getString("value", "");
+                            out.write(("Content-Disposition: form-data; name=\\"" + name + "\\"\\r\\n\\r\\n" + value + "\\r\\n").getBytes("UTF-8"));
+                        }
+                    }
+                    out.write(("--" + boundary + "--\\r\\n").getBytes("UTF-8"));
+                }
+            } else if (body != null) {
                 connection.setDoOutput(true);
                 try (OutputStream out = connection.getOutputStream()) { out.write(body.getBytes("UTF-8")); }
             }
