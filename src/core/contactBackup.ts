@@ -71,6 +71,7 @@ export function importEncryptedContactsBackup(raw: string, passphrase: string): 
     if (salt.length !== 16 || nonce.length !== 12 || ciphertext.length < 16) {
       throw new Error('ساختار رمزنگاری فایل پشتیبان ناقص است.');
     }
+    if (passphrase.trim().length < 8) throw new Error('رمز پشتیبان باید حداقل ۸ نویسه باشد.');
     const key = pbkdf2(sha256, utf8ToBytes(passphrase), salt, { c: envelope.iterations, dkLen: 32 });
     const plaintext = chacha20poly1305(key, nonce, AAD).decrypt(ciphertext);
     const parsed = JSON.parse(new TextDecoder().decode(plaintext)) as Partial<ContactsBackupData>;
