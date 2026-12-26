@@ -74,7 +74,13 @@ async function call(url: string, path: string, body: unknown, timeoutMs = 8000, 
       credentials: 'omit',
     });
     return res;
-  } catch {
+  } catch (error) {
+    // Preserve actionable diagnostics for owner recovery instead of collapsing
+    // native bridge / DNS / TLS / timeout failures into the generic null result.
+    if (path.startsWith('/api/v1/owner/recovery/')) {
+      const detail = error instanceof Error ? error.message : String(error || 'unknown network error');
+      throw new Error(`خطای ارتباط با Worker از مسیر برنامه: ${detail}`);
+    }
     return null;
   } finally {
     clearTimeout(timer);
