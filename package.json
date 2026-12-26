@@ -6,7 +6,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:contact-invite": "node --test tests/contact-invite-contract.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",

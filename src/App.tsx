@@ -52,6 +52,7 @@ import {
 } from './core/cloud';
 import { claimNotificationEvent, requestNotificationPermission, setAppBadge, showSystemNotification } from './core/notifications';
 import { PasargadAgent } from './core/pasargadAgent';
+import { buildContactInvite } from './core/contactInvite';
 import { LanMesh, signMeshReceipt, verifyMeshReceipt, type MeshSnapshot } from './core/lanMesh';
 import { openAsset } from './core/largeMedia';
 import { makeMeshItem, type MeshItem, MESH_LIFETIME, MeshStorage } from './core/meshStorage';
@@ -2729,10 +2730,10 @@ export function App() {
   if (locked) return <LockScreen onUnlock={unlock} onWipe={wipeAll} />;
   if (!state || !identity) return <Onboarding isolatedMode={isolatedMode} onComplete={completeOnboarding} />;
 
-  const myShortCode = makeShortCode('u', identity.ed25519Public);
-  const myCompactCard = encodeContactCard(identityToCard(identity));
-  const myShortLink = typeof identity.avatarUrl === 'string' && identity.avatarUrl.startsWith('data:image/') && identity.avatarUrl.length <= 180_000
-    ? buildShortWebLink(myShortCode) : buildCompactWebLink(myCompactCard);
+  const myInvite = buildContactInvite(identity);
+  const myShortCode = myInvite.code;
+  const myCompactCard = myInvite.payload;
+  const myShortLink = myInvite.linkUrl;
   const connectedMesh = meshStatus.peers.filter((peer) => peer.state === 'connected').length;
   const displayTransport = { ...state.transport, online: state.transport.online && browserOnline && !state.settings.meshOnly };
   const refreshConnectChannel = async (connectId: string): Promise<number> => {

@@ -2,9 +2,11 @@ name: Validate Pasargad feature branch
 
 on:
   push:
-    branches: [feat/telegram-resilient-transport]
+    branches: [feat/telegram-resilient-transport, fix/unified-contact-invite-avatar]
     paths:
       - 'src/**'
+      - 'tests/**'
+      - 'plugins/**'
       - 'cloudflare/worker/**'
       - 'package.json'
       - 'package-lock.json'
@@ -26,6 +28,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install
+      - name: Contact invite regression test
+        run: npm run test:contact-invite
       - name: TypeScript validation
         run: npx tsc --noEmit
       - name: Build web app
