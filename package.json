@@ -8,7 +8,8 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test:contact-invite": "node --test tests/contact-invite-contract.test.mjs",
-    "test:native-notifications": "node --test tests/native-notifications-contract.test.mjs"
+    "test:native-notifications": "node --test tests/native-notifications-contract.test.mjs",
+    "test:owner-recovery": "node --test tests/owner-recovery-contract.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
