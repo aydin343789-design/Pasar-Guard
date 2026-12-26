@@ -150,7 +150,7 @@ public class PasargadNativePlugin extends Plugin {
     @PluginMethod
     public void clearNotifications(PluginCall call) {
         String chatId = call.getString("chatId", "");
-        NotificationManagerCompat.from(getContext()).cancel("pasargad:" + chatId, chatId.hashCode());
+        NotificationManagerCompat.from(getContext()).cancel("pasargad:" + chatId, chatId.isEmpty() ? 7402 : chatId.hashCode());
         call.resolve();
     }
 
@@ -166,7 +166,7 @@ public class PasargadNativePlugin extends Plugin {
     @PluginMethod
     public void stopKeepAlive(PluginCall call) {
         boolean stopped = getContext().stopService(new Intent(getContext(), PasargadKeepAliveService.class));
-        JSObject result = new JSObject(); result.put("running", !stopped); call.resolve(result);
+        JSObject result = new JSObject(); result.put("running", false); call.resolve(result);
     }
 
     @PluginMethod
@@ -231,13 +231,27 @@ public class PasargadNativePlugin extends Plugin {
     }
 
     @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        JSObject data = new JSObject(); data.put("active", true);
+        notifyListeners("appState", data);
+    }
+
+    @Override
+    protected void handleOnStop() {
+        super.handleOnStop();
+        JSObject data = new JSObject(); data.put("active", false);
+        notifyListeners("appState", data);
+    }
+
+    @Override
     public void handleOnNewIntent(Intent intent) {
         super.handleOnNewIntent(intent);
         if (intent == null) return;
         String chatId = intent.getStringExtra("pasargad_notification_chat_id");
         if (chatId != null && !chatId.isEmpty()) {
             JSObject data = new JSObject(); data.put("chatId", chatId);
-            notifyListeners("notificationTap", data);
+            notifyListeners("notificationTap", data, true);
             intent.removeExtra("pasargad_notification_chat_id");
         }
     }
