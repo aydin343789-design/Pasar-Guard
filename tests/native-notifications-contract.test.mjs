@@ -32,4 +32,5 @@ test('background service ticks are allowed to drain the Cloudflare inbox while t
   assert.match(app, /onNative\('tick',[\s\S]{0,100}drainInbox\(false\)/);
   assert.doesNotMatch(app, /!navigator\.onLine \|\| document\.visibilityState === 'hidden'\) return 0/);
   assert.match(notifications, /bridge\.showNotification/);
+  assert.match(notifications, /bridge\.checkNotificationPermission\(\)/);
 });
