@@ -2,9 +2,11 @@ name: Validate Pasargad feature branch
 
 on:
   push:
-    branches: [feat/telegram-resilient-transport]
+    branches: [feat/telegram-resilient-transport, fix/unified-contact-invite-avatar]
     paths:
       - 'src/**'
+      - 'tests/**'
+      - 'plugins/**'
       - 'cloudflare/worker/**'
       - 'package.json'
       - 'package-lock.json'
