@@ -28,6 +28,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm install
+      - name: Contact invite regression test
+        run: npm run test:contact-invite
       - name: TypeScript validation
         run: npx tsc --noEmit
       - name: Build web app
