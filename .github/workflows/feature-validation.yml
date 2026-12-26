@@ -34,6 +34,8 @@ jobs:
         run: npm run test:native-notifications
       - name: Owner identity recovery contract test
         run: npm run test:owner-recovery
+      - name: Encrypted contacts backup contract test
+        run: npm run test:contact-backup
       - name: TypeScript validation
         run: npx tsc --noEmit
       - name: Build web app
