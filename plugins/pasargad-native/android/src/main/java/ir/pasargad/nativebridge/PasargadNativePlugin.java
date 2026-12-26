@@ -214,7 +214,7 @@ public class PasargadNativePlugin extends Plugin {
                 connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
                 try (OutputStream out = connection.getOutputStream()) {
                     for (int i = 0; i < multipart.length(); i++) {
-                        JSObject part = multipart.getJSONObject(i);
+                        JSObject part = JSObject.fromJSONObject(multipart.getJSONObject(i));
                         String name = part.getString("name", "file").replace("\"", "");
                         out.write(("--" + boundary + "\r\n").getBytes("UTF-8"));
                         if (part.has("base64")) {
