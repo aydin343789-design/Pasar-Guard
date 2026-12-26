@@ -127,7 +127,7 @@ export function OwnerRecoveryDialog({
             dir="ltr" autoComplete="off" spellCheck={false} placeholder="کد ۳۲ نویسه‌ای بازیابی"
             className="w-full rounded-xl border px-3 py-3 outline-none"
             style={{ backgroundColor: 'var(--tg-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }} />
-          <button type="button" disabled={busy || inputCode.trim().length !== 32} onClick={() => void restore()}
+          <button type="button" disabled={busy || inputCode.replace(/\\s+/g, '').length !== 32} onClick={() => void restore()}
             className="w-full rounded-xl py-2.5 font-bold border disabled:opacity-50"
             style={{ borderColor: 'var(--tg-accent)', color: 'var(--tg-accent)' }}>{busy ? 'در حال بازیابی…' : 'بازیابی هویت اصلی مالک'}</button>
         </div>
