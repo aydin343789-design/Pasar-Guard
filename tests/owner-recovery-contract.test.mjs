@@ -46,7 +46,7 @@ test('Cloudflare accepts only a signed pinned-owner save and returns opaque ciph
   assert.match(worker, /handleOwnerRecoverySave/);
   assert.match(worker, /pub !== OWNER_PUBKEY/);
   assert.match(worker, /handleOwnerRecoveryLoad/);
-  assert.match(worker, /owner-recovery:\$\{lookup\}/);
+  assert.match(worker, /owner_recovery/);
   assert.match(worker, /owner-recovery-rate:/);
   assert.match(content['cloudflare/schema.sql'], /CREATE TABLE IF NOT EXISTS owner_recovery/);
   assert.match(content['.github/workflows/cloudflare-ai-deploy.yml'], /d1 execute pasargad_relay --remote --file=schema.sql/);
