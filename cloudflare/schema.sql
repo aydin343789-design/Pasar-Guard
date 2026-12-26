@@ -92,3 +92,13 @@ CREATE TABLE IF NOT EXISTS connect_sync_locks (
   channel_id TEXT PRIMARY KEY,
   locked_until INTEGER NOT NULL
 );
+
+
+-- Encrypted owner identity recovery. The recovery code is never stored here;
+-- only its one-way lookup hash and client-side ciphertext are persisted.
+CREATE TABLE IF NOT EXISTS owner_recovery (
+  lookup TEXT PRIMARY KEY,
+  owner_pub TEXT NOT NULL,
+  bundle_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
