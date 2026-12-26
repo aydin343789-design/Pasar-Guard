@@ -105,21 +105,15 @@ async function handleOwnerRecoverySave(request, env) {
     || !/^[A-Za-z0-9_-]{22,16384}$/.test(String(bundle.ct || ''))) {
     return json({ error: 'bad_recovery_bundle' }, 400);
   }
-  const key = `owner-recovery:${lookup}`;
-  const existing = await env.PUSH.get(key);
-  if (existing) {
-    try {
-      const record = JSON.parse(existing);
-      if (record.ownerPub !== pub) return json({ error: 'recovery_record_conflict' }, 409);
-    } catch {
-      return json({ error: 'recovery_record_invalid' }, 409);
-    }
-  }
-  await env.PUSH.put(key, JSON.stringify({
-    ownerPub: pub,
-    bundle: { v: 1, salt: bundle.salt, nonce: bundle.nonce, ct: bundle.ct },
-    updatedAt: Date.now(),
-  }));
+  const existing = await env.DB.prepare('SELECT owner_pub FROM owner_recovery WHERE lookup = ?')
+    .bind(lookup).first();
+  if (existing && existing.owner_pub !== pub) return json({ error: 'recovery_record_conflict' }, 409);
+  const now = Date.now();
+  await env.DB.prepare(
+    'INSERT INTO owner_recovery (lookup, owner_pub, bundle_json, updated_at) VALUES (?, ?, ?, ?) ' +
+    'ON CONFLICT(lookup) DO UPDATE SET bundle_json = excluded.bundle_json, updated_at = excluded.updated_at ' +
+    'WHERE owner_recovery.owner_pub = excluded.owner_pub'
+  ).bind(lookup, pub, JSON.stringify({ v: 1, salt: bundle.salt, nonce: bundle.nonce, ct: bundle.ct }), now).run();
   return json({ ok: true, stored: true });
 }
 
@@ -132,14 +126,14 @@ async function handleOwnerRecoveryLoad(request, env) {
   const used = Number(await env.PUSH.get(rateKey).catch(() => '0')) || 0;
   if (used >= 12) return json({ error: 'rate_limited' }, 429);
   await env.PUSH.put(rateKey, String(used + 1), { expirationTtl: 60 }).catch(() => {});
-  const raw = await env.PUSH.get(`owner-recovery:${lookup}`);
-  if (!raw) return json({ error: 'recovery_not_found' }, 404);
+  const row = await env.DB.prepare(
+    'SELECT owner_pub, bundle_json, updated_at FROM owner_recovery WHERE lookup = ?'
+  ).bind(lookup).first();
+  if (!row || row.owner_pub !== OWNER_PUBKEY) return json({ error: 'recovery_not_found' }, 404);
   try {
-    const record = JSON.parse(raw);
-    if (record.ownerPub !== OWNER_PUBKEY || record.bundle?.v !== 1) {
-      return json({ error: 'recovery_not_found' }, 404);
-    }
-    return json({ ok: true, bundle: record.bundle, updatedAt: record.updatedAt || null });
+    const bundle = JSON.parse(String(row.bundle_json || ''));
+    if (bundle?.v !== 1) return json({ error: 'recovery_record_invalid' }, 500);
+    return json({ ok: true, bundle, updatedAt: row.updated_at || null });
   } catch {
     return json({ error: 'recovery_record_invalid' }, 500);
   }
