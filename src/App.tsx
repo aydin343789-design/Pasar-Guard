@@ -111,6 +111,7 @@ import { AddContactModal } from './components/AddContactModal';
 import { ChatInfoDrawer } from './components/ChatInfoDrawer';
 import { ChatWindow } from './components/ChatWindow';
 import { ContactsModal } from './components/ContactsModal';
+import { exportEncryptedContactsBackup, importEncryptedContactsBackup } from './core/contactBackup';
 import { CreateGroupChannelModal } from './components/CreateGroupChannelModal';
 import { IdentityModal } from './components/IdentityModal';
 import { ImageLightbox } from './components/ImageLightbox';
@@ -3254,6 +3255,47 @@ export function App() {
         open={contactsOpen}
         contacts={state.contacts}
         chats={state.chats}
+        onExportBackup={() => {
+          const passphrase = window.prompt('برای رمزگذاری فایل مخاطبین، یک رمز حداقل ۸ نویسه‌ای وارد کنید:');
+          if (!passphrase) return;
+          if (passphrase.trim().length < 8) { notify('رمز پشتیبان باید حداقل ۸ نویسه باشد.'); return; }
+          const confirmation = window.prompt('برای تأیید، همان رمز پشتیبان را دوباره وارد کنید:');
+          if (confirmation !== passphrase) { notify('تأیید رمز یکسان نیست؛ پشتیبان ساخته نشد.'); return; }
+          try {
+            const backup = exportEncryptedContactsBackup(state.contacts, state.phoneBook, passphrase);
+            const blob = new Blob([backup], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const anchor = document.createElement('a');
+            anchor.href = url;
+            anchor.download = `pasargad-contacts-${new Date().toISOString().slice(0, 10)}.pguard.json`;
+            anchor.click();
+            URL.revokeObjectURL(url);
+            notify(`پشتیبان رمزگذاری‌شدهٔ ${state.contacts.length} مخاطب و ${state.phoneBook.length} شماره ساخته شد.`);
+          } catch (error) {
+            notify(error instanceof Error ? error.message : 'ساخت فایل پشتیبان انجام نشد.');
+          }
+        }}
+        onImportBackup={(file) => {
+          void (async () => {
+            if (file.size > 5 * 1024 * 1024) { notify('حجم فایل پشتیبان بیش از ۵ مگابایت است.'); return; }
+            const passphrase = window.prompt('رمز پشتیبانی را که هنگام ساخت فایل انتخاب کرده‌اید وارد کنید:');
+            if (!passphrase) return;
+            try {
+              const backup = importEncryptedContactsBackup(await file.text(), passphrase);
+              setState((prev) => {
+                if (!prev) return prev;
+                const contactsById = new Map(prev.contacts.map((contact) => [contact.id, contact]));
+                for (const contact of backup.contacts) contactsById.set(contact.id, contact);
+                const phoneBookById = new Map(prev.phoneBook.map((entry) => [entry.id, entry]));
+                for (const entry of backup.phoneBook) phoneBookById.set(entry.id, entry);
+                return { ...prev, contacts: [...contactsById.values()], phoneBook: [...phoneBookById.values()] };
+              });
+              notify(`بازیابی انجام شد: ${backup.contacts.length} مخاطب و ${backup.phoneBook.length} شماره بررسی و ادغام شد. گفتگوها و پیام‌ها تغییر نکردند.`);
+            } catch (error) {
+              notify(error instanceof Error ? error.message : 'بازیابی مخاطبین انجام نشد.');
+            }
+          })();
+        }}
         onClose={() => setContactsOpen(false)}
         onOpenChat={(cid) => {
           setContactsOpen(false);
