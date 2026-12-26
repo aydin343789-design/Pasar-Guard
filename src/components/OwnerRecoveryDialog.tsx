@@ -1,6 +1,7 @@
 import React from 'react';
 import { Check, Copy, KeyRound, ShieldCheck, X } from 'lucide-react';
 import type { LocalIdentity } from '../core/types';
+import { nativeBridge } from '../core/native';
 import { isOwner } from '../core/moderation';
 import { cloudLoadOwnerRecovery, cloudSaveOwnerRecovery } from '../core/cloud';
 import {
@@ -48,8 +49,13 @@ export function OwnerRecoveryDialog({
     if (!identity || !owner || busy) return;
     setBusy(true);
     setMessageTone('info');
-    setMessage('در حال رمزنگاری و ذخیرهٔ پشتیبان…');
+    setMessage('ابتدا قفل گوشی را برای تأیید هویت تأیید کنید…');
     try {
+      const bridge = nativeBridge();
+      if (!bridge) throw new Error('ساخت پشتیبان مالک فقط در نسخهٔ اندروید پاسارگاد با قفل امن دستگاه امکان‌پذیر است.');
+      const authResult = await bridge.authenticateOwnerAction();
+      if (!authResult?.authenticated) throw new Error('تأیید قفل گوشی انجام نشد.');
+      setMessage('قفل گوشی تأیید شد؛ در حال رمزنگاری و ذخیرهٔ پشتیبان…');
       const code = createOwnerRecoveryCode();
       const bundle = encryptOwnerIdentity(identity, code);
       const stored = await cloudSaveOwnerRecovery(cloudUrl, identity, ownerRecoveryLookup(code), bundle);
@@ -99,14 +105,14 @@ export function OwnerRecoveryDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4" style={{ backgroundColor: 'var(--tg-overlay)' }} onClick={onClose}>
+    <div className="fixed inset-0 z-[90] flex items-center justify-center p-4" style={{ backgroundColor: 'var(--tg-overlay)' }} onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
       <section role="dialog" aria-modal="true" aria-labelledby="owner-recovery-title" dir="rtl"
         className="w-full max-w-md rounded-3xl border shadow-2xl p-5 space-y-4"
         style={{ backgroundColor: 'var(--tg-modal-bg)', borderColor: 'var(--tg-border)' }}
         onClick={(event) => event.stopPropagation()}>
         <header className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 font-bold text-sm"><ShieldCheck size={19} style={{ color: 'var(--tg-accent)' }} /><span id="owner-recovery-title">ورود مالک / بازیابی هویت</span></div>
-          <button type="button" onClick={onClose} className="p-2 rounded-full hover:bg-[var(--tg-bg-hover)]" aria-label="بستن"><X size={18} /></button>
+          <button type="button" onClick={() => { if (!busy) onClose(); }} className="p-2 rounded-full hover:bg-[var(--tg-bg-hover)]" aria-label="بستن"><X size={18} /></button>
         </header>
 
         {owner && !recoveryCode && (
