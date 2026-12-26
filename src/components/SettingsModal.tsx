@@ -452,7 +452,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={() => {
                   playMessageSound();
-                  void requestNotificationPermission().then(() => showSystemNotification('پاسارگاد', 'این یک اعلان آزمایشی است.'));
+                  void (async () => {
+                    const granted = await requestNotificationPermission();
+                    if (!granted) {
+                      setPushMsg('اجازه اعلان در تنظیمات اندروید داده نشده است.');
+                      return;
+                    }
+                    const shown = await showSystemNotification('پاسارگاد', 'این یک اعلان آزمایشی است.');
+                    setPushMsg(shown ? 'اعلان آزمایشی با موفقیت نمایش داده شد.' : 'اعلان نمایش داده نشد؛ مجوز و کانال اعلان پاسارگاد را بررسی کنید.');
+                  })();
                 }}
                 className="w-full py-2 rounded-xl text-xs font-bold border cursor-pointer"
                 style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-accent)' }}
