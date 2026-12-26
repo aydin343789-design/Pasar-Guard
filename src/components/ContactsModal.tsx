@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Download,
+  Upload,
   BadgeCheck,
   BookUser,
   Megaphone,
@@ -26,6 +28,8 @@ interface ContactsModalProps {
   onCreateGroup: () => void;
   onCreateChannel: () => void;
   onInviteContact: (contact: Contact) => void;
+  onExportBackup: () => void;
+  onImportBackup: (file: File) => void;
 }
 
 type ContactsTab = 'contacts' | 'groups' | 'channels';
@@ -83,6 +87,8 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
           <ArrowRight size={20} />
         </button>
         <h1 className="flex-1 text-base font-bold">مخاطبین</h1>
+        <button type="button" onClick={onExportBackup} title="پشتیبان‌گیری رمزگذاری‌شده" aria-label="پشتیبان‌گیری از مخاطبین" className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--tg-bg-hover)]" style={{ color: 'var(--tg-accent)' }}><Download size={18} /></button>
+        <label title="بازیابی مخاطبین از فایل پشتیبان" aria-label="بازیابی مخاطبین" className="w-9 h-9 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--tg-bg-hover)]" style={{ color: 'var(--tg-accent)' }}><Upload size={18} /><input type="file" accept=".json,application/json" className="hidden" onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) onImportBackup(file); event.currentTarget.value = ''; }} /></label>
         <button
           type="button"
           onClick={onAddContact}
