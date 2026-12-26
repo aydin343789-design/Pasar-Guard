@@ -45,6 +45,8 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
   onCreateGroup,
   onCreateChannel,
   onInviteContact,
+  onExportBackup,
+  onImportBackup,
 }) => {
   const [tab, setTab] = useState<ContactsTab>('contacts');
   const [query, setQuery] = useState('');
