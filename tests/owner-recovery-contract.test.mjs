@@ -12,6 +12,8 @@ const files = [
   'src/components/HelpContactModal.tsx',
   'src/components/PasargadWelcome.tsx',
   'cloudflare/worker/index.js',
+  'cloudflare/schema.sql',
+  '.github/workflows/cloudflare-ai-deploy.yml',
   'src/core/shortLinks.ts',
 ];
 const content = Object.fromEntries(await Promise.all(files.map(async (path) => [
@@ -46,6 +48,8 @@ test('Cloudflare accepts only a signed pinned-owner save and returns opaque ciph
   assert.match(worker, /handleOwnerRecoveryLoad/);
   assert.match(worker, /owner-recovery:\$\{lookup\}/);
   assert.match(worker, /owner-recovery-rate:/);
+  assert.match(content['cloudflare/schema.sql'], /CREATE TABLE IF NOT EXISTS owner_recovery/);
+  assert.match(content['.github/workflows/cloudflare-ai-deploy.yml'], /d1 execute pasargad_relay --remote --file=schema.sql/);
   assert.match(worker, /api\/v1\/owner\/recovery\/save/);
   assert.match(worker, /api\/v1\/owner\/recovery\/load/);
   assert.match(content['src/core/cloud.ts'], /owner\/recovery\/save/);
