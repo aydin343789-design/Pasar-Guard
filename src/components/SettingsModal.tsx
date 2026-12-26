@@ -512,7 +512,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 {(pushMsg || cloudMsg) && <p className="text-[11px] leading-relaxed" role="status" style={{ color: 'var(--tg-accent)' }}>{pushMsg || cloudMsg}</p>}
                 {!pushSupported() && <p className="text-[11px]" style={{ color: 'var(--tg-warn)' }}>
-                  در مرورگر فعلی (یا WebView داخل APK) اعلان پس‌زمینهٔ وب پشتیبانی نمی‌شود؛ اعلان‌های درون‌برنامه‌ای همچنان کار می‌کنند. برای اعلان کامل، نسخهٔ وب را در Chrome نصب کنید.
+                  این بخش برای Web Push مرورگر است. در APK، اعلان‌های سیستمی از افزونهٔ بومی اندروید و گزینهٔ «دریافت دائمی در پس‌زمینه» استفاده می‌کنند؛ در نسخهٔ وب، Chrome را نصب کنید و Web Push را فعال کنید.
                 </p>}
               </Section>
               <div
