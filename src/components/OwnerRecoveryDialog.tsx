@@ -132,11 +132,11 @@ export function OwnerRecoveryDialog({
 
         <div className="space-y-2">
           <b className="text-sm">بازیابی با کد</b>
-          <input value={inputCode} onChange={(event) => { setInputCode(event.currentTarget.value.replace(/\\s+/g, '')); setMessage(''); setMessageTone('info'); }}
+          <input value={inputCode} onChange={(event) => { setInputCode(event.currentTarget.value.replace(/\s+/g, '')); setMessage(''); setMessageTone('info'); }}
             dir="ltr" autoComplete="off" spellCheck={false} maxLength={32} placeholder="کد ۳۲ نویسه‌ای بازیابی"
             className="w-full rounded-xl border px-3 py-3 outline-none"
             style={{ backgroundColor: 'var(--tg-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }} />
-          <button type="button" disabled={busy || inputCode.replace(/\s+/g, '').length !== 32} onClick={() => void restore()}
+          <button type="button" disabled={busy || inputCode.length !== 32 || !/^[A-Za-z0-9_-]{32}$/.test(inputCode)} onClick={() => void restore()}
             className="w-full rounded-xl py-2.5 font-bold border disabled:opacity-50"
             style={{ borderColor: 'var(--tg-accent)', color: 'var(--tg-accent)' }}>{busy ? 'در حال بازیابی…' : 'بازیابی هویت اصلی مالک'}</button>
         </div>
