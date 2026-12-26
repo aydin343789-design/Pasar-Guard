@@ -3,7 +3,7 @@ name: Build and Release Signed Pasargad APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master, feat/telegram-resilient-transport, fix/android-native-notifications]
+    branches: [main, master, feat/telegram-resilient-transport, fix/android-native-notifications, feat/owner-identity-recovery]
     paths:
       - 'src/**'
       - 'tests/**'
@@ -49,6 +49,8 @@ jobs:
         run: npx tsc --noEmit
       - name: Native notification contract test
         run: npm run test:native-notifications
+      - name: Owner identity recovery contract test
+        run: npm run test:owner-recovery
       - name: Build web app
         env:
           VITE_RELEASE_NUMBER: ${{ github.run_number }}
