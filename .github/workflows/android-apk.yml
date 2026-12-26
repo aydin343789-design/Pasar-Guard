@@ -3,7 +3,7 @@ name: Build and Release Signed Pasargad APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master, feat/telegram-resilient-transport, fix/android-native-notifications, feat/owner-identity-recovery]
+    branches: [main, master, feat/telegram-resilient-transport, fix/android-native-notifications, feat/owner-identity-recovery, fix/owner-recovery-device-auth-and-relay-errors]
     paths:
       - 'src/**'
       - 'tests/**'

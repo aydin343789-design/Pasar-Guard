@@ -12,6 +12,7 @@
  *     only stores opaque bytes.
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
+import { smartFetch } from './native';
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
   base64UrlToBytes,
@@ -65,7 +66,7 @@ async function call(url: string, path: string, body: unknown, timeoutMs = 8000, 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${url}${path}`, {
+    const res = await smartFetch(`${url}${path}`, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: method === 'GET' ? undefined : JSON.stringify(body),
@@ -114,7 +115,16 @@ export async function cloudSaveOwnerRecovery(
   const res = await call(normalizeCloudUrl(url), '/api/v1/owner/recovery/save', {
     ...auth(identity), lookup, bundle,
   }, 12_000);
-  return Boolean(res?.ok);
+  if (!res) throw new Error('ارتباط با رله برقرار نشد؛ اینترنت، آدرس Worker و دسترسی شبکه را بررسی کنید.');
+  if (!res.ok) {
+    let code = '';
+    try { code = String((await res.clone().json() as { error?: string; detail?: string }).error || (await res.clone().json() as { detail?: string }).detail || ''); } catch { /* non-JSON response */ }
+    if (res.status === 401) throw new Error('هویت مالک توسط سرور تأیید نشد؛ نسخه برنامه و کلید مالک را بررسی کنید.');
+    if (res.status === 404 || code === 'not_found') throw new Error('مسیر بازیابی روی Worker نصب نشده است؛ Worker را به‌روزرسانی کنید.');
+    if (res.status >= 500) throw new Error('خطای سرور یا جدول D1 رخ داده است. احتمالاً جدول owner_recovery هنوز روی D1 ساخته نشده؛ ابتدا طرح پایگاه داده را اجرا و سپس Worker را مستقر کنید.');
+    throw new Error(`ثبت پشتیبان ناموفق بود (HTTP ${res.status}${code ? ': ' + code : ''}).`);
+  }
+  return true;
 }
 
 /** Fetch an opaque encrypted owner backup by the one-way lookup derived from the recovery code. */

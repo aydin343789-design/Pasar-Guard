@@ -29,6 +29,7 @@ export interface NativeDownloadSource { url: string; method?: string; headers?: 
 export interface NativeSavedFile { path: string; uri?: string; mimeType?: string }
 
 interface PasargadNativeApi {
+  authenticateOwnerAction(): Promise<{ authenticated: boolean }>;
   getInfo(): Promise<{ versionCode: number; versionName: string; packageName: string; sdk: number }>;
   checkNotificationPermission(): Promise<{ granted: boolean }>;
   requestNotificationPermission(): Promise<{ granted: boolean }>;
