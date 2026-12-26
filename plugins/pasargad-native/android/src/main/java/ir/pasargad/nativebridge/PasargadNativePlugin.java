@@ -215,21 +215,21 @@ public class PasargadNativePlugin extends Plugin {
                 try (OutputStream out = connection.getOutputStream()) {
                     for (int i = 0; i < multipart.length(); i++) {
                         JSObject part = multipart.getJSONObject(i);
-                        String name = part.getString("name", "file").replace("\\"", "");
-                        out.write(("--" + boundary + "\\r\\n").getBytes("UTF-8"));
+                        String name = part.getString("name", "file").replace("\"", "");
+                        out.write(("--" + boundary + "\r\n").getBytes("UTF-8"));
                         if (part.has("base64")) {
-                            String filename = part.getString("fileName", "upload.bin").replace("\\"", "");
+                            String filename = part.getString("fileName", "upload.bin").replace("\"", "");
                             String mime = part.getString("mimeType", "application/octet-stream");
-                            out.write(("Content-Disposition: form-data; name=\\"" + name + "\\"; filename=\\"" + filename + "\\"\\r\\n").getBytes("UTF-8"));
-                            out.write(("Content-Type: " + mime + "\\r\\n\\r\\n").getBytes("UTF-8"));
+                            out.write(("Content-Disposition: form-data; name=\"" + name + "\"; filename=\"" + filename + "\"\r\n").getBytes("UTF-8"));
+                            out.write(("Content-Type: " + mime + "\r\n\r\n").getBytes("UTF-8"));
                             out.write(Base64.decode(part.getString("base64"), Base64.DEFAULT));
-                            out.write("\\r\\n".getBytes("UTF-8"));
+                            out.write("\r\n".getBytes("UTF-8"));
                         } else {
                             String value = part.getString("value", "");
-                            out.write(("Content-Disposition: form-data; name=\\"" + name + "\\"\\r\\n\\r\\n" + value + "\\r\\n").getBytes("UTF-8"));
+                            out.write(("Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + value + "\r\n").getBytes("UTF-8"));
                         }
                     }
-                    out.write(("--" + boundary + "--\\r\\n").getBytes("UTF-8"));
+                    out.write(("--" + boundary + "--\r\n").getBytes("UTF-8"));
                 }
             } else if (body != null) {
                 connection.setDoOutput(true);
