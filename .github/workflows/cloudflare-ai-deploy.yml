@@ -2,7 +2,7 @@ name: Deploy Pasargad Worker with backend AI
 on:
   workflow_dispatch:
   push:
-    branches: [feat/native-fcm-push]
+    branches: [main]
     paths:
       - 'cloudflare/**'
       - '.github/workflows/cloudflare-ai-deploy.yml'
