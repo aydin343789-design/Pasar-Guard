@@ -13,7 +13,7 @@
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
 
-const VERSION = '1.5.0-files';
+const VERSION = '1.6.0-fcm';
 const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
 const OWNER_PUBKEY = '2Oi-qhUNAI9CJyHfrUSqhcG9_4UIWAw6Y298_aHnlI4';
 const AUTH_WINDOW_MS = 10 * 60 * 1000;
@@ -225,28 +225,122 @@ async function handlePushUnsubscribe(request, env) {
   return json({ ok: true });
 }
 
+let firebaseAccessToken = null;
+let firebaseAccessTokenExpiry = 0;
+
+function pemPkcs8Bytes(pem) {
+  const clean = String(pem || '').replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
+  return Uint8Array.from(atob(clean), (ch) => ch.charCodeAt(0));
+}
+
+async function getFirebaseAccessToken(serviceAccount) {
+  if (firebaseAccessToken && firebaseAccessTokenExpiry > Date.now() + 60_000) return firebaseAccessToken;
+  const now = Math.floor(Date.now() / 1000);
+  const header = bytesToB64url(encoder.encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
+  const claims = bytesToB64url(encoder.encode(JSON.stringify({
+    iss: serviceAccount.client_email,
+    scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: now,
+    exp: now + 3600,
+  })));
+  const unsigned = header + '.' + claims;
+  const key = await crypto.subtle.importKey('pkcs8', pemPkcs8Bytes(serviceAccount.private_key),
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, encoder.encode(unsigned));
+  const assertion = unsigned + '.' + bytesToB64url(new Uint8Array(signature));
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.access_token) throw new Error('firebase_oauth_failed');
+  firebaseAccessToken = result.access_token;
+  firebaseAccessTokenExpiry = Date.now() + Math.max(60, Number(result.expires_in) || 3600) * 1000;
+  return firebaseAccessToken;
+}
+
+async function sendFcmToken(token, env) {
+  const serviceAccount = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON || '{}');
+  if (!serviceAccount.project_id || !serviceAccount.client_email || !serviceAccount.private_key) {
+    throw new Error('firebase_service_account_invalid');
+  }
+  const accessToken = await getFirebaseAccessToken(serviceAccount);
+  const response = await fetch(
+    `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(serviceAccount.project_id)}/messages:send`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: {
+          token,
+          notification: { title: 'پاسارگاد', body: 'پیام جدید دریافت شد' },
+          android: { priority: 'high', notification: { channel_id: 'pasargad_messages', sound: 'default' } },
+          data: { type: 'pasargad_new_message' },
+        },
+      }),
+      signal: AbortSignal.timeout(10000),
+    },
+  );
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = String(result?.error?.details?.[0]?.errorCode || result?.error?.status || '');
+    if (detail === 'UNREGISTERED' || result?.error?.status === 'NOT_FOUND') {
+      await env.DB.prepare('DELETE FROM fcm_tokens WHERE token = ?').bind(token).run();
+      return false;
+    }
+    throw new Error('fcm_send_failed_' + (result?.error?.status || response.status));
+  }
+  return true;
+}
+
+async function handleFcmRegister(request, env) {
+  const body = await readJson(request);
+  const pub = body ? await authenticate(body) : null;
+  if (!pub) return json({ error: 'unauthorized' }, 401);
+  const token = String(body.token || '');
+  if (token.length < 40 || token.length > 4096 || !/^[A-Za-z0-9_:\-:.]+$/.test(token)) {
+    return json({ error: 'bad_fcm_token' }, 400);
+  }
+  const box = await boxFor(pub);
+  await env.DB.prepare(
+    'INSERT INTO fcm_tokens (box, token, updated_at) VALUES (?, ?, ?) ON CONFLICT(token) DO UPDATE SET box = excluded.box, updated_at = excluded.updated_at'
+  ).bind(box, token, Date.now()).run();
+  return json({ ok: true, registered: true });
+}
+
 async function handlePushNotify(request, env) {
   const body = await readJson(request);
   const pub = body ? await authenticate(body) : null;
   if (!pub) return json({ error: 'unauthorized' }, 401);
   const box = String(body.box || '');
   if (!BOX.test(box)) return json({ error: 'bad_box' }, 400);
-  if (!env.VAPID_PRIVATE || !env.VAPID_PUBLIC) return json({ ok: true, delivered: false, push: false });
   const rateKey = `rl:${box}`;
   if (await env.PUSH.get(rateKey)) return json({ ok: true, delivered: false, rateLimited: true });
-  const raw = await env.PUSH.get(`sub:${box}`);
-  if (!raw) return json({ ok: true, delivered: false, subscribed: false });
   await env.PUSH.put(rateKey, '1', { expirationTtl: PUSH_TTL_S });
-  try {
-    const response = await sendPush(JSON.parse(raw), env);
-    if (response.status === 404 || response.status === 410) {
-      await env.PUSH.delete(`sub:${box}`);
-      return json({ ok: true, delivered: false, expired: true });
-    }
-    return json({ ok: true, delivered: response.ok, status: response.status });
-  } catch (error) {
-    return json({ ok: false, delivered: false, error: String(error && error.message || error) }, 502);
+  let webDelivered = false;
+  let fcmDelivered = 0;
+  const raw = env.VAPID_PRIVATE && env.VAPID_PUBLIC ? await env.PUSH.get(`sub:${box}`) : null;
+  if (raw) {
+    try {
+      const response = await sendPush(JSON.parse(raw), env);
+      if (response.status === 404 || response.status === 410) await env.PUSH.delete(`sub:${box}`);
+      else webDelivered = response.ok;
+    } catch { /* FCM may still deliver even if Web Push fails. */ }
   }
+  if (env.FIREBASE_SERVICE_ACCOUNT_JSON) {
+    const rows = await env.DB.prepare('SELECT token FROM fcm_tokens WHERE box = ? LIMIT 20').bind(box).all();
+    for (const row of rows.results || []) {
+      try { if (await sendFcmToken(row.token, env)) fcmDelivered += 1; }
+      catch (error) { console.error('FCM delivery failed:', String(error?.message || error)); }
+    }
+  }
+  return json({ ok: true, delivered: webDelivered || fcmDelivered > 0, webDelivered, fcmDelivered });
 }
 
 
@@ -1186,7 +1280,7 @@ export default {
     try {
       if (path === '/api/v1/turn/credentials' && request.method === 'POST') return handleTurnCredentials(request, env);
       if (path === '/api/v1/health' && request.method === 'GET') {
-        return json({ ok: true, version: VERSION, push: Boolean(env.VAPID_PRIVATE && env.VAPID_PUBLIC) });
+        return json({ ok: true, version: VERSION, push: Boolean(env.VAPID_PRIVATE && env.VAPID_PUBLIC), fcm: Boolean(env.FIREBASE_SERVICE_ACCOUNT_JSON) });
       }
       if (path === '/api/v1/owner/recovery/save' && request.method === 'POST') return handleOwnerRecoverySave(request, env);
       if (path === '/api/v1/owner/recovery/load' && request.method === 'POST') return handleOwnerRecoveryLoad(request, env);
@@ -1195,6 +1289,7 @@ export default {
       if (path === '/api/v1/push/subscribe' && request.method === 'POST') return handlePushSubscribe(request, env);
       if (path === '/api/v1/push/unsubscribe' && request.method === 'POST') return handlePushUnsubscribe(request, env);
       if (path === '/api/v1/push/notify' && request.method === 'POST') return handlePushNotify(request, env);
+      if (path === '/api/v1/fcm/register' && request.method === 'POST') return handleFcmRegister(request, env);
       if (path === '/api/v1/reels' && request.method === 'GET') return handleReelsList(url, env);
       if (path === '/api/v1/reels' && request.method === 'POST') return handleReelPublish(request, env);
       if (path === '/api/v1/bot/call' && request.method === 'POST') return handleBotCall(request);

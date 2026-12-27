@@ -30,6 +30,7 @@ export interface NativeSavedFile { path: string; uri?: string; mimeType?: string
 
 interface PasargadNativeApi {
   authenticateOwnerAction(): Promise<{ authenticated: boolean }>;
+  getFcmToken(): Promise<{ token: string }>;
   getInfo(): Promise<{ versionCode: number; versionName: string; packageName: string; sdk: number }>;
   checkNotificationPermission(): Promise<{ granted: boolean }>;
   requestNotificationPermission(): Promise<{ granted: boolean }>;
