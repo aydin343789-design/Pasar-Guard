@@ -102,3 +102,13 @@ CREATE TABLE IF NOT EXISTS owner_recovery (
   bundle_json TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+ 
+-- Native Android FCM tokens are bound to opaque mailbox IDs, never message contents.
+CREATE TABLE IF NOT EXISTS fcm_tokens (
+  box TEXT NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (box, token)
+);
+CREATE INDEX IF NOT EXISTS fcm_tokens_box ON fcm_tokens (box);
