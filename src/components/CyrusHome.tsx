@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Bookmark, Film, Globe2, Grid2X2, Heart, MessageCircle, Network, Play, Plus, ShieldBan, ShieldCheck, UserRound } from 'lucide-react';
+import { Bookmark, Film, Globe2, Grid2X2, Heart, MessageCircle, Network, Play, Plus, Search, ShieldBan, ShieldCheck, UserRound } from 'lucide-react';
 import {
   CYRUS_LIFETIME, CYRUS_SAMPLE_AUTHOR, readCyrusEngagement, signCyrusEvent, STORY_LIFETIME,
   type CyrusEvent, type CyrusPost, type CyrusProfile, type CyrusRecord, type CyrusSettings,
@@ -33,10 +33,11 @@ const STORY_SAMPLES = SAMPLES.map((post, index): CyrusViewPost => ({ ...post, fo
   id: `${post.id}-story`, profile: { ...post.profile, name: ['تخت جمشید', 'دماوند', 'باغ ایرانی'][index] }, sampleUrl: post.cover,
 }));
 
-type Feed = 'home' | 'reels' | 'profile' | 'saved';
+type Feed = 'home' | 'search' | 'reels' | 'profile' | 'saved';
 
 const tabs = [
   { id: 'home' as const, label: 'خانه', icon: Grid2X2 },
+  { id: 'search' as const, label: 'جستجو', icon: Search },
   { id: 'reels' as const, label: 'ریلز', icon: Film },
   { id: 'profile' as const, label: 'پیج من', icon: UserRound },
   { id: 'saved' as const, label: 'ذخیره‌ها', icon: Bookmark },
@@ -72,6 +73,7 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
 }) {
   const [tab, setTab] = useState<Feed>('home');
   const [following, setFollowing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const [editor, setEditor] = useState<'profile' | 'reel' | 'story' | null>(null);
   const [resume, setResume] = useState<'reel' | 'story' | null>(null);
   const [viewer, setViewer] = useState<{ list: CyrusViewPost[]; index: number } | null>(null);
@@ -300,8 +302,23 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
     onDelete: (post: CyrusViewPost) => { void remove(post); }, onMesh: () => { setViewer(null); onMesh(); },
   };
 
-  const currentReels = tab === 'profile' ? pageReels : tab === 'saved' ? allReels.filter(isSaved)
-    : following ? realReels.filter((p) => isFollowingAuthor(p.author)) : allReels;
+  const searchResults = useMemo(() => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    const people = [...profiles.entries()]
+      .filter(([key, info]) => key !== myKey && !blockedSet.has(key) && !bannedSet.has(key)
+        && (!query || info.profile.name.toLocaleLowerCase().includes(query)
+          || info.profile.username.toLocaleLowerCase().includes(query)))
+      .sort((a, b) => a[1].profile.name.localeCompare(b[1].profile.name, 'fa'));
+    const matchingPosts = query ? allReels.filter((post) =>
+      post.caption.toLocaleLowerCase().includes(query)
+      || post.profile.name.toLocaleLowerCase().includes(query)
+      || post.profile.username.toLocaleLowerCase().includes(query)) : [];
+    return { people, posts: matchingPosts };
+  }, [searchQuery, profiles, myKey, blockedSet, bannedSet, allReels]);
+
+  const currentReels = tab === 'search' ? searchResults.posts
+    : tab === 'profile' ? pageReels : tab === 'saved' ? allReels.filter(isSaved)
+      : following ? realReels.filter((p) => isFollowingAuthor(p.author)) : allReels;
   const viewing = viewer?.list[viewer.index];
 
   // Live like/comment counts for the reels on screen (Instagram-style counters).
@@ -347,6 +364,26 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
 
         <div className={`cyrus-content ${tab === 'home' ? 'with-aside' : ''}`}>
           <div className="cyrus-content-main">
+            {tab === 'search' && <section className="cyrus-search" aria-label="جستجو در ایران‌ستاگرام">
+              <label className="cyrus-search-field">
+                <Search size={19} aria-hidden="true" />
+                <input type="search" value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="جستجوی نام، شناسه یا موضوع ریلز…" dir="auto" autoComplete="off" />
+                {searchQuery && <button type="button" onClick={() => setSearchQuery('')} aria-label="پاک کردن جستجو">×</button>}
+              </label>
+              <div className="cyrus-section-label"><h2>{searchQuery.trim() ? 'پیج‌های پیدا شده' : 'پیج‌های موجود در شبکه'}</h2><span>{toFaDigits(searchResults.people.length)} حساب</span></div>
+              {searchResults.people.length ? <div className="cyrus-search-people">
+                {searchResults.people.map(([key, info]) => <button type="button" key={key} className="cyrus-search-person" onClick={() => showAuthor(key)}>
+                  <Avatar name={info.profile.name} color={pickAvatarColor(key)} src={info.profile.avatar} size="md" />
+                  <span><strong>{info.profile.name}</strong><small dir="ltr">@{info.profile.username}</small></span>
+                  <span className="cyrus-search-follow">{isFollowingAuthor(key) ? 'دنبال می‌کنید' : 'مشاهدهٔ پیج'}</span>
+                </button>)}
+              </div> : <div className="cyrus-search-empty">پیجی با این مشخصات پیدا نشد.</div>}
+              {searchQuery.trim() && <><div className="cyrus-section-label"><h2>ریلزهای مرتبط</h2><span>{toFaDigits(searchResults.posts.length)} نتیجه</span></div>
+                {searchResults.posts.length ? gallery(searchResults.posts) : <div className="cyrus-search-empty">ریلزی با این عبارت پیدا نشد.</div>}
+              </>}
+            </section>}
+
             {tab === 'home' && <section className="cyrus-stories" aria-label="استوری‌ها">
               <div className="cyrus-section-label"><h2>استوری‌ها</h2><span>لحظه‌های ۲۴ ساعته</span></div>
               <div className="story-line no-scrollbar">
