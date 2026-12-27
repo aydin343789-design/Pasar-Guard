@@ -159,12 +159,17 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
   const pageStories = storiesByPage.get(activeAuthor) || [];
   const isSaved = (post: CyrusViewPost) => library.saved.includes(viewKey(post)) || library.saved.includes(post.id);
 
+  const isFollowingAuthor = (authorKey: string) => engagement.following.get(myKey)?.has(authorKey) ?? library.following.includes(authorKey);
+  const followerCountOf = (authorKey: string) => engagement.followers.get(authorKey)?.size || 0;
+  const followingCountOf = (authorKey: string) => engagement.following.get(authorKey)?.size || (authorKey === myKey ? library.following.length : 0);
+
   const reactions = (post: CyrusViewPost) => {
     const activity = engagement.likes.get(viewKey(post));
     const counts = [...(activity?.values() || [])].filter(Boolean).length;
     const legacy = activity?.get(myKey) === undefined && library.liked.includes(post.id);
     return { liked: activity?.get(myKey) ?? legacy, likeCount: counts + (legacy ? 1 : 0), saved: isSaved(post),
-      commentCount: engagement.comments.get(viewKey(post))?.length || 0, pendingLike: pendingLikes.has(viewKey(post)) };
+      commentCount: engagement.comments.get(viewKey(post))?.length || 0, pendingLike: pendingLikes.has(viewKey(post)),
+      isFollowing: !post.sample && post.author !== myKey && isFollowingAuthor(post.author) };
   };
 
   useEffect(() => {
@@ -195,6 +200,18 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
   };
 
   const record = async (event: CyrusEvent) => onRecord(await signCyrusEvent(identity, event));
+
+  const toggleFollow = async (targetAuthor: string) => {
+    if (targetAuthor === myKey || !/^[A-Za-z0-9_-]{43}$/.test(targetAuthor)) return;
+    const active = !isFollowingAuthor(targetAuthor);
+    try {
+      await record({ type: 'follow', targetAuthor, active, createdAt: timestamp() });
+      onLibrary({ following: active
+        ? [...new Set([...library.following, targetAuthor])]
+        : library.following.filter((key) => key !== targetAuthor) });
+      notify(active ? 'این پیج دنبال شد.' : 'دنبال‌کردن لغو شد.');
+    } catch { notify('تغییر دنبال‌کردن به شبکه نرسید. دوباره تلاش کنید.'); }
+  };
 
   const persistProfile = async (value: CyrusProfile) => {
     await record({ type: 'profile', profile: value, createdAt: timestamp() });
@@ -281,7 +298,7 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
   };
 
   const currentReels = tab === 'profile' ? pageReels : tab === 'saved' ? allReels.filter(isSaved)
-    : following ? realReels.filter((p) => library.following.includes(p.author)) : allReels;
+    : following ? realReels.filter((p) => isFollowingAuthor(p.author)) : allReels;
   const viewing = viewer?.list[viewer.index];
 
   // Live like/comment counts for the reels on screen (Instagram-style counters).
@@ -342,12 +359,12 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
             {tab === 'profile' && (profile ? <section className="cyrus-profile" aria-label="پروفایل پیج">
               <div className="cyrus-profile-avatar"><Avatar name={profile.name} color={pickAvatarColor(activeAuthor)} src={profile.avatar} size="xl" /></div>
               <div className="cyrus-profile-text"><span dir="ltr">@{profile.username}</span><h2>{profile.name}</h2>{profile.bio && <p dir="auto">{profile.bio}</p>}
-                <div className="cyrus-profile-counts"><span><b>{toFaDigits(pageReels.length)}</b> ریلز</span><span><b>{toFaDigits(pageStories.length)}</b> استوری فعال</span></div>
+                <div className="cyrus-profile-counts"><span><b>{toFaDigits(pageReels.length)}</b> ریلز</span><span><b>{toFaDigits(followerCountOf(activeAuthor))}</b> دنبال‌کننده</span><span><b>{toFaDigits(followingCountOf(activeAuthor))}</b> دنبال‌شونده</span></div>
               </div>
               <div className="cyrus-profile-actions">
                 {activeAuthor === myKey ? <><button type="button" className="pas-btn" onClick={() => { setResume(null); setEditor('profile'); }}>ویرایش پیج</button><button type="button" className="pas-btn" onClick={() => start('story')}><Plus size={15} /> استوری</button></>
                   : <>
-                    <button type="button" className="pas-btn" onClick={() => onLibrary({ following: toggle(library.following, activeAuthor) })}>{library.following.includes(activeAuthor) ? 'دنبال می‌کنید' : 'دنبال کردن'}</button>
+                    <button type="button" className="pas-btn" aria-pressed={isFollowingAuthor(activeAuthor)} onClick={() => { void toggleFollow(activeAuthor); }}>{isFollowingAuthor(activeAuthor) ? 'دنبال می‌کنید' : 'دنبال کردن'}</button>
                     {blockedSet.has(activeAuthor)
                       ? <button type="button" className="pas-btn cyrus-block-btn" onClick={() => { onBlock(activeAuthor, false); notify('رفع مسدودی انجام شد.'); }}><ShieldCheck size={15} /> رفع مسدودی</button>
                       : <button type="button" className="pas-btn cyrus-block-btn" onClick={() => { onBlock(activeAuthor, true); notify('این پیج روی دستگاه شما مسدود شد.'); }}><ShieldBan size={15} /> مسدود کردن</button>}
