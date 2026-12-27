@@ -47,6 +47,16 @@ function toggle(values: string[], key: string) {
   return values.includes(key) ? values.filter((value) => value !== key) : [...values, key];
 }
 
+const SEEN_STORIES_KEY = 'pasargad:iranstagram:seen:v1';
+
+function loadSeenStories(): Set<string> {
+  try {
+    const raw = localStorage.getItem(SEEN_STORIES_KEY);
+    const values: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string').slice(-200) : []);
+  } catch { return new Set(); }
+}
+
 function targetOf(post: CyrusViewPost) { return { author: post.author, postId: post.id }; }
 
 export function CyrusHome({ identity, library, records, mesh, netRef, relayLive, blocked, moderation, owner, onBlock, onReport,
@@ -74,6 +84,7 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
   const [tab, setTab] = useState<Feed>('home');
   const [following, setFollowing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [seenStories, setSeenStories] = useState<Set<string>>(loadSeenStories);
   const [editor, setEditor] = useState<'profile' | 'reel' | 'story' | null>(null);
   const [resume, setResume] = useState<'reel' | 'story' | null>(null);
   const [viewer, setViewer] = useState<{ list: CyrusViewPost[]; index: number } | null>(null);
@@ -97,6 +108,11 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
   };
 
   function timestamp() { return lastAction.current = Math.max(Date.now(), lastAction.current + 1); }
+
+  useEffect(() => {
+    try { localStorage.setItem(SEEN_STORIES_KEY, JSON.stringify([...seenStories].slice(-200))); }
+    catch { /* local-only story history is optional */ }
+  }, [seenStories]);
 
   useEffect(() => {
     const id = window.setInterval(() => setClock(Date.now()), 15_000);
@@ -189,6 +205,17 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
 
   const scrollTop = () => sectionRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   const browse = (next: Feed) => { setTab(next); setAuthor(null); setFollowing(false); setProfileTab('reels'); scrollTop(); };
+  const markStorySeen = (post: CyrusViewPost) => {
+    if (post.format !== 'story') return;
+    const key = viewKey(post);
+    setSeenStories((current) => current.has(key) ? current : new Set([...current, key].slice(-200)));
+  };
+  const openStory = (list: CyrusViewPost[], index: number) => {
+    const post = list[index];
+    if (post) markStorySeen(post);
+    setViewer({ list, index });
+  };
+
   const showAuthor = (issuer: string) => {
     if (!profiles.has(issuer)) return;
     setViewer(null);
@@ -390,9 +417,9 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
                 <button type="button" className="story-control is-own" onClick={() => start('story')}><span className="story-ring">{myProfile.avatar ? <img src={myProfile.avatar} alt="" /> : <UserRound size={27} strokeWidth={1.5} />}<b><Plus size={14} /></b></span><strong>استوری شما</strong></button>
                 {latestStories.map(({ key, list }) => {
                   const post = list[0];
-                  return <button key={key} type="button" className="story-control" onClick={() => setViewer({ list, index: 0 })}><span className="story-ring"><img src={post.profile.avatar || post.cover} alt="" /></span><strong>{post.profile.name}</strong></button>;
+                  return <button key={key} type="button" className={`story-control ${list.every((story) => seenStories.has(viewKey(story))) ? 'is-seen' : ''}`} onClick={() => openStory(list, 0)}><span className="story-ring"><img src={post.profile.avatar || post.cover} alt="" /></span><strong>{post.profile.name}</strong></button>;
                 })}
-                {STORY_SAMPLES.map((post, index) => <button key={post.id} type="button" className="story-control" onClick={() => setViewer({ list: STORY_SAMPLES, index })}><span className="story-ring"><img src={post.cover} alt="" /></span><strong>{post.profile.name}</strong></button>)}
+                {STORY_SAMPLES.map((post, index) => <button key={post.id} type="button" className={`story-control ${seenStories.has(viewKey(post)) ? 'is-seen' : ''}`} onClick={() => openStory(STORY_SAMPLES, index)}><span className="story-ring"><img src={post.cover} alt="" /></span><strong>{post.profile.name}</strong></button>)}
               </div>
             </section>}
 
@@ -419,7 +446,7 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
             </nav>}
 
             {tab === 'profile' && profile && profileTab === 'stories' ? <section className="cyrus-feed" aria-label="استوری‌های پیج">
-              {pageStories.length ? <div className="story-line no-scrollbar">{pageStories.map((post, index) => <button key={viewKey(post)} className="story-control" type="button" onClick={() => setViewer({ list: pageStories, index })}><span className="story-ring"><img src={post.cover} alt="" /></span><strong>استوری {toFaDigits(index + 1)}</strong></button>)}</div>
+              {pageStories.length ? <div className="story-line no-scrollbar">{pageStories.map((post, index) => <button key={viewKey(post)} className="story-control" type="button" onClick={() => openStory(pageStories, index)}><span className="story-ring"><img src={post.cover} alt="" /></span><strong>استوری {toFaDigits(index + 1)}</strong></button>)}</div>
                 : <div className="cyrus-empty"><Grid2X2 size={26} /><h3>استوری فعالی وجود ندارد</h3><p>استوری‌ها پس از ۲۴ ساعت از اینجا ناپدید می‌شوند.</p>{activeAuthor === myKey && <button type="button" className="pas-btn" onClick={() => start('story')}>افزودن استوری</button>}</div>}
             </section> : tab !== 'search' && (tab !== 'profile' || profile) && <section className="cyrus-feed" aria-label="ویدیوها">
               <div className="cyrus-section-label"><div><h2>{tab === 'saved' ? 'ریلزهای ذخیره‌شده' : tab === 'profile' ? 'ریلزهای پیج' : 'ریلزها'}</h2>{tab === 'home' && <button type="button" className="cyrus-view-feed" onClick={() => browse('reels')}>پخش پیوسته</button>}</div>
@@ -446,7 +473,7 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
       {(editor === 'reel' || editor === 'story') && <CyrusPostEditor initial={editor} onPublish={publish} onClose={() => setEditor(null)} />}
       {viewer && viewing && <CyrusViewer post={viewing} index={viewer.index} total={viewer.list.length} reaction={reactions(viewing)} actions={actions}
         own={viewing.author === myKey} social={social} mesh={mesh} assetVersion={assetVersion} paused={Boolean(commentsFor)}
-        onMove={(delta) => { const index = viewer.index + delta; if (index >= viewer.list.length && viewing.format === 'story') setViewer(null); else if (index >= 0 && index < viewer.list.length) setViewer({ ...viewer, index }); }} onClose={() => setViewer(null)} />}
+        onMove={(delta) => { const index = viewer.index + delta; if (index >= viewer.list.length && viewing.format === 'story') setViewer(null); else if (index >= 0 && index < viewer.list.length) { markStorySeen(viewer.list[index]); setViewer({ ...viewer, index }); } }} onClose={() => setViewer(null)} />}
       {commentsFor && <CyrusComments key={viewKey(commentsFor)} comments={engagement.comments.get(viewKey(commentsFor)) || []}
         profiles={profiles} myProfile={myProfile} myKey={myKey} social={social} post={commentsFor} onPost={(text) => writeComment(commentsFor, text)} onRemove={deleteComment} onAuthor={showAuthor} onClose={() => setCommentsFor(null)} />}
     </main>
