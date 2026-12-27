@@ -11,7 +11,8 @@
     "test:native-notifications": "node --test tests/native-notifications-contract.test.mjs",
     "test:owner-recovery": "node --test tests/owner-recovery-contract.test.mjs",
     "test:contact-backup": "node --test tests/contact-backup-contract.test.mjs",
-    "test:mesh-router": "tsx scripts/test-pasargad-mesh-router.ts"
+    "test:mesh-router": "tsx scripts/test-pasargad-mesh-router.ts",
+    "test:cyrus-follow": "tsx scripts/test-pasargad-cyrus-follow.ts"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
