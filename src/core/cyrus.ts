@@ -146,7 +146,7 @@ export function readCyrusEngagement(records: CyrusRecord[]) {
       comments.set(key, list);
     }
   }
-  return { likes, comments, followers, following };
+  return { likes, comments, followers, following, followState: followLatest };
 }
 
 export async function signCyrusEvent(identity: LocalIdentity, event: CyrusEvent): Promise<MeshItem> {
