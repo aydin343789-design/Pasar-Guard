@@ -39,6 +39,8 @@ jobs:
         run: npm run test:contact-backup
       - name: Three-node mesh routing simulation
         run: npm run test:mesh-router
+      - name: Signed social follow graph contract test
+        run: npm run test:cyrus-follow
       - name: TypeScript validation
         run: npx tsc --noEmit
       - name: Build web app
