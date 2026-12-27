@@ -159,7 +159,10 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
   const pageStories = storiesByPage.get(activeAuthor) || [];
   const isSaved = (post: CyrusViewPost) => library.saved.includes(viewKey(post)) || library.saved.includes(post.id);
 
-  const isFollowingAuthor = (authorKey: string) => engagement.following.get(myKey)?.has(authorKey) ?? library.following.includes(authorKey);
+  const isFollowingAuthor = (authorKey: string) => {
+    const signedState = engagement.followState.get(`${myKey}:${authorKey}`);
+    return signedState === undefined ? library.following.includes(authorKey) : signedState;
+  };
   const followerCountOf = (authorKey: string) => engagement.followers.get(authorKey)?.size || 0;
   const followingCountOf = (authorKey: string) => engagement.following.get(authorKey)?.size || (authorKey === myKey ? library.following.length : 0);
 
