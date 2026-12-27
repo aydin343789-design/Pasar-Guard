@@ -108,7 +108,7 @@ jobs:
           grep -q "package: name='ir.pasargad.messenger'" "$RUNNER_TEMP/apk-badging.txt"
           mkdir -p android/app/build/outputs/apk/release/verified
           cp "$RUNNER_TEMP/pasargad-release.apk" android/app/build/outputs/apk/release/verified/pasargad-release.apk
-          sha256sum android/app/build/outputs/apk/release/verified/pasargad-release.apk | tee "$RUNNER_TEMP/apk-sha256.txt"
+          sha256sum android/app/build/outputs/apk/release/verified/pasargad-release.apk | tee android/app/build/outputs/apk/release/verified/SHA256SUMS.txt
           rm -f "$KEYSTORE_PATH" "$RUNNER_TEMP/pasargad-aligned.apk"
 
       - name: Upload verified signed release APK
@@ -117,7 +117,6 @@ jobs:
           name: Pasargad-verified-release-apk
           path: |
             android/app/build/outputs/apk/release/verified/pasargad-release.apk
-            /home/runner/work/Pasar-Guard/Pasar-Guard/../_temp/apk-sha256.txt
           if-no-files-found: error
           retention-days: 30
 
