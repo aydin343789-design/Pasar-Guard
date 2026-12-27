@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Base64;
+import androidx.biometric.BiometricPrompt;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -34,6 +35,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Iterator;
+import java.util.concurrent.Executor;
 
 @CapacitorPlugin(
     name = "PasargadNative",
@@ -71,6 +73,43 @@ public class PasargadNativePlugin extends Plugin {
             channel.enableVibration(true);
             channel.setVibrationPattern(new long[] { 0, 180, 90, 180 });
             manager.createNotificationChannel(channel);
+        }
+    }
+
+        @PluginMethod
+    public void authenticateOwnerAction(PluginCall call) {
+        Activity activity = getActivity();
+        if (!(activity instanceof androidx.fragment.app.FragmentActivity)) {
+            call.reject("احراز هویت امن دستگاه در دسترس نیست.");
+            return;
+        }
+        try {
+            Executor executor = ContextCompat.getMainExecutor(getContext());
+            BiometricPrompt prompt = new BiometricPrompt(
+                (androidx.fragment.app.FragmentActivity) activity,
+                executor,
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        JSObject response = new JSObject();
+                        response.put("authenticated", true);
+                        call.resolve(response);
+                    }
+                    @Override public void onAuthenticationError(int code, CharSequence message) {
+                        call.reject("احراز هویت لغو شد یا انجام نشد: " + message);
+                    }
+                }
+            );
+            BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                .setTitle("تأیید مالک پاسارگاد")
+                .setSubtitle("برای ساخت پشتیبان هویت مالک، قفل گوشی را تأیید کنید")
+                .setAllowedAuthenticators(
+                    androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
+                    | androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+                .build();
+            prompt.authenticate(info);
+        } catch (Exception error) {
+            call.reject("احراز هویت امن دستگاه در دسترس نیست.", error);
         }
     }
 

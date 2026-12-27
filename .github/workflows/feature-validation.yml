@@ -2,7 +2,7 @@ name: Validate Pasargad feature branch
 
 on:
   push:
-    branches: [feat/telegram-resilient-transport, fix/unified-contact-invite-avatar, fix/android-native-notifications, feat/owner-identity-recovery]
+    branches: [feat/telegram-resilient-transport, fix/unified-contact-invite-avatar, fix/android-native-notifications, feat/owner-identity-recovery, fix/owner-recovery-device-auth-and-relay-errors]
     paths:
       - 'src/**'
       - 'tests/**'

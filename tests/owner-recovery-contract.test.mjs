@@ -15,6 +15,9 @@ const files = [
   'cloudflare/schema.sql',
   '.github/workflows/cloudflare-ai-deploy.yml',
   'src/core/shortLinks.ts',
+  'src/core/native.ts',
+  'plugins/pasargad-native/android/src/main/java/ir/pasargad/nativebridge/PasargadNativePlugin.java',
+  'plugins/pasargad-native/android/build.gradle',
 ];
 const content = Object.fromEntries(await Promise.all(files.map(async (path) => [
   path, await readFile(new URL(path, root), 'utf8'),
@@ -64,4 +67,19 @@ test('creator contact and fresh-install screen expose the hidden three-tap recov
   }
   assert.match(content['src/components/OwnerRecoveryDialog.tsx'], /onRestore\(recovered\)/);
   assert.match(content['src/components/OwnerRecoveryDialog.tsx'], /گفتگوها و اطلاعات محلی/);
+});
+
+
+test('owner backup creation requires native device credential authentication and native relay transport', () => {
+  const dialog = content['src/components/OwnerRecoveryDialog.tsx'];
+  const nativeApi = content['src/core/native.ts'];
+  const java = content['plugins/pasargad-native/android/src/main/java/ir/pasargad/nativebridge/PasargadNativePlugin.java'];
+  assert.match(dialog, /authenticateOwnerAction\(\)/);
+  assert.match(dialog, /ساخت پشتیبان مالک فقط در نسخهٔ اندروید/);
+  assert.match(nativeApi, /authenticateOwnerAction\(\): Promise/);
+  assert.match(java, /BiometricPrompt/);
+  assert.match(java, /DEVICE_CREDENTIAL/);
+  assert.match(content['plugins/pasargad-native/android/build.gradle'], /androidx\.biometric:biometric/);
+  assert.match(content['src/core/cloud.ts'], /smartFetch/);
+  assert.match(content['src/core/cloud.ts'], /جدول owner_recovery/);
 });
