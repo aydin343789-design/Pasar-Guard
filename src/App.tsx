@@ -1253,7 +1253,7 @@ export function App() {
   const drainInbox = useCallback(async (loud = false) => {
     const cur = stateRef.current;
     const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
-    if (!cur?.identity || !url || !navigator.onLine || document.visibilityState === 'hidden') return 0;
+    if (!cur?.identity || !url || !navigator.onLine) return 0;
     const pending = await cloudDrainInbox(url, cur.identity);
     let count = 0;
     for (const message of pending) if (ingest(message.wire, 'relay').ok) count += 1;
