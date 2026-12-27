@@ -122,7 +122,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       : `${Math.max(1, Math.round(bytes / 1024))} کیلوبایت`;
 
   const moderate = (kind: ModerationKind, params: Parameters<typeof onModerate>[1]) => {
-    try { onModerate(kind, params); onNotify('در فید کورش اعمال شد.'); }
+    try { onModerate(kind, params); onNotify('در فید ایران‌ستاگرام اعمال شد.'); }
     catch (error) { onNotify((error as Error).message || 'انجام نشد.'); }
   };
 
@@ -190,7 +190,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             { id: 'privacy' as const, label: 'حریم خصوصی', icon: Shield },
             { id: 'notifications' as const, label: 'اعلان‌ها', icon: Bell },
             { id: 'bots' as const, label: 'ربات‌ها', icon: Send },
-            { id: 'cyrus' as const, label: 'کورش', icon: ShieldAlert },
+            { id: 'cyrus' as const, label: 'ایران‌ستاگرام', icon: ShieldAlert },
             { id: 'data' as const, label: 'داده', icon: Database },
           ].map((item) => {
             const Icon = item.icon;
@@ -706,7 +706,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   این کلید مالک رسمیِ تعبیه‌شده در برنامه است. اقدامات فقط پس از امضای دیجیتال و انتشار موفق روی رله‌ها برای نسخه‌های دیگر اعمال می‌شوند؛ در صورت قطع رله، پیام خطا نمایش داده می‌شود.
                 </div>
               </> : <>
-                <Section title="مدیریت سراسری کورش">
+                <Section title="مدیریت سراسری ایران‌ستاگرام">
                   <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
                     این پنل فقط برای هویت مالک رسمیِ مورد اعتمادِ داخل نسخهٔ برنامه فعال است. واردکردن کلید عمومی یا ثبت حساب شخصی، مالکیت ایجاد نمی‌کند؛ برای گزارش یا پنهان‌کردن پیج‌ها از ابزارهای شخصی استفاده کنید.
                   </p>
