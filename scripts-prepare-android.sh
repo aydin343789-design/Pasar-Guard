@@ -23,7 +23,12 @@ if app_start < 0:
     raise SystemExit('Android application element was not found')
 app_end=s.find('>', app_start)
 app=s[app_start:app_end]
-for attr, value in [('android:icon', '@mipmap/ic_launcher'), ('android:roundIcon', '@mipmap/ic_launcher_round')]:
+for attr, value in [
+    ('android:icon', '@mipmap/ic_launcher'),
+    ('android:roundIcon', '@mipmap/ic_launcher_round'),
+    ('android:allowBackup', 'false'),
+    ('android:fullBackupContent', 'false'),
+]:
     if attr not in app:
         app += f' {attr}="{value}"'
 s=s[:app_start] + app + s[app_end:]

@@ -60,3 +60,22 @@ The simulation is deliberately labelled as a simulation. It must never be report
 - Relay selection must use ephemeral latency/success measurements or an explicitly selected coarse region.
 - Relays store opaque ciphertext only; keep routing metadata minimal and apply short retention.
 - Mesh node identifiers are pseudonymous cryptographic routing identifiers; do not expose them as a searchable real-world identity directory.
+
+
+## Additional privacy requirements from the owner — 2026-12-28
+
+The following rules are release requirements, not optional diagnostics preferences:
+
+- Diagnostic allowlist: transport type, generic success/failure outcome, coarse error code, aggregate latency/throughput/byte-count buckets, hop-count bucket, retry count, and queue depth. Do not attach these metrics to a user, contact, device, mailbox, message, or stable session.
+- Never log or expose in diagnostics: message text or media, names, handles, phone numbers, address-book entries, public/private keys, mailbox tags, contact IDs, message IDs, FCM tokens, BLE/Wi-Fi MAC addresses, IP addresses, SSID/BSSID, device names, or per-peer RSSI.
+- The current Iran source emits peer address, node ID, and RSSI through `MeshNativePlugin.emitPeerEvent`; `startMeshService` persists a stable node ID in SharedPreferences; and `BleMeshEngine` advertises a short prefix derived from that stable ID. These paths must be redesigned before porting. Use short-lived random discovery identifiers and keep radio addresses only in volatile memory for the active connection.
+- Do not persist story-view history or other behavioral analytics. The Iranstagram port in Pasargad keeps story-view indicators in memory for the current app session only.
+- Android automatic cloud backup is disabled in the APK preparation step so local identity material and private app data are not copied into Android backup services. The app's explicit encrypted user-controlled backup remains separate.
+- Current push storage needs a separate privacy remediation before claiming strict data minimization: the Worker currently stores raw FCM registration tokens in D1 and raw Web Push subscription endpoint/keys in KV. These are operational routing endpoints rather than message content, but they are stable device-linked identifiers. They are not written to diagnostic logs; nevertheless, they should be encrypted at rest with a dedicated Worker secret and an opaque lookup index, with short retention and no owner-facing inspection endpoint. Until that is implemented, do not claim that all device-linked metadata is inaccessible to the owner.
+
+### Mesh release blockers reaffirmed
+
+- Replace the persistent 32-bit node alias with a versioned privacy-preserving routing design; do not simply widen the stable identifier.
+- Remove unsigned delivery receipts and only mark delivery after a valid end-to-end authenticated acknowledgement.
+- Do not mark messages delivered after socket write or BLE enqueue.
+- Do not copy the standalone Iran Kotlin module until the missing Gradle/Kotlin integration, Capacitor bridge method mismatch, permissions, service lifecycle, and physical-device tests are addressed.
