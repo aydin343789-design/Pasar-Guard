@@ -86,6 +86,24 @@ export async function cloudHealth(url: string) {
   try { return await res.json() as { ok: boolean; push: boolean; version: string }; } catch { return null; }
 }
 
+/** Fetch short-lived Cloudflare TURN credentials without exposing the TURN key to the app. */
+export async function cloudTurnIceServers(url: string, identity: LocalIdentity): Promise<RTCIceServer[]> {
+  const res = await call(normalizeCloudUrl(url), '/api/v1/turn/credentials', auth(identity), 12_000);
+  if (!res?.ok) return [];
+  try {
+    const data = await res.json() as { iceServers?: RTCIceServer[] };
+    if (!Array.isArray(data.iceServers)) return [];
+    return data.iceServers.filter((server) => {
+      const urls = server.urls;
+      return typeof urls === 'string' ? /^(stun|stuns|turn|turns):/.test(urls)
+        : Array.isArray(urls) && urls.length > 0 && urls.every((item) => typeof item === 'string'
+          && /^(stun|stuns|turn|turns):/.test(item));
+    });
+  } catch {
+    return [];
+  }
+}
+
 /** Queue a sealed DM for an offline peer. The wire is opaque ciphertext. */
 export async function cloudStoreEnvelope(url: string, recipientEdPub: string, envelopeId: string, wire: string) {
   const res = await call(url, '/api/v1/inbox/store', { box: inboxIdFor(recipientEdPub), id: envelopeId, wire }, 10_000);

@@ -1,0 +1,17 @@
+{
+  "name": "pasargad-files",
+  "version": "1.0.0",
+  "description": "Native Android file download, save and open support for Pasargad",
+  "license": "GPL-3.0-or-later",
+  "files": [
+    "android/"
+  ],
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  },
+  "peerDependencies": {
+    "@capacitor/core": ">=7.0.0"
+  }
+}

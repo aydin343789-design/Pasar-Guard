@@ -16,7 +16,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock, onWipe }) => {
     if (!passcode.trim()) return;
     const ok = onUnlock(passcode);
     if (!ok) {
-      setError('رمز عبور نادرست است. دوباره تلاش کنید.');
+      setError('رمز اشتباه بود؛ اطلاعات محلی این دستگاه پاک شده است.');
       setPasscode('');
     }
   };
@@ -40,7 +40,7 @@ export const LockScreen: React.FC<LockScreenProps> = ({ onUnlock, onWipe }) => {
           پاسارگاد قفل است
         </h2>
         <p className="text-xs mt-1.5 leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
-          همه کلیدها و پیام‌ها با کلید مشتق از رمز شما (PBKDF2-SHA256) رمزنگاری شده‌اند. هیچ سروری امکان بازیابی رمز را ندارد.
+          اطلاعات محلی با رمز شما محافظت می‌شود. طبق سیاست امنیتی فعال، هر بار واردکردن رمز اشتباه باعث پاک‌شدن اطلاعات محلی پاسارگاد در این دستگاه می‌شود.
         </p>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-3">

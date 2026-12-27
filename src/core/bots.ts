@@ -65,8 +65,13 @@ export function resolveBotConfig(settings: BotSettings, platform: BotPlatform): 
   const legacy = platform === (settings.botPlatform || 'telegram')
     ? { token: settings.botToken, chatId: settings.botChatId, bridgeUrl: settings.bridgeUrl }
     : {};
-  const bridge = (own?.bridgeUrl || legacy.bridgeUrl || '').trim().replace(/\/+$/, '');
-  const safeBridge = /^https?:\/\//i.test(bridge) && !bridge.includes('example.com') ? bridge : '';
+  const bridgeRaw = (own?.bridgeUrl || legacy.bridgeUrl || '').trim();
+  // Accept several independently hosted bridges, separated by commas, semicolons or newlines.
+  // Keep only explicit HTTP(S) endpoints and cap the list to avoid long retry chains.
+  const safeBridge = [...new Set(bridgeRaw.split(/[\n,;]+/).map((value) => value.trim().replace(/\/+$/, '')))]
+    .filter((value) => /^https?:\/\//i.test(value) && !value.includes('example.com'))
+    .slice(0, 5)
+    .join(',');
   return {
     token: (own?.token || legacy.token || '').trim(),
     chatId: (own?.chatId || legacy.chatId || '').trim(),
@@ -142,24 +147,24 @@ export async function callBot(
     if (networkFailure && platform === 'telegram') directBlockedUntil[platform] = Date.now() + 120_000;
   }
 
-  // Tier 2: Optional personal bridge (especially helpful for Bale/Rubika inside Iran)
-  if (bridgeUrl) {
+  // Tier 2: independently hosted bridges. A failed bridge never blocks the next one.
+  const bridgeCandidates = [...new Set((bridgeUrl || '').split(/[\n,;]+/).map((value) => value.trim().replace(/\/+$/, '')).filter(Boolean))].slice(0, 5);
+  for (const candidate of bridgeCandidates) {
     try {
-      const path = method === 'sendMessage' ? '/api/v1/send-manual' : '/api/v1/bot/call';
-      const body = method === 'sendMessage'
-        ? { platform, token, chat_id: params.chat_id, text: params.text }
-        : { platform, token, method, params };
-      const response = await smartFetch(`${bridgeUrl}${path}`, {
+      const response = await smartFetch(`${candidate}/api/v1/bot/call`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ platform, token, method, params }),
         credentials: 'omit',
-        timeoutMs: 12000,
+        timeoutMs: 9000,
       });
       const data = await response.json().catch(() => null);
-      if (data) return { data, via: 'bridge' };
+      if (data && response.ok) {
+        if (data.diagnostic === 'upstream_timeout' || data.diagnostic === 'upstream_unreachable') continue;
+        return { data, via: 'bridge' };
+      }
     } catch {
-      // Try worker relay next
+      // Continue to the next independent bridge.
     }
   }
 

@@ -30,6 +30,23 @@ s=s[:app_start] + app + s[app_end:]
 p.write_text(s)
 PY
 "$ROOT/scripts-copy-android-res.sh"
+
+# Reuse Capacitor's existing FileProvider and add the app-private download directory.
+python - "$RES/xml/file_paths.xml" <<'PY'
+from pathlib import Path
+import sys
+p=Path(sys.argv[1])
+p.parent.mkdir(parents=True, exist_ok=True)
+if p.exists():
+    s=p.read_text()
+else:
+    s='<?xml version="1.0" encoding="utf-8"?>\n<paths xmlns:android="http://schemas.android.com/apk/res/android">\n</paths>\n'
+entry='<external-files-path name="pasargad_downloads" path="Download/" />'
+if entry not in s:
+    s=s.replace('</paths>', f'    {entry}\n</paths>')
+p.write_text(s)
+PY
+
 # Capacitor creates a default drawable-v24 foreground vector during `cap add`.
 # Remove it so the repository's Pasargad foreground bitmap is used by adaptive icons.
 rm -f "$RES/drawable-v24/ic_launcher_foreground.xml"

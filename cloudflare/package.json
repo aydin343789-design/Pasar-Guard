@@ -8,6 +8,9 @@
     "test": "node test-local.mjs",
     "deploy": "wrangler deploy"
   },
+  "dependencies": {
+    "@noble/curves": "^2.5.1"
+  },
   "devDependencies": {
     "wrangler": "^4.176.0"
   }
