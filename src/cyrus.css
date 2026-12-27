@@ -309,3 +309,5 @@
   .cyrus-search-person { gap: 9px; padding-inline: 5px; }
   .cyrus-search-follow { font-size: 10px; }
 }
+
+.cyrus-page .story-control.is-seen .story-ring { background: var(--pas-quiet); }
