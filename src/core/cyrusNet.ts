@@ -60,6 +60,8 @@ export function cyrusTopicHash(postKey: string) {
 export const cyrusTopics = {
   feed: () => `${CYRUS_NET_PREFIX}/u/+`,
   channel: (author: string) => `${CYRUS_NET_PREFIX}/u/${author}`,
+  follow: (targetAuthor: string, follower: string) => `${CYRUS_NET_PREFIX}/f/${targetAuthor}/${follower}`,
+  followAll: () => `${CYRUS_NET_PREFIX}/f/+/+`,
   like: (target: CyrusTarget, liker: string) => `${CYRUS_NET_PREFIX}/e/${target.author}/${target.postId}/${liker}`,
   likeSub: (target: CyrusTarget) => `${CYRUS_NET_PREFIX}/e/${target.author}/${target.postId}/+`,
   comment: (target: CyrusTarget, issuer: string, id: string) =>
@@ -276,7 +278,7 @@ export class CyrusNet {
 
   /** Base subscriptions required while the app is online. */
   baseTopics(ownPosts: { target: CyrusTarget; asset: LargeMediaReference; mime: string }[], isModerator: boolean) {
-    const topics = [cyrusTopics.feed(), cyrusTopics.bans(), cyrusTopics.takedowns()];
+    const topics = [cyrusTopics.feed(), cyrusTopics.followAll(), cyrusTopics.bans(), cyrusTopics.takedowns()];
     if (isModerator) topics.push(cyrusTopics.reports());
     for (const post of ownPosts.slice(0, CYRUS_CHANNEL_POSTS)) {
       topics.push(cyrusTopics.commentSub(post.target));
@@ -289,7 +291,7 @@ export class CyrusNet {
     if (!isCyrusNetTopic(topic) || !payload) return;
     const rest = topic.slice(CYRUS_NET_PREFIX.length + 1);
     if (rest.startsWith('u/')) return this.readChannel(payload, rest.slice(2));
-    if (rest.startsWith('e/') || rest.startsWith('c/')) {
+    if (rest.startsWith('e/') || rest.startsWith('c/') || rest.startsWith('f/')) {
       const myKey = this.handlers.identity()?.ed25519Public;
       void readBlob(payload).then((record) => {
         if (!record) return;
@@ -361,6 +363,7 @@ export class CyrusNet {
     }
     const blob = rawRecord(identity, record);
     if (event.type === 'like') relay.publish(cyrusTopics.like(event.target, identity.ed25519Public), blob, true);
+    else if (event.type === 'follow') relay.publish(cyrusTopics.follow(event.targetAuthor, identity.ed25519Public), blob, true);
     else if (event.type === 'comment' || event.type === 'remove-comment') {
       relay.publish(cyrusTopics.comment(event.target, identity.ed25519Public, event.id), blob, true);
     }
