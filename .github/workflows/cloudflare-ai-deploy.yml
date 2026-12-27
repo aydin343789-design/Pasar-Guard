@@ -72,6 +72,18 @@ jobs:
           else
             echo "TURN_KEY_ID/TURN_KEY_API_TOKEN are not configured; Mesh will use STUN fallback."
           fi
+      - name: Configure VAPID Web Push keys
+        working-directory: cloudflare
+        env:
+          VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
+          VAPID_PUBLIC: ${{ secrets.VAPID_PUBLIC }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$VAPID_PRIVATE" || { echo "Missing VAPID_PRIVATE repository secret"; exit 1; }
+          test -n "$VAPID_PUBLIC" || { echo "Missing VAPID_PUBLIC repository secret"; exit 1; }
+          printf '%s' "$VAPID_PRIVATE" | npx wrangler secret put VAPID_PRIVATE --config wrangler.toml
+          printf '%s' "$VAPID_PUBLIC" | npx wrangler secret put VAPID_PUBLIC --config wrangler.toml
       - name: Apply D1 schema (including encrypted owner recovery)
         working-directory: cloudflare
         env:
