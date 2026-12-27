@@ -61,7 +61,10 @@ jobs:
       - name: Build web app
         env:
           VITE_RELEASE_NUMBER: ${{ github.run_number }}
-        run: npx vite build
+          VITE_VAPID_PUBLIC: ${{ secrets.VAPID_PUBLIC }}
+        run: |
+          test -n "$VITE_VAPID_PUBLIC" || { echo "::error::Missing VAPID_PUBLIC repository secret"; exit 1; }
+          npx vite build
 
       - name: Generate Android project
         run: npx cap add android
