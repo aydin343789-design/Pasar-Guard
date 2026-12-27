@@ -31,5 +31,6 @@ assert(result.following.get(alice)?.has(bob) !== true, 'Latest signed unfollow o
 assert(result.followState.get(`${alice}:${bob}`) === false, 'Signed unfollow state overrides legacy local follow fallback');
 assert(result.following.get(alice)?.has(carol) === true, 'Signed follow appears in follower graph');
 assert(result.followers.get(bob)?.has(bob) !== true, 'Self-follow is ignored');
+assert(!result.followState.has(`${bob}:${bob}`), 'Self-follow does not create a signed edge');
 assert(result.following.get(carol)?.has(bob) === true, 'Independent user follow is aggregated');
 console.log('\\nALL SIGNED FOLLOW GRAPH CHECKS PASSED');
