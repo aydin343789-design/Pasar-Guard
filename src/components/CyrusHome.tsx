@@ -312,7 +312,7 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
     const matchingPosts = query ? allReels.filter((post) =>
       post.caption.toLocaleLowerCase().includes(query)
       || post.profile.name.toLocaleLowerCase().includes(query)
-      || post.profile.username.toLocaleLowerCase().includes(query)) : [];
+      || post.profile.username.toLocaleLowerCase().includes(query)) : allReels;
     return { people, posts: matchingPosts };
   }, [searchQuery, profiles, myKey, blockedSet, bannedSet, allReels]);
 
@@ -379,7 +379,7 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
                   <span className="cyrus-search-follow">{isFollowingAuthor(key) ? 'دنبال می‌کنید' : 'مشاهدهٔ پیج'}</span>
                 </button>)}
               </div> : <div className="cyrus-search-empty">پیجی با این مشخصات پیدا نشد.</div>}
-              {searchQuery.trim() && <><div className="cyrus-section-label"><h2>ریلزهای مرتبط</h2><span>{toFaDigits(searchResults.posts.length)} نتیجه</span></div>
+              {searchQuery.trim() && <><div className="cyrus-section-label"><h2>{searchQuery.trim() ? 'ریلزهای مرتبط' : 'ریلزهای تازه در شبکه'}</h2><span>{toFaDigits(searchResults.posts.length)} نتیجه</span></div>
                 {searchResults.posts.length ? gallery(searchResults.posts) : <div className="cyrus-search-empty">ریلزی با این عبارت پیدا نشد.</div>}
               </>}
             </section>}
