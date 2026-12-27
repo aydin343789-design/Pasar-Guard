@@ -337,7 +337,7 @@ async function handlePushNotify(request, env) {
     const rows = await env.DB.prepare('SELECT token FROM fcm_tokens WHERE box = ? LIMIT 20').bind(box).all();
     for (const row of rows.results || []) {
       try { if (await sendFcmToken(row.token, env)) fcmDelivered += 1; }
-      catch (error) { console.error('FCM delivery failed:', String(error?.message || error)); }
+      catch { console.error('FCM delivery failed'); }
     }
   }
   return json({ ok: true, delivered: webDelivered || fcmDelivered > 0, webDelivered, fcmDelivered });
