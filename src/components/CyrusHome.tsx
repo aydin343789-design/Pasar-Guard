@@ -11,7 +11,7 @@ import { bytesToHex, formatDurationFa, pickAvatarColor, randomBytes, toFaDigits 
 import { prepareAsset } from '../core/largeMedia';
 import type { LanMesh } from '../core/lanMesh';
 import type { MeshItem } from '../core/meshStorage';
-import type { LocalIdentity } from '../core/types';
+import type { Chat, Contact, LocalIdentity } from '../core/types';
 import { Avatar } from './Avatar';
 import { CyrusPostEditor, CyrusProfileEditor } from './CyrusEditors';
 import {
@@ -60,7 +60,7 @@ function loadSeenStories(): Set<string> {
 function targetOf(post: CyrusViewPost) { return { author: post.author, postId: post.id }; }
 
 export function CyrusHome({ identity, library, records, mesh, netRef, relayLive, blocked, moderation, owner, onBlock, onReport,
-  onModerate, assetVersion, target, connected, onLibrary, onRecord, onMesh, notify }: {
+  onModerate, assetVersion, target, connected, onLibrary, onRecord, onMesh, notify, chats = [], contacts = [], onOpenChat, onSendDirectToChat }: {
   identity: LocalIdentity;
   library: CyrusSettings;
   records: CyrusRecord[];
@@ -80,11 +80,18 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
   onRecord: (item: MeshItem) => Promise<void>;
   onMesh: () => void;
   notify: (message: string) => void;
+  chats?: Chat[];
+  contacts?: Contact[];
+  onOpenChat?: (chatId: string) => void;
+  onSendDirectToChat?: (chatId: string, text: string) => Promise<boolean | void> | boolean | void;
 }) {
   const [tab, setTab] = useState<Feed>('home');
   const [following, setFollowing] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [seenStories, setSeenStories] = useState<Set<string>>(loadSeenStories);
+  const [sharePost, setSharePost] = useState<CyrusViewPost | null>(null);
+  const [shareSearch, setShareSearch] = useState('');
+  const [shareBusy, setShareBusy] = useState<string | null>(null);
   const [editor, setEditor] = useState<'profile' | 'reel' | 'story' | null>(null);
   const [resume, setResume] = useState<'reel' | 'story' | null>(null);
   const [viewer, setViewer] = useState<{ list: CyrusViewPost[]; index: number } | null>(null);
@@ -92,6 +99,7 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
   useBackLayer(Boolean(editor), () => setEditor(null));
   useBackLayer(Boolean(viewer), () => setViewer(null));
   useBackLayer(Boolean(commentsFor), () => setCommentsFor(null));
+  useBackLayer(Boolean(sharePost), () => setSharePost(null));
   const [pendingLikes, setPendingLikes] = useState<Set<string>>(() => new Set());
   const [author, setAuthor] = useState<string | null>(null);
   useBackLayer(Boolean(author), () => setAuthor(null));
@@ -329,7 +337,7 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
 
   const actions = {
     onLike: (post: CyrusViewPost) => { void react(post); }, onComments: setCommentsFor, onSave: save,
-    onShare: (post: CyrusViewPost) => { void share(post); }, onAuthor: (post: CyrusViewPost) => showAuthor(post.author),
+    onShare: (post: CyrusViewPost) => { void share(post); }, onDirectShare: setSharePost, onAuthor: (post: CyrusViewPost) => showAuthor(post.author),
     onDelete: (post: CyrusViewPost) => { void remove(post); }, onMesh: () => { setViewer(null); onMesh(); },
   };
 
@@ -346,6 +354,36 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
       || post.profile.username.toLocaleLowerCase().includes(query)) : allReels;
     return { people, posts: matchingPosts };
   }, [searchQuery, profiles, myKey, blockedSet, bannedSet, allReels]);
+
+  const shareableChats = useMemo(() => {
+    const query = shareSearch.trim().toLocaleLowerCase();
+    return chats.filter((chat) => chat.kind === 'direct' && !chat.aiAssistant && !chat.botPlatform)
+      .filter((chat) => {
+        if (!query) return true;
+        const contact = contacts.find((item) => item.id === chat.contactId);
+        return chat.title.toLocaleLowerCase().includes(query)
+          || (chat.subtitle || '').toLocaleLowerCase().includes(query)
+          || (contact?.handle || '').toLocaleLowerCase().includes(query);
+      }).sort((a, b) => (b.lastMessageAt || 0) - (a.lastMessageAt || 0));
+  }, [chats, contacts, shareSearch]);
+
+  const sendPostToChat = async (chatId: string) => {
+    if (!sharePost || !onSendDirectToChat || shareBusy) return;
+    setShareBusy(chatId);
+    try {
+      const url = new URL(window.location.href);
+      url.search = '';
+      url.hash = sharePost.sample ? 'cyrus' : `cyrus/${sharePost.id}`;
+      const kind = sharePost.format === 'story' ? 'استوری' : 'ریلز';
+      const payload = `${kind} از ${sharePost.profile.name}${sharePost.caption ? `: «${sharePost.caption}»` : ''}\n${sharePost.sample ? (sharePost.sampleUrl || sharePost.cover) : url.href}`;
+      const result = await onSendDirectToChat(chatId, payload);
+      if (result === false) { notify('ارسال در چت رمزنگاری‌شده انجام نشد.'); return; }
+      notify('انتشار در چت رمزنگاری‌شدهٔ پاسارگاد ارسال شد.');
+      setSharePost(null);
+      setShareSearch('');
+    } catch { notify('ارسال در چت انجام نشد.'); }
+    finally { setShareBusy(null); }
+  };
 
   const currentReels = tab === 'search' ? searchResults.posts
     : tab === 'profile' ? pageReels : tab === 'saved' ? allReels.filter(isSaved)
@@ -478,6 +516,24 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
       {viewer && viewing && <CyrusViewer post={viewing} index={viewer.index} total={viewer.list.length} reaction={reactions(viewing)} actions={actions}
         own={viewing.author === myKey} social={social} mesh={mesh} assetVersion={assetVersion} paused={Boolean(commentsFor)}
         onMove={(delta) => { const index = viewer.index + delta; if (index >= viewer.list.length && viewing.format === 'story') setViewer(null); else if (index >= 0 && index < viewer.list.length) { markStorySeen(viewer.list[index]); setViewer({ ...viewer, index }); } }} onClose={() => setViewer(null)} />}
+      {sharePost && <div className="cyrus-share-overlay" role="presentation" onClick={() => setSharePost(null)}>
+        <section className="cyrus-share-sheet" role="dialog" aria-modal="true" aria-label="ارسال انتشار در چت" onClick={(event) => event.stopPropagation()}>
+          <header><div><h2>ارسال به چت پاسارگاد</h2><p>لینک انتشار از طریق گفتگوی رمزنگاری‌شده فرستاده می‌شود.</p></div>
+            <button type="button" onClick={() => setSharePost(null)} aria-label="بستن">×</button></header>
+          <label className="cyrus-share-search"><Search size={17} /><input value={shareSearch} onChange={(event) => setShareSearch(event.target.value)} placeholder="جستجوی مخاطب…" dir="auto" /></label>
+          <div className="cyrus-share-list">
+            {shareableChats.map((chat) => <div className="cyrus-share-row" key={chat.id}>
+              <Avatar name={chat.title} color={chat.avatarColor} src={chat.avatarUrl} size="md" />
+              <span><strong>{chat.title}</strong><small>{chat.subtitle || 'گفتگوی رمزنگاری‌شده'}</small></span>
+              <button type="button" disabled={!onSendDirectToChat || Boolean(shareBusy)} onClick={() => { void sendPostToChat(chat.id); }}>
+                {shareBusy === chat.id ? 'در حال ارسال…' : 'ارسال'}
+              </button>
+              {onOpenChat && <button type="button" className="cyrus-share-open" onClick={() => { setSharePost(null); onOpenChat(chat.id); }}>بازکردن</button>}
+            </div>)}
+            {!shareableChats.length && <p className="cyrus-share-empty">مخاطب مستقیمی پیدا نشد. ابتدا مخاطب را به پاسارگاد اضافه کنید.</p>}
+          </div>
+        </section>
+      </div>}
       {commentsFor && <CyrusComments key={viewKey(commentsFor)} comments={engagement.comments.get(viewKey(commentsFor)) || []}
         profiles={profiles} myProfile={myProfile} myKey={myKey} social={social} post={commentsFor} onPost={(text) => writeComment(commentsFor, text)} onRemove={deleteComment} onAuthor={showAuthor} onClose={() => setCommentsFor(null)} />}
     </main>
