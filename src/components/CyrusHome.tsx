@@ -335,11 +335,11 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
     <main className={`cyrus-page tg-scroll ${tab === 'reels' ? 'has-reels' : ''}`} ref={sectionRef} aria-labelledby="cyrus-title">
       <div className="cyrus-wrap" inert={Boolean(editor || viewer || commentsFor)}>
         <header className="cyrus-intro">
-          <div><div className="cyrus-eyebrow"><span /> رسانهٔ پاسارگاد</div><h1 id="cyrus-title">کورش بزرگ</h1><p>ریلزها، استوری‌ها و روایت‌های همهٔ کاربران، در یک فید.</p>
+          <div><div className="cyrus-eyebrow"><span /> رسانهٔ پاسارگاد</div><h1 id="cyrus-title">ایران‌ستاگرام</h1><p>ریلزها، استوری‌ها و روایت‌های همهٔ کاربران، در یک فید.</p>
             <span className={`cyrus-live ${relayLive ? 'is-live' : ''}`} role="status"><Globe2 size={13} /> {relayLive ? 'فید جهانی فعال — متصل به رله‌ها' : 'در حال اتصال به رله‌های عمومی…'}</span></div>
           <button type="button" className="pas-btn pas-btn-primary cyrus-publish" onClick={() => start('reel')}><Plus size={18} /> انتشار جدید</button>
         </header>
-        <nav className="cyrus-tabs" aria-label="بخش‌های کورش بزرگ">
+        <nav className="cyrus-tabs" aria-label="بخش‌های ایران‌ستاگرام">
           {tabs.map(({ id, label, icon: Icon }) => <button type="button" key={id} className={tab === id ? 'is-active' : ''} aria-pressed={tab === id} onClick={() => browse(id)}><Icon size={17} />{label}</button>)}
           <button type="button" className="cyrus-connect" onClick={onMesh}><Network size={15} />{connected ? `${toFaDigits(connected)} اتصال محلی` : 'اتصال به مش'}</button>
         </nav>
@@ -393,16 +393,16 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
             </section>}
           </div>
 
-          {tab === 'home' && <aside className="cyrus-account-aside" aria-label="حساب کورش بزرگ">
+          {tab === 'home' && <aside className="cyrus-account-aside" aria-label="حساب ایران‌ستاگرام">
             <div className="cyrus-account-heading"><Avatar name={myProfile.name} color={pickAvatarColor(myKey)} src={myProfile.avatar} size="md" /><div><strong>{myProfile.name}</strong><small dir={library.profile ? 'ltr' : 'rtl'}>{library.profile ? `@${myProfile.username}` : 'هنوز پیج نساخته‌اید'}</small></div></div>
             <button type="button" className="pas-btn" onClick={() => library.profile ? browse('profile') : setEditor('profile')}>{library.profile ? 'مشاهدهٔ پیج' : 'ساخت پیج'}</button>
             <div className="cyrus-account-divider" />
             <p>ریلزها برای همهٔ کاربران پاسارگاد از طریق رله‌های عمومی منتشر می‌شوند و هم‌زمان در شبکهٔ محلی هم پخش می‌شوند.</p>
-            {owner && <p className="cyrus-aside-owner"><ShieldCheck size={14} /> مدیریت کورش: شما مالک برنامه هستید.</p>}
+            {owner && <p className="cyrus-aside-owner"><ShieldCheck size={14} /> مدیریت ایران‌ستاگرام: شما مالک برنامه هستید.</p>}
             <button type="button" className="cyrus-aside-connect" onClick={onMesh}><Network size={16} /> {connected ? `${toFaDigits(connected)} دستگاه متصل` : 'اتصال به شبکهٔ محلی'}</button>
           </aside>}
         </div>
-        <footer className="cyrus-footer"><span>کورش بزرگ</span><span>فید جهانی پاسارگاد</span></footer>
+        <footer className="cyrus-footer"><span>ایران‌ستاگرام</span><span>فید جهانی پاسارگاد</span></footer>
       </div>
 
       {editor === 'profile' && <CyrusProfileEditor initial={library.profile} name={identity.displayName} onSave={persistProfile} onClose={() => { setEditor(null); setResume(null); }} />}
