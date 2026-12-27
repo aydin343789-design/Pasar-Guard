@@ -1,6 +1,11 @@
 name: Deploy Pasargad Worker with backend AI
 on:
   workflow_dispatch:
+  push:
+    branches: [feat/native-fcm-push]
+    paths:
+      - 'cloudflare/**'
+      - '.github/workflows/cloudflare-ai-deploy.yml'
 
 permissions:
   contents: read
