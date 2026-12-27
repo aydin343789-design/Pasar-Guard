@@ -12,15 +12,15 @@ import {
   initDoubleRatchet,
   sealDirectMessage,
   unsealDirectMessage,
-} from '../src/core/crypto.ts';
-import { bytesToBase64Url, bytesToUtf8, utf8ToBytes } from '../src/core/encoding.ts';
+} from '../src/core/crypto';
+import { bytesToBase64Url, bytesToUtf8, utf8ToBytes } from '../src/core/encoding';
 import {
   createDeliveryReceipt,
   createRoutedFrame,
   deriveNodeIdHex,
   evaluateRoutedHop,
   verifyDeliveryReceipt,
-} from '../src/core/meshRouter.ts';
+} from '../src/core/meshRouter';
 
 function assert(cond: boolean, label: string) {
   if (!cond) {
