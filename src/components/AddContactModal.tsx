@@ -21,11 +21,10 @@ import {
   decodeChannelInvite,
   decodeContactCard,
   decodeGroupInvite,
-  encodeContactCard,
-  identityToCard,
 } from '../core/crypto';
 import { toFaDigits } from '../core/encoding';
-import { buildCompactWebLink, extractInviteToken, makeShortCode } from '../core/shortLinks';
+import { buildContactInvite } from '../core/contactInvite';
+import { extractInviteToken } from '../core/shortLinks';
 import type {
   ChannelInvitePayload,
   Contact,
@@ -176,9 +175,10 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
 
   if (!open) return null;
 
-  const myShortCode = makeShortCode('u', identity.ed25519Public);
-  const myCompactCard = encodeContactCard({ ...identityToCard(identity), avatarUrl: undefined });
-  const myInviteLink = buildCompactWebLink(myCompactCard);
+  const myInvite = buildContactInvite(identity);
+  const myShortCode = myInvite.code;
+  const myCompactCard = myInvite.payload;
+  const myInviteLink = myInvite.linkUrl;
 
   const isExisting = (edPub: string) => contacts.some((c) => c.ed25519Public === edPub);
   const isSelf = (edPub: string) => identity.ed25519Public === edPub;
