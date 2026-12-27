@@ -2,10 +2,11 @@ name: Validate Pasargad feature branch
 
 on:
   push:
-    branches: [feat/telegram-resilient-transport, fix/unified-contact-invite-avatar]
+    branches: [feat/telegram-resilient-transport, fix/unified-contact-invite-avatar, fix/android-native-notifications, feat/owner-identity-recovery, fix/owner-recovery-device-auth-and-relay-errors, feat/native-mesh-integration]
     paths:
       - 'src/**'
       - 'tests/**'
+      - 'scripts/**'
       - 'plugins/**'
       - 'cloudflare/worker/**'
       - 'package.json'
@@ -30,6 +31,16 @@ jobs:
         run: npm install
       - name: Contact invite regression test
         run: npm run test:contact-invite
+      - name: Native notification contract test
+        run: npm run test:native-notifications
+      - name: Owner identity recovery contract test
+        run: npm run test:owner-recovery
+      - name: Encrypted contacts backup contract test
+        run: npm run test:contact-backup
+      - name: Three-node mesh routing simulation
+        run: npm run test:mesh-router
+      - name: Signed social follow graph contract test
+        run: npm run test:cyrus-follow
       - name: TypeScript validation
         run: npx tsc --noEmit
       - name: Build web app

@@ -12,6 +12,7 @@
  *     only stores opaque bytes.
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
+import { smartFetch } from './native';
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
   base64UrlToBytes,
@@ -65,7 +66,7 @@ async function call(url: string, path: string, body: unknown, timeoutMs = 8000, 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(`${url}${path}`, {
+    const res = await smartFetch(`${url}${path}`, {
       method,
       headers: { 'Content-Type': 'application/json' },
       body: method === 'GET' ? undefined : JSON.stringify(body),
@@ -73,7 +74,13 @@ async function call(url: string, path: string, body: unknown, timeoutMs = 8000, 
       credentials: 'omit',
     });
     return res;
-  } catch {
+  } catch (error) {
+    // Preserve actionable diagnostics for owner recovery instead of collapsing
+    // native bridge / DNS / TLS / timeout failures into the generic null result.
+    if (path.startsWith('/api/v1/owner/recovery/')) {
+      const detail = error instanceof Error ? error.message : String(error || 'unknown network error');
+      throw new Error(`خطای ارتباط با Worker از مسیر برنامه: ${detail}`);
+    }
     return null;
   } finally {
     clearTimeout(timer);
@@ -102,6 +109,44 @@ export async function cloudTurnIceServers(url: string, identity: LocalIdentity):
   } catch {
     return [];
   }
+}
+
+/** Save an encrypted owner-identity backup. The recovery code itself never leaves the device. */
+export async function cloudSaveOwnerRecovery(
+  url: string,
+  identity: LocalIdentity,
+  lookup: string,
+  bundle: { v: 1; salt: string; nonce: string; ct: string },
+): Promise<boolean> {
+  const res = await call(normalizeCloudUrl(url), '/api/v1/owner/recovery/save', {
+    ...auth(identity), lookup, bundle,
+  }, 12_000);
+  if (!res) throw new Error('ارتباط با رله برقرار نشد؛ اینترنت، آدرس Worker و دسترسی شبکه را بررسی کنید.');
+  if (!res.ok) {
+    let code = '';
+    try { code = String((await res.clone().json() as { error?: string; detail?: string }).error || (await res.clone().json() as { detail?: string }).detail || ''); } catch { /* non-JSON response */ }
+    if (res.status === 401) throw new Error('هویت مالک توسط سرور تأیید نشد؛ نسخه برنامه و کلید مالک را بررسی کنید.');
+    if (res.status === 404 || code === 'not_found') throw new Error('مسیر بازیابی روی Worker نصب نشده است؛ Worker را به‌روزرسانی کنید.');
+    if (res.status >= 500) throw new Error('خطای سرور یا جدول D1 رخ داده است. احتمالاً جدول owner_recovery هنوز روی D1 ساخته نشده؛ ابتدا طرح پایگاه داده را اجرا و سپس Worker را مستقر کنید.');
+    throw new Error(`ثبت پشتیبان ناموفق بود (HTTP ${res.status}${code ? ': ' + code : ''}).`);
+  }
+  return true;
+}
+
+/** Fetch an opaque encrypted owner backup by the one-way lookup derived from the recovery code. */
+export async function cloudLoadOwnerRecovery(
+  url: string,
+  lookup: string,
+): Promise<{ v: 1; salt: string; nonce: string; ct: string } | null> {
+  const res = await call(normalizeCloudUrl(url), '/api/v1/owner/recovery/load', { lookup }, 12_000);
+  if (!res?.ok) return null;
+  try {
+    const data = await res.json() as { bundle?: { v?: number; salt?: string; nonce?: string; ct?: string } };
+    const bundle = data.bundle;
+    if (bundle?.v !== 1 || typeof bundle.salt !== 'string' || typeof bundle.nonce !== 'string'
+      || typeof bundle.ct !== 'string') return null;
+    return bundle as { v: 1; salt: string; nonce: string; ct: string };
+  } catch { return null; }
 }
 
 /** Queue a sealed DM for an offline peer. The wire is opaque ciphertext. */

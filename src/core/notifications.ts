@@ -53,7 +53,7 @@ export async function showSystemNotification(title: string, body: string, option
   if (bridge) {
     // WebView Notification.permission can be unavailable or unrelated to Android's
     // POST_NOTIFICATIONS permission. Query the native permission when not cached.
-    const granted = nativeGranted ?? (await bridge.checkNotificationPermission().catch(() => ({ granted: false }))).granted;
+    const granted = (await bridge.checkNotificationPermission().catch(() => ({ granted: false }))).granted;
     nativeGranted = granted;
     if (!granted) return false;
     if (options.eventId && !claimNotificationEvent(options.eventId)) return false;

@@ -49,6 +49,7 @@ export type CyrusEvent = CyrusPost
   | { type: 'remove'; id: string; createdAt: number }
   | { type: 'profile'; profile: CyrusProfile; createdAt: number }
   | { type: 'like'; target: CyrusTarget; active: boolean; createdAt: number }
+  | { type: 'follow'; targetAuthor: string; active: boolean; createdAt: number }
   | CyrusComment
   | { type: 'remove-comment'; target: CyrusTarget; id: string; createdAt: number };
 
@@ -78,6 +79,7 @@ function validEvent(e: CyrusEvent) {
   if (!e || !Number.isSafeInteger(e.createdAt) || e.createdAt > Date.now() + 60_000 || e.createdAt < 0) return false;
   if (e.type === 'profile') return isProfile(e.profile);
   if (e.type === 'like') return typeof e.active === 'boolean' && isTarget(e.target);
+  if (e.type === 'follow') return typeof e.active === 'boolean' && typeof e.targetAuthor === 'string' && validPublicKey.test(e.targetAuthor);
   if (typeof e.id !== 'string' || !validId.test(e.id)) return false;
   if (e.type === 'remove') return true;
   if (e.type === 'remove-comment') return isTarget(e.target);
@@ -106,6 +108,9 @@ export function cyrusPostKey({ author, postId }: CyrusTarget) {
 export function readCyrusEngagement(records: CyrusRecord[]) {
   const likes = new Map<string, Map<string, boolean>>();
   const comments = new Map<string, (CyrusComment & { issuer: string })[]>();
+  const followLatest = new Map<string, boolean>(); // `${issuer}:${targetAuthor}` -> latest active
+  const followers = new Map<string, Set<string>>(); // author -> Set of active follower pubkeys
+  const following = new Map<string, Set<string>>(); // follower -> Set of followed author pubkeys
   const deleted = new Set<string>();
   const commentKeys = new Set<string>();
   const sorted = [...records].sort((a, b) => b.event.createdAt - a.event.createdAt || b.meshId.localeCompare(a.meshId));
@@ -118,6 +123,19 @@ export function readCyrusEngagement(records: CyrusRecord[]) {
       const reactions = likes.get(key) || new Map<string, boolean>();
       if (!reactions.has(issuer)) reactions.set(issuer, event.active);
       likes.set(key, reactions);
+    } else if (event.type === 'follow') {
+      if (issuer === event.targetAuthor) continue;
+      const edgeKey = `${issuer}:${event.targetAuthor}`;
+      if (followLatest.has(edgeKey)) continue;
+      followLatest.set(edgeKey, event.active);
+      if (event.active) {
+        const fSet = followers.get(event.targetAuthor) || new Set<string>();
+        fSet.add(issuer);
+        followers.set(event.targetAuthor, fSet);
+        const ingSet = following.get(issuer) || new Set<string>();
+        ingSet.add(event.targetAuthor);
+        following.set(issuer, ingSet);
+      }
     } else if (event.type === 'comment') {
       const key = cyrusPostKey(event.target);
       const commentKey = `${key}:${issuer}:${event.id}`;
@@ -128,7 +146,7 @@ export function readCyrusEngagement(records: CyrusRecord[]) {
       comments.set(key, list);
     }
   }
-  return { likes, comments };
+  return { likes, comments, followers, following, followState: followLatest };
 }
 
 export async function signCyrusEvent(identity: LocalIdentity, event: CyrusEvent): Promise<MeshItem> {

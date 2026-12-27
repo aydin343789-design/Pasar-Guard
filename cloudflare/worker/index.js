@@ -15,6 +15,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 
 const VERSION = '1.5.0-files';
 const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
+const OWNER_PUBKEY = '2Oi-qhUNAI9CJyHfrUSqhcG9_4UIWAw6Y298_aHnlI4';
 const AUTH_WINDOW_MS = 10 * 60 * 1000;
 const MAX_WIRE = 400 * 1024;
 const MAX_INBOX_PER_BOX = 300;
@@ -88,6 +89,53 @@ async function authenticate(source) {
     return ok ? pub : null;
   } catch {
     return null;
+  }
+}
+
+async function handleOwnerRecoverySave(request, env) {
+  const body = await readJson(request);
+  const pub = body ? await authenticate(body) : null;
+  if (!pub || pub !== OWNER_PUBKEY) return json({ error: 'unauthorized' }, 401);
+  const lookup = String(body.lookup || '');
+  const bundle = body.bundle;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(lookup)
+    || !bundle || bundle.v !== 1
+    || !/^[A-Za-z0-9_-]{22}$/.test(String(bundle.salt || ''))
+    || !/^[A-Za-z0-9_-]{16}$/.test(String(bundle.nonce || ''))
+    || !/^[A-Za-z0-9_-]{22,16384}$/.test(String(bundle.ct || ''))) {
+    return json({ error: 'bad_recovery_bundle' }, 400);
+  }
+  const existing = await env.DB.prepare('SELECT owner_pub FROM owner_recovery WHERE lookup = ?')
+    .bind(lookup).first();
+  if (existing && existing.owner_pub !== pub) return json({ error: 'recovery_record_conflict' }, 409);
+  const now = Date.now();
+  await env.DB.prepare(
+    'INSERT INTO owner_recovery (lookup, owner_pub, bundle_json, updated_at) VALUES (?, ?, ?, ?) ' +
+    'ON CONFLICT(lookup) DO UPDATE SET bundle_json = excluded.bundle_json, updated_at = excluded.updated_at ' +
+    'WHERE owner_recovery.owner_pub = excluded.owner_pub'
+  ).bind(lookup, pub, JSON.stringify({ v: 1, salt: bundle.salt, nonce: bundle.nonce, ct: bundle.ct }), now).run();
+  return json({ ok: true, stored: true });
+}
+
+async function handleOwnerRecoveryLoad(request, env) {
+  const body = await readJson(request);
+  const lookup = String(body?.lookup || '');
+  if (!/^[A-Za-z0-9_-]{43}$/.test(lookup)) return json({ error: 'bad_lookup' }, 400);
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const rateKey = `owner-recovery-rate:${ip}`;
+  const used = Number(await env.PUSH.get(rateKey).catch(() => '0')) || 0;
+  if (used >= 12) return json({ error: 'rate_limited' }, 429);
+  await env.PUSH.put(rateKey, String(used + 1), { expirationTtl: 60 }).catch(() => {});
+  const row = await env.DB.prepare(
+    'SELECT owner_pub, bundle_json, updated_at FROM owner_recovery WHERE lookup = ?'
+  ).bind(lookup).first();
+  if (!row || row.owner_pub !== OWNER_PUBKEY) return json({ error: 'recovery_not_found' }, 404);
+  try {
+    const bundle = JSON.parse(String(row.bundle_json || ''));
+    if (bundle?.v !== 1) return json({ error: 'recovery_record_invalid' }, 500);
+    return json({ ok: true, bundle, updatedAt: row.updated_at || null });
+  } catch {
+    return json({ error: 'recovery_record_invalid' }, 500);
   }
 }
 
@@ -1140,6 +1188,8 @@ export default {
       if (path === '/api/v1/health' && request.method === 'GET') {
         return json({ ok: true, version: VERSION, push: Boolean(env.VAPID_PRIVATE && env.VAPID_PUBLIC) });
       }
+      if (path === '/api/v1/owner/recovery/save' && request.method === 'POST') return handleOwnerRecoverySave(request, env);
+      if (path === '/api/v1/owner/recovery/load' && request.method === 'POST') return handleOwnerRecoveryLoad(request, env);
       if (path === '/api/v1/inbox/store' && request.method === 'POST') return handleInboxStore(request, env);
       if (path === '/api/v1/inbox/drain' && request.method === 'POST') return handleInboxDrain(request, env);
       if (path === '/api/v1/push/subscribe' && request.method === 'POST') return handlePushSubscribe(request, env);

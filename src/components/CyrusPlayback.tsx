@@ -62,6 +62,7 @@ interface PlaybackActions {
   onComments: (post: CyrusViewPost) => void;
   onSave: (post: CyrusViewPost) => void;
   onShare: (post: CyrusViewPost) => void;
+  onDirectShare?: (post: CyrusViewPost) => void;
   onAuthor: (post: CyrusViewPost) => void;
   onDelete: (post: CyrusViewPost) => void;
   onMesh: () => void;
@@ -328,6 +329,7 @@ function CyrusStage({ post, reaction, actions, social, mesh, assetVersion, own, 
           <button type="button" aria-label="کامنت‌ها" onClick={() => actions.onComments(post)}><MessageCircle size={24} /><span>{toFaDigits(reaction.commentCount)}</span></button>
         </>}
         <button type="button" aria-label="اشتراک انتشار" onClick={() => actions.onShare(post)}><Share2 size={22} /></button>
+        {actions.onDirectShare && <button type="button" aria-label="ارسال در چت پاسارگاد" onClick={() => actions.onDirectShare?.(post)}><SendHorizontal size={22} /></button>}
         {!isStory && <button type="button" aria-label="ذخیره" aria-pressed={reaction.saved} onClick={() => actions.onSave(post)}><Bookmark size={23} fill={reaction.saved ? 'white' : 'none'} /></button>}
         {own && <button type="button" aria-label="حذف انتشار" onClick={() => setDeletePrompt(true)}><Trash2 size={20} /></button>}
       </div>

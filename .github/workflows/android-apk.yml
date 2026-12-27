@@ -52,6 +52,12 @@ jobs:
       - name: Type check
         run: npx tsc --noEmit
 
+      - name: Native notification contract test
+        run: npm run test:native-notifications
+
+      - name: Owner identity recovery contract test
+        run: npm run test:owner-recovery
+
       - name: Build web app
         env:
           VITE_RELEASE_NUMBER: ${{ github.run_number }}

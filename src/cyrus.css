@@ -288,3 +288,46 @@
   .cyrus-mod-overlay { align-items: end; padding: 0; }
   .cyrus-mod-panel { width: 100%; border-radius: 18px 18px 0 0; max-height: 86dvh; }
 }
+
+
+/* Privacy-safe local search over profiles and already-public social posts. */
+.cyrus-search { width: min(100%, 900px); margin: 0 auto; padding: 18px 0 28px; }
+.cyrus-search-field { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 14px; border: 1px solid var(--pas-line); border-radius: 13px; background: var(--pas-paper); color: var(--pas-quiet); }
+.cyrus-search-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--pas-ink); font: inherit; font-size: 14px; }
+.cyrus-search-field input::placeholder { color: var(--pas-quiet); opacity: .8; }
+.cyrus-search-field > button { width: 28px; height: 28px; border-radius: 50%; color: var(--pas-quiet); font-size: 22px; line-height: 1; cursor: pointer; }
+.cyrus-search-people { display: grid; gap: 5px; margin: 10px 0 24px; }
+.cyrus-search-person { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 10px; border-radius: 12px; text-align: start; color: var(--pas-ink); cursor: pointer; }
+.cyrus-search-person:hover { background: var(--pas-hover); }
+.cyrus-search-person > span:nth-child(2) { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.cyrus-search-person strong { font-size: 13px; font-weight: 780; }
+.cyrus-search-person small { color: var(--pas-quiet); font-size: 11px; }
+.cyrus-search-follow { color: var(--pas-quiet); font-size: 11px; white-space: nowrap; }
+.cyrus-search-empty { padding: 22px 10px; text-align: center; color: var(--pas-quiet); font-size: 13px; }
+@media (max-width: 560px) {
+  .cyrus-search { padding-top: 10px; }
+  .cyrus-search-person { gap: 9px; padding-inline: 5px; }
+  .cyrus-search-follow { font-size: 10px; }
+}
+
+.cyrus-page .story-control.is-seen .story-ring { background: var(--pas-quiet); }
+
+
+/* Share a public social post through Pasargad's existing encrypted direct chats. */
+.cyrus-share-overlay { position: fixed; inset: 0; z-index: 120; display: grid; place-items: center; padding: 18px; background: var(--tg-overlay); }
+.cyrus-share-sheet { width: min(100%, 470px); max-height: min(78dvh, 680px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--pas-line); border-radius: 18px; background: var(--tg-modal-bg); color: var(--pas-ink); box-shadow: 0 20px 70px #0005; }
+.cyrus-share-sheet > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 18px 18px 13px; border-bottom: 1px solid var(--pas-line); }
+.cyrus-share-sheet h2 { margin: 0; font-size: 16px; font-weight: 850; }
+.cyrus-share-sheet header p { margin: 5px 0 0; color: var(--pas-quiet); font-size: 11px; line-height: 1.6; }
+.cyrus-share-sheet header > button { width: 30px; height: 30px; border-radius: 50%; color: var(--pas-quiet); font-size: 24px; cursor: pointer; }
+.cyrus-share-search { display: flex; align-items: center; gap: 9px; margin: 13px 15px 8px; padding: 10px 12px; border: 1px solid var(--pas-line); border-radius: 11px; color: var(--pas-quiet); }
+.cyrus-share-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--pas-ink); font: inherit; font-size: 13px; }
+.cyrus-share-list { overflow: auto; padding: 4px 12px 14px; }
+.cyrus-share-row { display: flex; align-items: center; gap: 10px; padding: 9px 4px; border-bottom: 1px solid var(--pas-line); }
+.cyrus-share-row > span { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.cyrus-share-row strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.cyrus-share-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--pas-quiet); font-size: 10px; }
+.cyrus-share-row > button { padding: 7px 10px; border-radius: 9px; background: var(--tg-accent); color: white; font-size: 11px; font-weight: 750; white-space: nowrap; cursor: pointer; }
+.cyrus-share-row > button:disabled { opacity: .55; cursor: default; }
+.cyrus-share-row > .cyrus-share-open { background: transparent; border: 1px solid var(--pas-line); color: var(--pas-ink); }
+.cyrus-share-empty { padding: 22px 10px; text-align: center; color: var(--pas-quiet); font-size: 12px; }
