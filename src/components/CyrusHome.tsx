@@ -182,7 +182,11 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
     return signedState === undefined ? library.following.includes(authorKey) : signedState;
   };
   const followerCountOf = (authorKey: string) => engagement.followers.get(authorKey)?.size || 0;
-  const followingCountOf = (authorKey: string) => engagement.following.get(authorKey)?.size || (authorKey === myKey ? library.following.length : 0);
+  const followingCountOf = (authorKey: string) => {
+    const hasSignedHistory = [...engagement.followState.keys()].some((key) => key.startsWith(`${authorKey}:`));
+    return hasSignedHistory ? (engagement.following.get(authorKey)?.size || 0)
+      : authorKey === myKey ? library.following.length : 0;
+  };
 
   const reactions = (post: CyrusViewPost) => {
     const activity = engagement.likes.get(viewKey(post));
