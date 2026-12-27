@@ -13,7 +13,7 @@
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
 
-const VERSION = '1.5.0-files';
+const VERSION = '1.6.0-fcm';
 const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
 const OWNER_PUBKEY = '2Oi-qhUNAI9CJyHfrUSqhcG9_4UIWAw6Y298_aHnlI4';
 const AUTH_WINDOW_MS = 10 * 60 * 1000;
