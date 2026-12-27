@@ -375,7 +375,8 @@ export function CyrusHome({ identity, library, records, mesh, netRef, relayLive,
       url.search = '';
       url.hash = sharePost.sample ? 'cyrus' : `cyrus/${sharePost.id}`;
       const kind = sharePost.format === 'story' ? 'استوری' : 'ریلز';
-      const payload = `${kind} از ${sharePost.profile.name}${sharePost.caption ? `: «${sharePost.caption}»` : ''}\n${sharePost.sample ? (sharePost.sampleUrl || sharePost.cover) : url.href}`;
+      const sampleUrl = new URL(sharePost.sampleUrl || sharePost.cover, window.location.origin).href;
+      const payload = `${kind} از ${sharePost.profile.name}${sharePost.caption ? `: «${sharePost.caption}»` : ''}\n${sharePost.sample ? sampleUrl : url.href}`;
       const result = await onSendDirectToChat(chatId, payload);
       if (result === false) { notify('ارسال در چت رمزنگاری‌شده انجام نشد.'); return; }
       notify('انتشار در چت رمزنگاری‌شدهٔ پاسارگاد ارسال شد.');
