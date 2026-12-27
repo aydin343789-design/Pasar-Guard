@@ -29,6 +29,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import com.google.firebase.messaging.FirebaseMessaging;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -124,6 +125,17 @@ public class PasargadNativePlugin extends Plugin {
             result.put("sdk", Build.VERSION.SDK_INT);
             call.resolve(result);
         } catch (Exception error) { call.reject("get_info_failed", error); }
+    }
+
+    @PluginMethod
+    public void getFcmToken(PluginCall call) {
+        FirebaseMessaging.getInstance().getToken()
+            .addOnSuccessListener(token -> {
+                JSObject result = new JSObject();
+                result.put("token", token == null ? "" : token);
+                call.resolve(result);
+            })
+            .addOnFailureListener(error -> call.reject("fcm_token_unavailable", error));
     }
 
     @PluginMethod
