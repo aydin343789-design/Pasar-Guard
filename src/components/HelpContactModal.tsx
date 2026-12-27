@@ -1,5 +1,7 @@
 import React from 'react';
 import { BookOpen, Check, Copy, ExternalLink, MessageCircle, X } from 'lucide-react';
+import type { LocalIdentity } from '../core/types';
+import { OwnerRecoveryDialog } from './OwnerRecoveryDialog';
 
 const PASARGAD_INVITE = 'https://localhost/?j=uvnqhq3r';
 const TELEGRAM_URL = 'https://t.me/AYDIN_SAIDI_PYTHON';
@@ -7,8 +9,23 @@ const TELEGRAM_URL = 'https://t.me/AYDIN_SAIDI_PYTHON';
 export const HelpContactModal: React.FC<{
   mode: 'help' | 'contact' | null;
   onClose: () => void;
-}> = ({ mode, onClose }) => {
+  identity?: LocalIdentity | null;
+  cloudUrl: string;
+  onRestoreIdentity: (identity: LocalIdentity) => void;
+}> = ({ mode, onClose, identity, cloudUrl, onRestoreIdentity }) => {
   const [copied, setCopied] = React.useState('');
+  const [ownerRecoveryOpen, setOwnerRecoveryOpen] = React.useState(false);
+  const ownerTapRef = React.useRef({ count: 0, lastAt: 0 });
+  const handleOwnerTap = () => {
+    const now = Date.now();
+    if (now - ownerTapRef.current.lastAt > 1100) ownerTapRef.current.count = 0;
+    ownerTapRef.current.lastAt = now;
+    ownerTapRef.current.count += 1;
+    if (ownerTapRef.current.count >= 3) {
+      ownerTapRef.current.count = 0;
+      setOwnerRecoveryOpen(true);
+    }
+  };
   if (!mode) return null;
   const copy = async (value: string, key: string) => {
     try { await navigator.clipboard?.writeText(value); setCopied(key); window.setTimeout(() => setCopied(''), 1800); } catch { /* clipboard unavailable */ }
@@ -39,13 +56,14 @@ export const HelpContactModal: React.FC<{
               ['پشتیبان و قفل', 'در تنظیمات → داده می‌توانید پشتیبان رمزگذاری‌شده بگیرید. رمز vault را فراموش نکنید؛ بازیابی بدون رمز ممکن نیست.'],
             ].map(([title, text]) => <article key={title}><h3 className="font-bold text-sm" style={{ color: 'var(--tg-text)' }}>{title}</h3><p style={{ color: 'var(--tg-text-secondary)' }}>{text}</p></article>)}
           </> : <>
-            <div className="flex flex-col items-center gap-3 text-center"><img src="/images/aydin-telegram-qr.png" alt="QR تلگرام آیدین" className="w-52 h-auto rounded-2xl border" style={{ borderColor: 'var(--tg-border)' }} /><b className="text-base">آیدین — سازندهٔ پاسارگاد</b><span dir="ltr" style={{ color: 'var(--tg-text-secondary)' }}>@AYDIN_SAIDI_PYTHON</span></div>
+            <div className="flex flex-col items-center gap-3 text-center select-none" onClick={handleOwnerTap} title="تماس با سازنده"><img src="/images/aydin-telegram-qr.png" alt="QR تلگرام آیدین" className="w-52 h-auto rounded-2xl border" style={{ borderColor: 'var(--tg-border)' }} /><b className="text-base">آیدین — سازندهٔ پاسارگاد</b><span dir="ltr" style={{ color: 'var(--tg-text-secondary)' }}>@AYDIN_SAIDI_PYTHON</span></div>
             <ContactRow label="تلگرام سازنده" value={TELEGRAM_URL} copied={copied === 'telegram'} onCopy={() => void copy(TELEGRAM_URL, 'telegram')} onOpen={() => open(TELEGRAM_URL)} />
             <ContactRow label="لینک دعوت پاسارگاد آیدین" value={PASARGAD_INVITE} copied={copied === 'pasargad'} onCopy={() => void copy(PASARGAD_INVITE, 'pasargad')} onOpen={() => open(PASARGAD_INVITE)} />
             <p style={{ color: 'var(--tg-text-secondary)' }}>برای تماس سریع، QR بالا را با دوربین تلگرام اسکن کنید یا روی دکمهٔ بازکردن تلگرام بزنید.</p>
           </>}
         </div>
       </section>
+      <OwnerRecoveryDialog open={ownerRecoveryOpen} identity={identity} cloudUrl={cloudUrl} onClose={() => setOwnerRecoveryOpen(false)} onRestore={onRestoreIdentity} />
     </div>
   );
 };

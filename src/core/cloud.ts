@@ -104,6 +104,35 @@ export async function cloudTurnIceServers(url: string, identity: LocalIdentity):
   }
 }
 
+/** Save an encrypted owner-identity backup. The recovery code itself never leaves the device. */
+export async function cloudSaveOwnerRecovery(
+  url: string,
+  identity: LocalIdentity,
+  lookup: string,
+  bundle: { v: 1; salt: string; nonce: string; ct: string },
+): Promise<boolean> {
+  const res = await call(normalizeCloudUrl(url), '/api/v1/owner/recovery/save', {
+    ...auth(identity), lookup, bundle,
+  }, 12_000);
+  return Boolean(res?.ok);
+}
+
+/** Fetch an opaque encrypted owner backup by the one-way lookup derived from the recovery code. */
+export async function cloudLoadOwnerRecovery(
+  url: string,
+  lookup: string,
+): Promise<{ v: 1; salt: string; nonce: string; ct: string } | null> {
+  const res = await call(normalizeCloudUrl(url), '/api/v1/owner/recovery/load', { lookup }, 12_000);
+  if (!res?.ok) return null;
+  try {
+    const data = await res.json() as { bundle?: { v?: number; salt?: string; nonce?: string; ct?: string } };
+    const bundle = data.bundle;
+    if (bundle?.v !== 1 || typeof bundle.salt !== 'string' || typeof bundle.nonce !== 'string'
+      || typeof bundle.ct !== 'string') return null;
+    return bundle as { v: 1; salt: string; nonce: string; ct: string };
+  } catch { return null; }
+}
+
 /** Queue a sealed DM for an offline peer. The wire is opaque ciphertext. */
 export async function cloudStoreEnvelope(url: string, recipientEdPub: string, envelopeId: string, wire: string) {
   const res = await call(url, '/api/v1/inbox/store', { box: inboxIdFor(recipientEdPub), id: envelopeId, wire }, 10_000);

@@ -1,11 +1,22 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowLeft, LockKeyhole } from 'lucide-react';
 import { generateIdentity } from '../core/crypto';
 import type { LocalIdentity } from '../core/types';
 import { BrandLogo } from './Brand';
+import { OwnerRecoveryDialog } from './OwnerRecoveryDialog';
+import { DEFAULT_CLOUD_URL } from '../core/cloud';
 
 export function Onboarding({ isolatedMode, onComplete }: { isolatedMode: boolean; onComplete: (identity: LocalIdentity) => void }) {
   const [name, setName] = useState('');
+  const [ownerRecoveryOpen, setOwnerRecoveryOpen] = useState(false);
+  const ownerTapRef = useRef({ count: 0, lastAt: 0 });
+  const handleOwnerTap = () => {
+    const now = Date.now();
+    if (now - ownerTapRef.current.lastAt > 1100) ownerTapRef.current.count = 0;
+    ownerTapRef.current.lastAt = now;
+    ownerTapRef.current.count += 1;
+    if (ownerTapRef.current.count >= 3) { ownerTapRef.current.count = 0; setOwnerRecoveryOpen(true); }
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -26,7 +37,7 @@ export function Onboarding({ isolatedMode, onComplete }: { isolatedMode: boolean
   return (
     <main className="pas-welcome" dir="rtl">
       <header className="pas-welcome-header">
-        <div className="pas-welcome-mark"><BrandLogo size={49} /><div><strong>پاسارگاد</strong><span dir="ltr">PASARGAD</span></div></div>
+        <div className="pas-welcome-mark select-none" onClick={handleOwnerTap}><BrandLogo size={49} /><div><strong>پاسارگاد</strong><span dir="ltr">PASARGAD</span></div></div>
         <span className="pas-welcome-private"><LockKeyhole size={15} /> بدون شمارهٔ تلفن</span>
       </header>
       <div className="pas-welcome-body">
@@ -44,6 +55,7 @@ export function Onboarding({ isolatedMode, onComplete }: { isolatedMode: boolean
         </form>
       </div>
       <footer className="pas-welcome-foot"><span dir="ltr">PASARGAD MESSENGER</span><span>گفتگوهای نزدیک، روایت‌های تازه</span></footer>
+      <OwnerRecoveryDialog open={ownerRecoveryOpen} identity={null} cloudUrl={DEFAULT_CLOUD_URL} onClose={() => setOwnerRecoveryOpen(false)} onRestore={onComplete} />
     </main>
   );
 }
