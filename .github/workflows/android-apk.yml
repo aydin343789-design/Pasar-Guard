@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           test -n "$GOOGLE_SERVICES_JSON" || { echo "::error::Missing GOOGLE_SERVICES_JSON repository secret"; exit 1; }
           printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-          grep -q "com.google.gms:google-services" android/build.gradle || sed -i "/dependencies {/a\\        classpath 'com.google.gms:google-services:4.4.2'" android/build.gradle
+          grep -q "com.google.gms:google-services" android/build.gradle || sed -i "/dependencies {/a\\        classpath 'com.google.gms:google-services:4.6.0'" android/build.gradle
           grep -q "com.google.gms.google-services" android/app/build.gradle || printf "\\napply plugin: 'com.google.gms.google-services'\\n" >> android/app/build.gradle
 
       - name: Sync Capacitor assets
