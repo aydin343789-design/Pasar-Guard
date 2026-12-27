@@ -25,7 +25,7 @@ const records: CyrusRecord[] = [
 ];
 
 const result = readCyrusEngagement(records);
-assert(result.followers.get(bob)?.size === 1 && result.followers.get(bob)?.has(carol),
+assert(result.followers.get(bob)?.size === 1 && result.followers.get(bob)?.has(carol) === true,
   'Unfollow removes Alice and leaves one unique follower (Carol)');
 assert(result.following.get(alice)?.has(bob) !== true, 'Latest signed unfollow overrides earlier follow');
 assert(result.followState.get(`${alice}:${bob}`) === false, 'Signed unfollow state overrides legacy local follow fallback');
