@@ -2905,8 +2905,19 @@ export function App() {
           onModerate={cyrusModerate} assetVersion={assetVersion} target={cyrusTarget} connected={connectedMesh}
           onLibrary={updateCyrus} onRecord={publishCyrus} onMesh={() => setMeshOpen(true)} notify={notify}
           chats={state.chats} contacts={state.contacts}
+          messages={state.messages}
+          unreadDmCount={state.chats.reduce((sum, chat) => sum + (chat.kind === 'direct' ? (chat.unreadCount || 0) : 0), 0)}
           onOpenChat={(chatId) => selectChat(chatId)}
-          onSendDirectToChat={(chatId, text) => sendMessage({ text }, chatId)} />
+          onSendDirectToChat={(chatId, text) => sendMessage({ text }, chatId)}
+          onMessageAuthor={async (authorPubKey, initialText) => {
+            const contact = state.contacts.find((entry) => entry.ed25519Public === authorPubKey);
+            if (!contact) return false;
+            const chatId = `dm-${contact.id}`;
+            selectChat(chatId);
+            if (initialText?.trim()) await sendMessage({ text: initialText }, chatId);
+            return true;
+          }}
+          onOpenMessenger={() => navigate('chats')} />
       ) : <div className={`pas-workspace ${mobileShowChat ? 'pas-list-hidden' : ''}`}>
       <div className={`${mobileShowChat ? 'hidden md:flex' : 'flex'} w-full md:w-auto h-full shrink-0`}>
         <Sidebar
