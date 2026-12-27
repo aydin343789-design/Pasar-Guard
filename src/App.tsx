@@ -1376,13 +1376,15 @@ export function App() {
   // Register the Android FCM token after the encrypted identity is unlocked.
   useEffect(() => {
     if (!isNativeApp() || !state?.identity) return;
+    const identity = state.identity;
+    if (!identity) return;
     const bridge = nativeBridge();
     const { url } = resolveCloud(state.settings || { cloudUrl: '', vapidKey: '' });
     if (!bridge || !url) return;
     let active = true;
     void (async () => {
       const result = await bridge.getFcmToken();
-      if (active && result?.token) await cloudRegisterFcmToken(url, state.identity, result.token);
+      if (active && result?.token) await cloudRegisterFcmToken(url, identity, result.token);
     })().catch(() => {});
     return () => { active = false; };
   }, [state?.identity?.ed25519Public, state?.settings?.cloudUrl]);
