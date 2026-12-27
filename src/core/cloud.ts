@@ -165,6 +165,13 @@ export async function cloudDrainInbox(url: string, identity: LocalIdentity): Pro
   } catch { return []; }
 }
 
+/** Register this Android installation's FCM token against the signed identity mailbox. */
+export async function cloudRegisterFcmToken(url: string, identity: LocalIdentity, token: string) {
+  if (!token || token.length > 4096) return false;
+  const res = await call(url, '/api/v1/fcm/register', { ...auth(identity), token }, 10_000);
+  return Boolean(res?.ok);
+}
+
 /** Ask the worker to send a content-free push to a peer with an active subscription. */
 export async function cloudNotifyPush(url: string, sender: LocalIdentity, recipientEdPub: string) {
   const res = await call(url, '/api/v1/push/notify', { ...auth(sender), box: inboxIdFor(recipientEdPub) }, 6000);
