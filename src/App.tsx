@@ -1865,8 +1865,8 @@ export function App() {
 
   downloadLargeRef.current = (media) => { void downloadLarge(media); };
 
-  const sendMessage = async (payload: { text: string; media?: MediaAttachment; replyTo?: MessageReplyRef; asset?: MeshItem }) => {
-    const chatId = activeChatIdRef.current;
+  const sendMessage = async (payload: { text: string; media?: MediaAttachment; replyTo?: MessageReplyRef; asset?: MeshItem }, targetChatId?: string) => {
+    const chatId = targetChatId || activeChatIdRef.current;
     const botStart = stateRef.current;
     const botChat = botStart?.chats.find((c) => c.id === chatId);
     if (botChat?.aiAssistant) return sendToAi(payload);
@@ -2886,7 +2886,10 @@ export function App() {
           netRef={netRef} relayLive={relayStatus.connected} blocked={state.blocked || []}
           moderation={state.moderation} owner={moderator} onBlock={cyrusBlock} onReport={cyrusReport}
           onModerate={cyrusModerate} assetVersion={assetVersion} target={cyrusTarget} connected={connectedMesh}
-          onLibrary={updateCyrus} onRecord={publishCyrus} onMesh={() => setMeshOpen(true)} notify={notify} />
+          onLibrary={updateCyrus} onRecord={publishCyrus} onMesh={() => setMeshOpen(true)} notify={notify}
+          chats={state.chats} contacts={state.contacts}
+          onOpenChat={(chatId) => selectChat(chatId)}
+          onSendDirectToChat={(chatId, text) => sendMessage({ text }, chatId)} />
       ) : <div className={`pas-workspace ${mobileShowChat ? 'pas-list-hidden' : ''}`}>
       <div className={`${mobileShowChat ? 'hidden md:flex' : 'flex'} w-full md:w-auto h-full shrink-0`}>
         <Sidebar
