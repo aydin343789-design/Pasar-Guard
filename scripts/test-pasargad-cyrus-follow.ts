@@ -27,9 +27,9 @@ const records: CyrusRecord[] = [
 const result = readCyrusEngagement(records);
 assert(result.followers.get(bob)?.size === 1 && result.followers.get(bob)?.has(carol),
   'Unfollow removes Alice and leaves one unique follower (Carol)');
-assert(!result.following.get(alice)?.has(bob), 'Latest signed unfollow overrides earlier follow');
+assert(result.following.get(alice)?.has(bob) !== true, 'Latest signed unfollow overrides earlier follow');
 assert(result.followState.get(`${alice}:${bob}`) === false, 'Signed unfollow state overrides legacy local follow fallback');
-assert(result.following.get(alice)?.has(carol), 'Signed follow appears in follower graph');
-assert(!result.followers.get(bob)?.has(bob), 'Self-follow is ignored');
-assert(result.following.get(carol)?.has(bob), 'Independent user follow is aggregated');
+assert(result.following.get(alice)?.has(carol) === true, 'Signed follow appears in follower graph');
+assert(result.followers.get(bob)?.has(bob) !== true, 'Self-follow is ignored');
+assert(result.following.get(carol)?.has(bob) === true, 'Independent user follow is aggregated');
 console.log('\\nALL SIGNED FOLLOW GRAPH CHECKS PASSED');
