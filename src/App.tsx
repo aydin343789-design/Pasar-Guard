@@ -2954,7 +2954,7 @@ export function App() {
         onSnapshot={applyConnectSnapshot}
         onAdded={() => navigate('chats')}
       /> : section === 'cyrus' ? (
-        <CyrusHome identity={identity} library={state.cyrus || EMPTY_CYRUS} records={cyrusRecords} mesh={mesh}
+        <CyrusHome cloudUrl={resolveCloud(state.settings).url} identity={identity} library={state.cyrus || EMPTY_CYRUS} records={cyrusRecords} mesh={mesh}
           netRef={netRef} relayLive={relayStatus.connected} blocked={state.blocked || []}
           moderation={state.moderation} owner={moderator} onBlock={cyrusBlock} onReport={cyrusReport}
           onModerate={cyrusModerate} assetVersion={assetVersion} target={cyrusTarget} connected={connectedMesh}
