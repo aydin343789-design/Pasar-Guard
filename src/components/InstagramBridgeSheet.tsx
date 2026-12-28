@@ -347,7 +347,7 @@ export function InstagramBridgeSheet({
                         {st.media_type === 'VIDEO' && st.media_url ? (
                           <video src={proxyIgMediaUrl(st.media_url, baseUrl)} controls playsInline className="w-full h-full object-cover" />
                         ) : st.media_url ? (
-                          <img src={proxyIgMediaUrl(st.media_url)} alt="" className="w-full h-full object-cover" />
+                          <img src={proxyIgMediaUrl(st.media_url, baseUrl)} alt="" className="w-full h-full object-cover" />
                         ) : null}
                       </div>
                     ))}
