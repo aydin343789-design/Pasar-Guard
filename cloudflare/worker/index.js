@@ -1273,7 +1273,7 @@ async function handleConnectMedia(request, url) {
 }
 
 
-const IG_GRAPH_BASE = 'https://graph.instagram.com/v21.0';
+const IG_GRAPH_BASE = 'https://graph.instagram.com/v27.0';
 const IG_TOKEN_RE = /^[A-Za-z0-9._|-]{24,512}$/;
 const IG_ID_RE = /^\d{3,32}$/;
 function igBearer(request) {
