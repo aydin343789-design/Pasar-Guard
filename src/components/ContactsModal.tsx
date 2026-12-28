@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -30,6 +31,8 @@ interface ContactsModalProps {
   onInviteContact: (contact: Contact) => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => void;
+  onDeleteContact?: (contactId: string) => void;
+  onDeleteChat?: (chatId: string) => void;
 }
 
 type ContactsTab = 'contacts' | 'groups' | 'channels';
@@ -47,9 +50,13 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
   onInviteContact,
   onExportBackup,
   onImportBackup,
+  onDeleteContact,
+  onDeleteChat,
 }) => {
   const [tab, setTab] = useState<ContactsTab>('contacts');
   const [query, setQuery] = useState('');
+  const [confirmDeleteContactId, setConfirmDeleteContactId] = useState<string | null>(null);
+  const [confirmDeleteChatId, setConfirmDeleteChatId] = useState<string | null>(null);
 
   const groups = useMemo(() => chats.filter((c) => c.kind === 'group'), [chats]);
   const channels = useMemo(() => chats.filter((c) => c.kind === 'channel'), [chats]);
@@ -241,14 +248,24 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
                       </span>
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onInviteContact(contact)}
-                    className="px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold shrink-0 cursor-pointer"
-                    style={{ backgroundColor: 'var(--tg-accent-soft)', color: 'var(--tg-accent)' }}
-                  >
-                    دعوت
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onInviteContact(contact)}
+                      className="px-2.5 py-1.5 rounded-lg text-[10.5px] font-bold cursor-pointer"
+                      style={{ backgroundColor: 'var(--tg-accent-soft)', color: 'var(--tg-accent)' }}
+                    >
+                      دعوت
+                    </button>
+                    {onDeleteContact && (confirmDeleteContactId === contact.id ? (
+                      <div className="flex items-center gap-1">
+                        <button type="button" onClick={() => { onDeleteContact(contact.id); setConfirmDeleteContactId(null); }} className="px-2 py-1.5 rounded-lg text-[10px] font-bold text-white" style={{ backgroundColor: 'var(--tg-danger)' }}>حذف</button>
+                        <button type="button" onClick={() => setConfirmDeleteContactId(null)} className="px-2 py-1.5 rounded-lg text-[10px]" style={{ backgroundColor: 'var(--tg-search-bg)', color: 'var(--tg-text-secondary)' }}>لغو</button>
+                      </div>
+                    ) : (
+                      <button type="button" onClick={() => setConfirmDeleteContactId(contact.id)} aria-label={`حذف مخاطب ${contact.displayName}`} className="p-1.5 rounded-lg hover:bg-[var(--tg-danger-soft)]" style={{ color: 'var(--tg-danger)' }}><Trash2 size={14} /></button>
+                    ))}
+                  </div>
                 </div>
               ))
             )}
@@ -276,7 +293,7 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
               <EmptyState icon={<Users size={26} />} title="گروهی نیست" hint="اولین گروه خود را بسازید و اعضا را با لینک دعوت اضافه کنید." />
             ) : (
               filteredGroups.map((chat) => (
-                <ChatRow key={chat.id} chat={chat} onOpen={() => onOpenChat(chat.id)} />
+                <ChatRow key={chat.id} chat={chat} onOpen={() => onOpenChat(chat.id)} onDelete={onDeleteChat ? () => setConfirmDeleteChatId(chat.id) : undefined} confirming={confirmDeleteChatId === chat.id} onConfirmDelete={() => { onDeleteChat?.(chat.id); setConfirmDeleteChatId(null); }} onCancelDelete={() => setConfirmDeleteChatId(null)} />
               ))
             )}
           </>
@@ -313,38 +330,31 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
   );
 };
 
-const ChatRow: React.FC<{ chat: Chat; onOpen: () => void }> = ({ chat, onOpen }) => (
-  <button
-    type="button"
-    onClick={onOpen}
-    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-2xl text-right cursor-pointer hover:bg-[var(--tg-bg-hover)]"
-  >
-    <Avatar name={chat.title} color={chat.avatarColor} src={chat.avatarUrl} kind={chat.kind} />
-    <span className="flex-1 min-w-0">
-      <span className="flex items-center gap-1">
-        <span className="text-sm font-semibold truncate" style={{ color: 'var(--tg-text)' }}>
-          {chat.title}
+const ChatRow: React.FC<{ chat: Chat; onOpen: () => void; onDelete?: () => void; confirming?: boolean; onConfirmDelete?: () => void; onCancelDelete?: () => void }> = ({ chat, onOpen, onDelete, confirming, onConfirmDelete, onCancelDelete }) => (
+  <div className="w-full flex items-center gap-2 px-3 py-2 rounded-2xl hover:bg-[var(--tg-bg-hover)]">
+    <button type="button" onClick={onOpen} className="flex flex-1 min-w-0 items-center gap-3 text-right cursor-pointer">
+      <Avatar name={chat.title} color={chat.avatarColor} src={chat.avatarUrl} kind={chat.kind} />
+      <span className="flex-1 min-w-0">
+        <span className="flex items-center gap-1">
+          <span className="text-sm font-semibold truncate" style={{ color: 'var(--tg-text)' }}>{chat.title}</span>
+          {chat.kind === 'channel' && <BadgeCheck size={13} style={{ color: 'var(--tg-accent)' }} />}
+          {chat.isOwner && <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full" style={{ backgroundColor: 'var(--tg-green-soft)', color: 'var(--tg-green)' }}>مالک</span>}
         </span>
-        {chat.kind === 'channel' && <BadgeCheck size={13} style={{ color: 'var(--tg-accent)' }} />}
-        {chat.isOwner && (
-          <span
-            className="text-[9px] font-bold px-1.5 py-0.5 rounded-full"
-            style={{ backgroundColor: 'var(--tg-green-soft)', color: 'var(--tg-green)' }}
-          >
-            مالک
-          </span>
-        )}
+        <span className="block text-[11px] truncate" style={{ color: 'var(--tg-text-secondary)' }}>
+          {chat.kind === 'group' ? `${toFaDigits(chat.members?.length || 0)} عضو` : `${toFaDigits(chat.estimatedSubscribers || 1)} مشترک`}
+        </span>
       </span>
-      <span className="block text-[11px] truncate" style={{ color: 'var(--tg-text-secondary)' }}>
-        {chat.kind === 'group'
-          ? `${toFaDigits(chat.members?.length || 0)} عضو`
-          : `${toFaDigits(chat.estimatedSubscribers || 1)} مشترک`}
-      </span>
-    </span>
-    <span className="text-[10.5px] tabular-nums shrink-0" style={{ color: 'var(--tg-text-muted)' }}>
-      {formatChatListTimeFa(chat.lastMessageAt)}
-    </span>
-  </button>
+      <span className="text-[10.5px] tabular-nums shrink-0" style={{ color: 'var(--tg-text-muted)' }}>{formatChatListTimeFa(chat.lastMessageAt)}</span>
+    </button>
+    {onDelete && (confirming ? (
+      <div className="flex items-center gap-1 shrink-0">
+        <button type="button" onClick={onConfirmDelete} className="px-2 py-1.5 rounded-lg text-[10px] font-bold text-white" style={{ backgroundColor: 'var(--tg-danger)' }}>حذف</button>
+        <button type="button" onClick={onCancelDelete} className="px-2 py-1.5 rounded-lg text-[10px]" style={{ backgroundColor: 'var(--tg-search-bg)', color: 'var(--tg-text-secondary)' }}>لغو</button>
+      </div>
+    ) : (
+      <button type="button" onClick={onDelete} aria-label={`حذف ${chat.kind === 'channel' ? 'کانال' : 'گروه'} ${chat.title}`} className="p-1.5 rounded-lg hover:bg-[var(--tg-danger-soft)]" style={{ color: 'var(--tg-danger)' }}><Trash2 size={14} /></button>
+    ))}
+  </div>
 );
 
 const EmptyState: React.FC<{ icon: React.ReactNode; title: string; hint: string }> = ({ icon, title, hint }) => (
