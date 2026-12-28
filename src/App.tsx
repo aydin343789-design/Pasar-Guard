@@ -2825,6 +2825,61 @@ export function App() {
     }
   };
 
+  const handleDeleteContact = (contactId: string) => {
+    const dmChatId = `dm-${contactId}`;
+    setState((prev) => {
+      if (!prev) return prev;
+      const targetContact = prev.contacts.find((contact) => contact.id === contactId);
+      const messages = { ...prev.messages };
+      delete messages[dmChatId];
+      const next = {
+        ...prev,
+        contacts: prev.contacts.filter((contact) => contact.id !== contactId),
+        chats: prev.chats.filter((chat) => chat.id !== dmChatId && chat.contactId !== contactId),
+        messages,
+        removedChatIds: Array.from(new Set([...(prev.removedChatIds || []), dmChatId])),
+      };
+      stateRef.current = next;
+      if (targetContact) notify(`مخاطب «${targetContact.displayName}» از فهرست این دستگاه حذف شد.`);
+      return next;
+    });
+    if (activeChatId === dmChatId) {
+      setActiveChatId(null);
+      setMobileShowChat(false);
+    }
+  };
+
+  const handleRemoveChatFromList = (chatId: string) => {
+    if (PROTECTED_CHAT_IDS.includes(chatId)) {
+      notify('این کانال رسمی پاسارگاد قابل حذف نیست.');
+      return;
+    }
+    const target = stateRef.current?.chats.find((chat) => chat.id === chatId);
+    let nextActiveId: string | null = null;
+    setState((prev) => {
+      if (!prev) return prev;
+      const messages = { ...prev.messages };
+      delete messages[chatId];
+      const chats = prev.chats.filter((chat) => chat.id !== chatId);
+      nextActiveId = chats[0]?.id || null;
+      const next = {
+        ...prev,
+        chats,
+        messages,
+        removedChatIds: Array.from(new Set([...(prev.removedChatIds || []), chatId])),
+      };
+      stateRef.current = next;
+      return next;
+    });
+    setActiveChatId((current) => current === chatId ? nextActiveId : current);
+    setMobileShowChat(false);
+    notify(target?.kind === 'channel'
+      ? (target.isOwner ? `کانال «${target.title}» از فهرست این دستگاه حذف شد.` : `کانال «${target.title}» از فهرست این دستگاه برداشته شد.`)
+      : target?.kind === 'group'
+        ? (target.isOwner ? `گروه «${target.title}» از فهرست این دستگاه حذف شد.` : `گروه «${target.title}» از فهرست این دستگاه برداشته شد.`)
+        : 'گفتگو از فهرست این دستگاه حذف شد.');
+  };
+
   const navigate = (target: 'chats' | 'cyrus' | 'connect' | 'routes') => {
     if (target !== 'chats' && mobileShowChat) purgeReadPrivateChat(activeChatIdRef.current);
     setSection(target);
@@ -3354,6 +3409,8 @@ export function App() {
           navigator.clipboard?.writeText(myShortLink);
           notify(`لینک دعوت شما برای ${contact.displayName} کپی شد.`);
         }}
+        onDeleteContact={handleDeleteContact}
+        onDeleteChat={handleRemoveChatFromList}
       />
 
       <IdentityModal
