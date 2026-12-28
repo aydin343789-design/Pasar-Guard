@@ -92,6 +92,7 @@ interface ChatWindowProps {
   onToggleMute: (chatId: string) => void;
   onTogglePin: (chatId: string) => void;
   onClearHistory: (chatId: string) => void;
+  onRemoveChat?: (chatId: string) => void;
   onRotateGroupKey?: (chatId: string) => void;
   onPreviewImage: (media: MediaAttachment, caption: string) => void;
   onJoinInvite: (payload: string) => void;
@@ -177,6 +178,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onToggleMute,
   onTogglePin,
   onClearHistory,
+  onRemoveChat,
   onRotateGroupKey: _onRotateGroupKey,
   onPreviewImage,
   onJoinInvite,
@@ -772,8 +774,23 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   style={{ color: 'var(--tg-danger)' }}
                 >
                   <Trash2 size={16} />
-                  پاکسازی تاریخچه محلی
+                  حذف تاریخچه
                 </button>
+                {onRemoveChat && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      const label = chat.kind === 'channel' ? 'کانال' : chat.kind === 'group' ? 'گروه' : 'مخاطب';
+                      if (window.confirm(`«${chat.title}» از فهرست این دستگاه حذف شود؟`)) onRemoveChat(chat.id);
+                    }}
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-sm hover:bg-[var(--tg-bg-hover)] cursor-pointer"
+                    style={{ color: 'var(--tg-danger)' }}
+                  >
+                    <Trash2 size={16} />
+                    {chat.kind === 'channel' ? 'حذف کانال' : chat.kind === 'group' ? 'حذف گروه' : 'حذف مخاطب'}
+                  </button>
+                )}
               </div>
             )}
           </div>
