@@ -200,38 +200,21 @@ async function relayChannels(cloudUrl: string): Promise<ConnectChannel[]> {
 
 export async function nativeConnectSnapshot(cloudUrl: string): Promise<ConnectSnapshot> {
   const byId = new Map<string, ConnectChannel>();
+  // Listing the Connect page must be fast: use channel metadata from the relay
+  // and local cache. Do not fetch every channel's Telegram posts during page load.
   for (const channel of await relayChannels(cloudUrl)) byId.set(channel.id, channel);
-  for (const channel of readConnectSnapshot()?.channels || []) byId.set(channel.id, { ...byId.get(channel.id), ...channel });
-  for (const channel of savedChannels()) byId.set(channel.id, { ...byId.get(channel.id), ...channel });
+  for (const channel of readConnectSnapshot()?.channels || []) {
+    byId.set(channel.id, { ...byId.get(channel.id), ...channel });
+  }
+  for (const channel of savedChannels()) {
+    byId.set(channel.id, { ...byId.get(channel.id), ...channel });
+  }
 
-  const channels = [...byId.values()];
-  const posts: Record<string, ConnectPost[]> = {};
-  let index = 0;
-  const worker = async () => {
-    while (index < channels.length) {
-      const position = index;
-      index += 1;
-      const channel = channels[position];
-      try {
-        const refreshed = await nativeConnectRefresh(cloudUrl, channel.id);
-        posts[channel.id] = refreshed.posts;
-        channels[position] = {
-          ...channel,
-          title: refreshed.title || channel.title,
-          avatarUrl: refreshed.avatarUrl || channel.avatarUrl,
-          subscribers: refreshed.subscribers ?? channel.subscribers,
-          route: refreshed.route || channel.route,
-        };
-      } catch {
-        // Keep the saved messages of this channel (no posts entry = unchanged).
-      }
-    }
-  };
-  await Promise.all([worker(), worker(), worker()]);
   return {
     status: { enabled: true, source: 'device-fronting' },
-    channels,
-    posts,
+    channels: [...byId.values()],
+    // No posts entry means mergeConnectSnapshot preserves messages already in the vault.
+    posts: {},
     workerVersion: '1.3.0-device',
   };
 }
