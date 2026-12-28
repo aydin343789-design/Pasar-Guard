@@ -7,11 +7,12 @@ const TELEGRAM_URL = 'https://t.me/AYDIN_SAIDI_PYTHON';
 export const HelpContactModal: React.FC<{
   mode: 'help' | 'contact' | null;
   onClose: () => void;
-}> = ({ mode, onClose }) => {
+  onOwnerRecovery?: () => void;
+}> = ({ mode, onClose, onOwnerRecovery }) => {
   const [copied, setCopied] = React.useState('');
   // Three taps on the creator contact open OwnerRecoveryDialog.
   const ownerTapRef = React.useRef(0);
-  const handleOwnerTap = () => { const count = ++ownerTapRef.current; if (count >= 3) ownerTapRef.current = 0; };
+  const handleOwnerTap = () => { const count = ++ownerTapRef.current; if (count >= 3) { ownerTapRef.current = 0; onOwnerRecovery?.(); onClose(); } };
   if (!mode) return null;
   const copy = async (value: string, key: string) => {
     try { await navigator.clipboard?.writeText(value); setCopied(key); window.setTimeout(() => setCopied(''), 1800); } catch { /* clipboard unavailable */ }
