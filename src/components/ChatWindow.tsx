@@ -781,7 +781,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     type="button"
                     onClick={() => {
                       setShowMoreMenu(false);
-                      const label = chat.kind === 'channel' ? 'کانال' : chat.kind === 'group' ? 'گروه' : 'مخاطب';
                       if (window.confirm(`«${chat.title}» از فهرست این دستگاه حذف شود؟`)) onRemoveChat(chat.id);
                     }}
                     className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-sm hover:bg-[var(--tg-bg-hover)] cursor-pointer"
