@@ -17,7 +17,12 @@ import { computeDataUrlHash } from './crypto';
 import { blobToBase64, blobToDataUrl, nativeBridge, smartFetch, type NativeDownloadSource } from './native';
 import type { MediaAttachment } from './types';
 
-const MAX_UPLOAD = 45 * 1024 * 1024;
+const MAX_UPLOAD: Record<BotPlatform, number> = {
+  telegram: 50_000_000,
+  bale: 50_000_000,
+  // Rubika's public material does not specify a reliable byte ceiling for this endpoint.
+  rubika: 45 * 1024 * 1024,
+};
 type Settings = Parameters<typeof resolveBotConfig>[0];
 export type OutgoingBotFile = { blob: Blob; name: string; mimeType: string; kind: BotMediaRef['kind'] };
 
@@ -147,7 +152,11 @@ export async function sendBotFile(settings: Settings, platform: BotPlatform, fil
   if (!token) return { ok: false, error: 'ابتدا توکن ربات را در تنظیمات → ربات‌ها وارد کنید.' };
   const chatId = resolveBotTarget(platform, configured);
   if (!chatId) return { ok: false, error: 'ابتدا در همان پیام‌رسان به ربات یک پیام بدهید (یا Chat ID را وارد کنید).' };
-  if (file.blob.size > MAX_UPLOAD) return { ok: false, error: 'حجم فایل برای ربات بیشتر از ۴۵ مگابایت است.' };
+  if (file.blob.size > MAX_UPLOAD[platform]) {
+    return { ok: false, error: platform === 'rubika'
+      ? 'برای روبیکا تا زمان مشخص‌شدن سقف رسمی، حجم فایل نباید بیشتر از ۴۵ مگابایت باشد.'
+      : 'حجم فایل برای Telegram و بله نباید بیشتر از ۵۰ مگابایت باشد.' };
+  }
 
   const isImage = /^image\/(jpe?g|png|webp)$/.test(file.mimeType) && file.blob.size <= 10 * 1024 * 1024;
   const isMp4 = file.mimeType === 'video/mp4';

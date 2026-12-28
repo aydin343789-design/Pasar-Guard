@@ -12,7 +12,7 @@ export async function POST(request: Request) {
   const method = String(form?.get('method') || '');
   const file = form?.get('file');
   const chatId = String(form?.get('chat_id') || '');
-  if (!form || (platform !== 'telegram' && platform !== 'bale') || !TOKEN_RE.test(token) || !FIELDS[method] || !(file instanceof File) || !chatId || file.size > 45 * 1024 * 1024) {
+  if (!form || (platform !== 'telegram' && platform !== 'bale') || !TOKEN_RE.test(token) || !FIELDS[method] || !(file instanceof File) || !chatId || file.size > 50_000_000) {
     return jsonResponse({ ok: false, error: 'bad_request' }, 400);
   }
   const upstream = new FormData();

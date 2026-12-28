@@ -9,6 +9,7 @@ import type { LocalIdentity } from './types';
 const LOOKUP_PREFIX = 'pasargad-owner-recovery-lookup-v1:';
 const AAD = utf8ToBytes('pasargad-owner-identity-recovery-v1');
 const KDF_ITERATIONS = 120_000;
+const MAX_RECOVERY_CIPHERTEXT = 128 * 1024;
 
 export interface OwnerRecoveryBundle {
   v: 1;
@@ -58,7 +59,7 @@ export function decryptOwnerIdentity(bundle: OwnerRecoveryBundle, code: string):
   const salt = base64UrlToBytes(bundle.salt);
   const nonce = base64UrlToBytes(bundle.nonce);
   const ct = base64UrlToBytes(bundle.ct);
-  if (salt.length !== 16 || nonce.length !== 12 || ct.length < 16 || ct.length > 16_384) {
+  if (salt.length !== 16 || nonce.length !== 12 || ct.length < 16 || ct.length > MAX_RECOVERY_CIPHERTEXT) {
     throw new Error('ساختار پشتیبان بازیابی معتبر نیست.');
   }
   const key = deriveRecoveryKey(code, salt);

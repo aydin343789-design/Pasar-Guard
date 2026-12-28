@@ -12,8 +12,8 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { base64UrlToBytes, bytesToBase64Url, utf8ToBytes } from './encoding';
 import type { LocalIdentity } from './types';
 
-export const USERNAME_LABEL = 'iran-username-v1:';
-export const CHSUB_LABEL = 'iran-chsub-v1:';
+export const USERNAME_LABEL = 'pasargad-username-v1:';
+export const CHSUB_LABEL = 'pasargad-chsub-v1:';
 export const USERNAME_RE = /^[a-z0-9._]{3,24}$/;
 export const PUBKEY_RE = /^[A-Za-z0-9_-]{43}$/;
 export const CHANNEL_ID_RE = /^[A-Za-z0-9_-]{3,64}$/;

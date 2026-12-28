@@ -34,3 +34,23 @@ export const connectPosts = pgTable(
   },
   (table) => [index('pasargad_connect_posts_channel_idx').on(table.channelId, table.publishedAt)],
 );
+
+/** Cryptographic username ownership only; no profile, network, or contact metadata. */
+export const pasargadUsernames = pgTable('pasargad_usernames', {
+  username: text('username').primaryKey(),
+  publicKey: text('public_key').notNull().unique(),
+  createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+});
+
+/** One row per active signed subscription; only the public key is retained for a count. */
+export const pasargadChannelSubscriptions = pgTable(
+  'pasargad_channel_subscriptions',
+  {
+    channelId: text('channel_id').notNull(),
+    publicKey: text('public_key').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [index('pasargad_channel_subscriptions_channel_idx').on(table.channelId)],
+);

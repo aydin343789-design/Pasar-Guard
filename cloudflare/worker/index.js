@@ -38,6 +38,7 @@ const CONNECT_POST_ID = /^[A-Za-z0-9:_-]{1,160}$/;
 const CONNECT_SYNC_LOCK_MS = 30 * 1000;
 const CONNECT_MAX_POSTS = 100;
 const CONNECT_DIRECT_FALLBACK = true;
+const MAX_OWNER_RECOVERY_CT = 128 * 1024;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -66,6 +67,17 @@ function bytesToB64url(bytes) {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function isBase64Url(value, minBytes, maxBytes) {
+  const text = String(value || '');
+  if (!/^[A-Za-z0-9_-]+$/.test(text)) return false;
+  try {
+    const bytes = b64urlToBytes(text);
+    return bytes.length >= minBytes && bytes.length <= maxBytes;
+  } catch {
+    return false;
+  }
 }
 
 async function sha256Hex(text) {
@@ -100,9 +112,9 @@ async function handleOwnerRecoverySave(request, env) {
   const bundle = body.bundle;
   if (!/^[A-Za-z0-9_-]{43}$/.test(lookup)
     || !bundle || bundle.v !== 1
-    || !/^[A-Za-z0-9_-]{22}$/.test(String(bundle.salt || ''))
-    || !/^[A-Za-z0-9_-]{16}$/.test(String(bundle.nonce || ''))
-    || !/^[A-Za-z0-9_-]{22,16384}$/.test(String(bundle.ct || ''))) {
+    || !isBase64Url(bundle.salt, 16, 16)
+    || !isBase64Url(bundle.nonce, 12, 12)
+    || !isBase64Url(bundle.ct, 16, MAX_OWNER_RECOVERY_CT)) {
     return json({ error: 'bad_recovery_bundle' }, 400);
   }
   const existing = await env.DB.prepare('SELECT owner_pub FROM owner_recovery WHERE lookup = ?')
@@ -967,6 +979,7 @@ const BOT_BASE = { telegram: 'https://api.telegram.org/bot', bale: 'https://tapi
 
 /** Stateless relay for Telegram/Bale/Rubika when the browser cannot reach their API directly (CORS). Token is forwarded, never stored or logged. */
 const BOT_UPLOAD_FIELDS = { sendPhoto: 'photo', sendVideo: 'video', sendDocument: 'document', sendVoice: 'voice', sendAudio: 'audio' };
+const BOT_UPLOAD_MAX = 50_000_000;
 
 /** Forward a bot photo/video/file upload (Telegram & Bale). The token is never stored. */
 async function handleBotUpload(request) {
@@ -975,7 +988,7 @@ async function handleBotUpload(request) {
   const token = String(form?.get('token') || '');
   const method = String(form?.get('method') || '');
   const file = form?.get('file');
-  if ((platform !== 'telegram' && platform !== 'bale') || !/^[A-Za-z0-9:_.-]{8,220}$/.test(token) || !BOT_UPLOAD_FIELDS[method] || !file || typeof file === 'string') {
+  if ((platform !== 'telegram' && platform !== 'bale') || !/^[A-Za-z0-9:_.-]{8,220}$/.test(token) || !BOT_UPLOAD_FIELDS[method] || !file || typeof file === 'string' || file.size > BOT_UPLOAD_MAX) {
     return json({ ok: false, error: 'bad_request' }, 400);
   }
   const upstream = new FormData();
