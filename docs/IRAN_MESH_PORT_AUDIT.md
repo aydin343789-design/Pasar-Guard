@@ -1,8 +1,8 @@
 # Iran Mesh source audit and Pasargad port status
 
-Audit date: 2026-12-27
+Audit date: 2026-12-28
 Source: https://github.com/aydin343789-design/Iran, branch main
-Audited source commit: 73148e35f13f7728864065cb5c16ca01d3b85f29
+Audited source commit: current main tree 6586e7e52a39237177effc9a40896606dbe50bf7
 Previous source commit: 922d486f39f80d3155f2ceb632984a3b8c906e3d
 
 ## Source changes since the previous review
@@ -79,3 +79,41 @@ The following rules are release requirements, not optional diagnostics preferenc
 - Remove unsigned delivery receipts and only mark delivery after a valid end-to-end authenticated acknowledgement.
 - Do not mark messages delivered after socket write or BLE enqueue.
 - Do not copy the standalone Iran Kotlin module until the missing Gradle/Kotlin integration, Capacitor bridge method mismatch, permissions, service lifecycle, and physical-device tests are addressed.
+
+
+## Fresh source review — 2026-12-28
+
+Audited source tree: `aydin343789-design/Iran` branch `main`, tree SHA `6586e7e52a39237177effc9a40896606dbe50bf7`. This replaces the older source snapshot above; conclusions below are based on the current tree, not the previous commit.
+
+### Current source-tree and Android packaging blockers
+
+- The source repository still has no checked-in root Capacitor Android project or CI workflow. Its `android-native/README.md` explicitly instructs a manual copy into a generated Android project.
+- `android-native/AndroidManifest.xml` references `ir.iran.mesh.MeshBootReceiver` and `@xml/data_extraction_rules`, but neither a `MeshBootReceiver` class nor that XML resource exists in the current recursive tree. The library Gradle file also names `consumer-rules.pro`, which is absent. These are concrete packaging defects to resolve before integration.
+- The native library applies the Kotlin Android Gradle plugin and targets compile SDK 35 / min SDK 26. Pasargad's existing native bridge is a Java Capacitor plugin and its build script does not currently configure this separate Kotlin module. The Iran module cannot simply be copied into the existing plugin directory and assumed to compile.
+- The source README's own build instructions describe manual copying of Kotlin sources and manifest merging; they do not demonstrate a reproducible APK build.
+
+### Current privacy and data-minimization findings
+
+- `BleMeshEngine` derives a short advertised beacon from a stable node identifier. The native service also emits peer node IDs, Bluetooth addresses and RSSI to its event listener. Bluetooth addresses and stable beacons must never leave volatile connection memory or enter logs/diagnostics.
+- `WifiDirectMeshEngine` surfaces peer device names, hardware addresses and group-owner IP addresses in callbacks. These must be removed from all persistent events and diagnostics; use random per-session aliases only where an active connection needs correlation.
+- `MeshDatabase` persists `missed_alerts.chat_id`, `title`, and `body`, plus stable origin/recipient node IDs in delivery receipts. This violates the strict owner requirement unless the schema is redesigned to retain only minimal, short-lived, unlinkable operational state. Notification text must remain local and must not be copied into diagnostics or a relay queue.
+- `IranAlertNotifier` uses chat ID / event ID / title-derived notification IDs, stores event IDs in a process-level deduplication map, and makes high-priority long-range alerts publicly visible on the lock screen. This is not a safe default for sensitive messages; private lock-screen content and user-configurable preview settings are required.
+- `KeystoreCryptoVault` encrypts selected secret byte arrays but does not encrypt the SQLite database or its message/alert metadata. Its existence must not be described as database-at-rest encryption.
+- The source `CyrusHome.tsx` persists story-view identifiers in `localStorage`. Pasargad's current corresponding component has already removed that persistence and uses session-only state; do not reintroduce the source behavior.
+- The native source still uses a stable 32-bit routing alias derived from a public key. Merely expanding its bit width would still create a stable tracking handle. The protocol needs rotating, unlinkable per-session routing tokens and authenticated recipient addressing, with replay protection and a signed end-to-end ACK.
+
+### Current Pasargad integration boundary
+
+- Pasargad already contains the TypeScript mesh, DTN/storage, diagnostics, and route-selection surfaces. It also has its own Java `PasargadNative` Capacitor plugin for notifications, keep-alive and file/network operations.
+- Pasargad's current `plugins/pasargad-native/android/build.gradle` applies only the Android library plugin; there is no Kotlin Android plugin or registered `IranMesh` bridge/service in that package. Therefore the source radio engines are not yet a working native transport in the Pasargad APK.
+- Keep the existing Java plugin and notification service intact. Integrate radio code behind a separate, explicitly registered internal module/bridge only after the protocol, manifest, permissions, service lifecycle, and tests are corrected.
+
+### Safe implementation order
+
+1. Define a privacy-preserving protocol: rotating random discovery aliases, no stable public-key-derived BLE beacon, no hardware address/device name/IP/RSSI in emitted events, no user-linked diagnostics, and end-to-end signed ACKs.
+2. Redesign native persistence: opaque ciphertext only; no chat IDs, message IDs, title/body, peer IDs or stable device aliases in the mesh database. Keep operational metrics aggregate and short-lived.
+3. Repair the source module's missing manifest classes/resources and Gradle integration, then adapt it to Pasargad's existing plugin without replacing its working Java bridge.
+4. Add compile-time contract tests for the JS/native API and deterministic protocol test vectors shared by TypeScript and Kotlin.
+5. Only then add the module to the existing main-branch APK workflow and test BLE discovery, Wi-Fi Direct group formation, store-and-forward, signed ACKs, app restart and screen-off behavior on at least three physical Android phones.
+
+No claim of native mesh delivery, physical multi-hop operation, or complete privacy compliance is made until those tests pass.
