@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Base64;
+import androidx.annotation.NonNull;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -30,22 +31,49 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import com.google.firebase.messaging.FirebaseMessaging;
+import com.google.android.gms.nearby.Nearby;
+import com.google.android.gms.nearby.connection.AdvertisingOptions;
+import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback;
+import com.google.android.gms.nearby.connection.ConnectionResolution;
+import com.google.android.gms.nearby.connection.ConnectionsClient;
+import com.google.android.gms.nearby.connection.ConnectionsStatusCodes;
+import com.google.android.gms.nearby.connection.DiscoveredEndpointInfo;
+import com.google.android.gms.nearby.connection.DiscoveryOptions;
+import com.google.android.gms.nearby.connection.Payload;
+import com.google.android.gms.nearby.connection.PayloadCallback;
+import com.google.android.gms.nearby.connection.PayloadTransferUpdate;
+import com.google.android.gms.nearby.connection.Strategy;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.MessageDigest;
 import java.util.Iterator;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 
 @CapacitorPlugin(
     name = "PasargadNative",
     permissions = {
-        @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS })
+        @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }),
+        @Permission(alias = "nearby", strings = {
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+            Manifest.permission.BLUETOOTH_ADVERTISE,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.NEARBY_WIFI_DEVICES
+        })
     }
 )
 public class PasargadNativePlugin extends Plugin {
     private static final String MESSAGE_CHANNEL = "pasargad_messages";
+    private static final String NATIVE_MESH_SERVICE = "ir.pasargad.mesh.v1";
+    private final Set<String> nativeMeshEndpoints = ConcurrentHashMap.newKeySet();
+    private final Set<String> nativeMeshConnecting = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, Long> nativeMeshForwarded = new ConcurrentHashMap<>();
+    private ConnectionsClient nativeMeshClient;
     private BroadcastReceiver tickReceiver;
 
     @Override
@@ -75,6 +103,116 @@ public class PasargadNativePlugin extends Plugin {
             channel.setVibrationPattern(new long[] { 0, 180, 90, 180 });
             manager.createNotificationChannel(channel);
         }
+    }
+
+    @PluginMethod
+    public void requestNativeMeshPermissions(PluginCall call) {
+        requestPermissionForAlias("nearby", call, "nativeMeshPermissionCallback");
+    }
+
+    @PermissionCallback
+    private void nativeMeshPermissionCallback(PluginCall call) {
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void startNativeMesh(PluginCall call) {
+        try {
+            nativeMeshClient = Nearby.getConnectionsClient(getContext());
+            ConnectionLifecycleCallback lifecycle = new ConnectionLifecycleCallback() {
+                @Override public void onConnectionInitiated(@NonNull String endpointId, ConnectionResolution resolution) {
+                    nativeMeshClient.acceptConnection(endpointId, nativeMeshPayloadCallback);
+                }
+                @Override public void onConnectionResult(@NonNull String endpointId, com.google.android.gms.common.api.Status status) {
+                    if (status.getStatusCode() == ConnectionsStatusCodes.STATUS_OK) {
+                        nativeMeshConnecting.remove(endpointId);
+                        nativeMeshEndpoints.add(endpointId);
+                        JSObject event = new JSObject();
+                        event.put("connected", nativeMeshEndpoints.size());
+                        notifyListeners("nativeMeshPeer", event);
+                    } else nativeMeshConnecting.remove(endpointId);
+                }
+                @Override public void onDisconnected(@NonNull String endpointId) {
+                    nativeMeshConnecting.remove(endpointId);
+                    nativeMeshEndpoints.remove(endpointId);
+                    JSObject event = new JSObject();
+                    event.put("connected", nativeMeshEndpoints.size());
+                    notifyListeners("nativeMeshPeer", event);
+                }
+            };
+            String serviceId = call.getString("serviceId", NATIVE_MESH_SERVICE);
+            AdvertisingOptions advertising = new AdvertisingOptions.Builder()
+                .setStrategy(Strategy.P2P_CLUSTER).build();
+            DiscoveryOptions discovery = new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build();
+            nativeMeshClient.startAdvertising("Pasargad", serviceId, lifecycle, advertising);
+            nativeMeshClient.startDiscovery(serviceId, new com.google.android.gms.nearby.connection.EndpointDiscoveryCallback() {
+                @Override public void onEndpointFound(@NonNull String endpointId, DiscoveredEndpointInfo info) {
+                    if (nativeMeshConnecting.add(endpointId)) {
+                        nativeMeshClient.requestConnection("Pasargad", endpointId, lifecycle);
+                    }
+                }
+                @Override public void onEndpointLost(@NonNull String endpointId) {
+                    nativeMeshConnecting.remove(endpointId);
+                    nativeMeshEndpoints.remove(endpointId);
+                }
+            }, discovery);
+            try {
+                ContextCompat.startForegroundService(getContext(), new Intent(getContext(), PasargadKeepAliveService.class));
+            } catch (Exception ignored) { }
+            JSObject result = new JSObject(); result.put("running", true); call.resolve(result);
+        } catch (Exception error) {
+            call.reject("native_mesh_start_failed", error);
+        }
+    }
+
+    private final PayloadCallback nativeMeshPayloadCallback = new PayloadCallback() {
+        @Override public void onPayloadReceived(@NonNull String endpointId, @NonNull Payload payload) {
+            if (payload.getType() != Payload.Type.BYTES || payload.asBytes() == null) return;
+            byte[] bytes = payload.asBytes();
+            String digest;
+            try {
+                byte[] hash = MessageDigest.getInstance("SHA-256").digest(bytes);
+                digest = Base64.encodeToString(hash, Base64.NO_WRAP);
+            } catch (Exception error) { return; }
+            long now = System.currentTimeMillis();
+            nativeMeshForwarded.entrySet().removeIf(item -> now - item.getValue() > 10 * 60 * 1000L);
+            if (nativeMeshForwarded.putIfAbsent(digest, now) != null) return;
+            JSObject event = new JSObject();
+            event.put("payload", Base64.encodeToString(bytes, Base64.NO_WRAP));
+            notifyListeners("nativeMeshFrame", event);
+            if (nativeMeshClient != null) {
+                for (String peer : nativeMeshEndpoints) {
+                    if (!peer.equals(endpointId)) nativeMeshClient.sendPayload(peer, Payload.fromBytes(bytes));
+                }
+            }
+        }
+        @Override public void onPayloadTransferUpdate(@NonNull String endpointId, @NonNull PayloadTransferUpdate update) { }
+    };
+
+    @PluginMethod
+    public void sendNativeMesh(PluginCall call) {
+        try {
+            String encoded = call.getString("payload", "");
+            byte[] data = Base64.decode(encoded, Base64.NO_WRAP);
+            if (nativeMeshClient == null || nativeMeshEndpoints.isEmpty()) {
+                call.reject("native_mesh_no_peer");
+                return;
+            }
+            for (String endpointId : nativeMeshEndpoints) nativeMeshClient.sendPayload(endpointId, Payload.fromBytes(data));
+            call.resolve();
+        } catch (Exception error) { call.reject("native_mesh_send_failed", error); }
+    }
+
+    @PluginMethod
+    public void stopNativeMesh(PluginCall call) {
+        if (nativeMeshClient != null) {
+            nativeMeshClient.stopAdvertising();
+            nativeMeshClient.stopDiscovery();
+            nativeMeshClient.stopAllEndpoints();
+            nativeMeshEndpoints.clear();
+            nativeMeshConnecting.clear();
+        }
+        call.resolve();
     }
 
         @PluginMethod

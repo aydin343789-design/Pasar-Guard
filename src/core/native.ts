@@ -23,8 +23,8 @@ export interface NativeResponse {
   data: string;
 }
 
-export type NativeEventName = 'backButton' | 'tick' | 'appState' | 'notificationTap' | 'downloadProgress';
-export interface NativeEventData { active?: boolean; chatId?: string; id?: string; percent?: number }
+export type NativeEventName = 'backButton' | 'tick' | 'appState' | 'notificationTap' | 'downloadProgress' | 'nativeMeshFrame' | 'nativeMeshPeer';
+export interface NativeEventData { active?: boolean; chatId?: string; id?: string; percent?: number; payload?: string; connected?: number }
 export interface NativeDownloadSource { url: string; method?: string; headers?: Record<string, string>; body?: string }
 export interface NativeSavedFile { path: string; uri?: string; mimeType?: string }
 
@@ -44,6 +44,10 @@ interface PasargadNativeApi {
   saveFile(options: { fileName: string; mimeType: string; base64: string; open?: boolean }): Promise<NativeSavedFile>;
   downloadFile(options: { id: string; requests: NativeDownloadSource[]; fileName: string; mimeType?: string }): Promise<NativeSavedFile>;
   openFile(options: { uri: string; mimeType?: string }): Promise<void>;
+  requestNativeMeshPermissions(): Promise<void>;
+  startNativeMesh(options: { serviceId: string }): Promise<{ running: boolean }>;
+  sendNativeMesh(options: { payload: string }): Promise<void>;
+  stopNativeMesh(): Promise<void>;
   addListener(eventName: NativeEventName, listener: (data: NativeEventData) => void): Promise<PluginListenerHandle>;
 }
 

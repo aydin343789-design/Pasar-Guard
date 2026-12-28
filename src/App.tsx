@@ -143,7 +143,7 @@ import {
 import { fetchBotUpdates, rememberBotChat, resolveBotConfig, sendBotMessage, type BotPlatform } from './core/bots';
 import { downloadBotMedia, outgoingKind, sendBotFile, type OutgoingBotFile } from './core/botMedia';
 import { AI_CHAT_ID, aiMessage, appendChatMessage, askAi, buildAiMessages, buildAutoReply, ensureAiChat } from './core/ai';
-import { blobToBase64, enableNativeDownloads, isNativeApp, nativeBridge, onNative } from './core/native';
+import { base64ToBytes, blobToBase64, enableNativeDownloads, isNativeApp, nativeBridge, onNative } from './core/native';
 import { useIncomingAlerts } from './core/useIncomingAlerts';
 import { dismissRelease, findNewRelease } from './core/updateCheck';
 import { closeTopLayer, useBackLayer } from './core/backStack';
@@ -169,6 +169,17 @@ import {
 const RELAY_PREFIX = 'gereh/v2';
 const APP_RELEASE_NUMBER = Number(process.env.NEXT_PUBLIC_RELEASE_NUMBER || 0);
 const EMPTY_MESH: MeshSnapshot = { peers: [], pending: 0, sent: 0, received: 0 };
+
+function encodeNativeMeshPayload(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function decodeNativeMeshPayload(value: string): string {
+  return new TextDecoder().decode(base64ToBytes(value));
+}
 const CYRUS_FEED_KEY = 'pasargad_cyrus_feed_v1';
 const CYRUS_REPORTS_KEY = 'pasargad_cyrus_reports_v1';
 let autoGuestBooted = false;
@@ -811,10 +822,13 @@ export function App() {
 
   const acknowledgeMesh = useCallback(async (identity: LocalIdentity, envelopeId: string, target: string, assetId?: string) => {
     const currentMesh = meshRef.current;
-    if (!currentMesh || (assetId && !await currentMesh.storage.get(assetId))) return;
-    if (assetId) await currentMesh.storage.pin(assetId);
+    const bridge = nativeBridge();
+    if (!currentMesh && !bridge) return;
+    if (assetId && (!currentMesh || !await currentMesh.storage.get(assetId))) return;
+    if (assetId && currentMesh) await currentMesh.storage.pin(assetId);
     const receipt = signMeshReceipt(identity, envelopeId, target);
-    await currentMesh.publish(await makeMeshItem('receipt', new Blob([JSON.stringify(receipt)])));
+    if (currentMesh) await currentMesh.publish(await makeMeshItem('receipt', new Blob([JSON.stringify(receipt)])));
+    if (bridge) void bridge.sendNativeMesh({ payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'receipt', receipt })) }).catch(() => {});
   }, []);
 
   const ingest = useCallback(
@@ -1123,6 +1137,35 @@ export function App() {
   );
 
   const meshIdentityId = locked ? undefined : state?.identity?.id;
+  useEffect(() => {
+    const bridge = nativeBridge();
+    if (!bridge || !meshIdentityId) return;
+    const stopListening = onNative('nativeMeshFrame', (event) => {
+      if (!event.payload) return;
+      try {
+        const frame = JSON.parse(decodeNativeMeshPayload(event.payload)) as { kind?: string; wire?: string; receipt?: ReturnType<typeof signMeshReceipt> };
+        if (frame.kind === 'envelope' && frame.wire) {
+          ingest(frame.wire, 'mesh');
+          return;
+        }
+        if (frame.kind !== 'receipt' || !frame.receipt) return;
+        const current = stateRef.current;
+        if (!current?.identity || frame.receipt.to !== current.identity.mailboxTag) return;
+        const target = current.chats.find((chat) => chat.kind === 'direct'
+          && current.messages[chat.id]?.some((message) => message.outgoing && message.proof?.envelopeId === frame.receipt?.envelopeId));
+        const contact = current.contacts.find((item) => item.id === target?.contactId);
+        if (contact && verifyMeshReceipt(frame.receipt, contact.ed25519Public)) markDelivered(frame.receipt.envelopeId, true);
+      } catch { /* Ignore malformed or non-Pasargad radio frames. */ }
+    });
+    void bridge.requestNativeMeshPermissions()
+      .then(() => bridge.startNativeMesh({ serviceId: 'ir.pasargad.mesh.v1' }))
+      .catch(() => notify('مجوز اتصال نزدیک یا راه‌اندازی Mesh native انجام نشد.'));
+    return () => {
+      stopListening();
+      void bridge.stopNativeMesh().catch(() => {});
+    };
+  }, [ingest, markDelivered, meshIdentityId, notify]);
+
   useEffect(() => {
     if (!meshIdentityId) {
       dtnRef.current = null;
@@ -1850,6 +1893,12 @@ export function App() {
         wire: proof.wirePacket,
         policy: 'keep-until-ack',
       });
+    }
+    const bridge = nativeBridge();
+    if (bridge && !asset) {
+      void bridge.sendNativeMesh({
+        payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'envelope', wire: proof.wirePacket })),
+      }).catch(() => {});
     }
     const local = meshRef.current;
     if (local) {
