@@ -4,7 +4,8 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(_request: Request, context: { params: Promise<{ username: string }> }) {
   const { username: raw } = await context.params;
-  const username = String(raw || '').trim();
+  // Links and cached channel records can carry @name or the tg_ prefix.
+  const username = String(raw || '').trim().replace(/^@/, '').replace(/^tg_/i, '');
   if (!/^[A-Za-z0-9_]{4,64}$/.test(username)) {
     return new Response(null, { status: 400, headers: CORS_HEADERS });
   }

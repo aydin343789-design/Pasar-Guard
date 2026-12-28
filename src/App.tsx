@@ -148,6 +148,7 @@ import { useIncomingAlerts } from './core/useIncomingAlerts';
 import { dismissRelease, findNewRelease } from './core/updateCheck';
 import { closeTopLayer, useBackLayer } from './core/backStack';
 import { KEEP_MESSAGES, orphanedAssetIds, purgeReadPrivateMessages, trimMessages } from './core/retention';
+import { PersistentDtnManager } from './core/persistentDtn';
 import { capBySize, shrinkImageDataUrl } from './core/storage';
 import { parseReaction, reactionMsgId, setReaction } from './core/reactions';
 import { configureDownloads } from './core/downloads';
@@ -353,6 +354,7 @@ export function App() {
   const netRef = useRef<CyrusNet | null>(null);
   const busRef = useRef<PluggableTransportBus | null>(null);
   const meshRef = useRef<LanMesh | null>(null);
+  const dtnRef = useRef<PersistentDtnManager | null>(null);
   const dismissedDupRef = useRef(false);
   const outboxRef = useRef<Record<string, number>>({});
   const inviteConsumedRef = useRef(false);
@@ -675,13 +677,21 @@ export function App() {
   }, [state?.identity, pendingInvite]);
 
   // Store channel pictures inside the vault, so they survive restarts and offline use.
+  // Older cached snapshots may not contain avatarUrl; rebuild real candidates.
   const hydrateAvatars = useCallback(async (channels: ConnectChannel[]) => {
+    const current = stateRef.current;
+    if (!current) return;
+    const { url } = resolveCloud(current.settings || { cloudUrl: '', vapidKey: '' });
+    const version = '1.7.0';
     for (const channel of channels) {
-      if (!channel.avatarUrl && !channel.fallbackAvatarUrl) continue;
+      const resolved = resolveChannelAvatars(url, channel, version);
+      const primary = channel.avatarUrl || resolved.avatarUrl;
+      const fallback = channel.fallbackAvatarUrl || resolved.fallbackAvatarUrl;
+      if (!primary && !fallback) continue;
       const id = connectChatId(channel.id);
       const chat = stateRef.current?.chats.find((c) => c.id === id);
       if (!chat || chat.avatarUrl?.startsWith('data:')) continue;
-      const dataUrl = await avatarToDataUrl(channel.avatarUrl || '', channel.fallbackAvatarUrl);
+      const dataUrl = await avatarToDataUrl(primary, fallback);
       const cur = stateRef.current;
       if (!dataUrl || !cur) continue;
       const next = { ...cur, chats: cur.chats.map((c) => (c.id === id ? { ...c, avatarUrl: dataUrl } : c)) };
@@ -713,6 +723,7 @@ export function App() {
         const next = mergeConnectSnapshot(current, cached.channels, cached.posts);
         stateRef.current = next;
         setState(next);
+        void hydrateAvatars(cached.channels);
       }
     }
 
@@ -777,6 +788,10 @@ export function App() {
   }, [state?.passcodeEnabled, state?.settings?.autoLockMinutes]);
 
   const markDelivered = useCallback((envelopeId: string, verifiedMesh = false) => {
+    if (verifiedMesh) {
+      dtnRef.current?.markOutboxAttempt(envelopeId, 'dtn', true);
+      dtnRef.current?.removeOutbox(envelopeId);
+    }
     setState((prev) => {
       if (!prev) return prev;
       let changed = false;
@@ -1109,6 +1124,19 @@ export function App() {
 
   const meshIdentityId = locked ? undefined : state?.identity?.id;
   useEffect(() => {
+    if (!meshIdentityId) {
+      dtnRef.current = null;
+      return;
+    }
+    const manager = new PersistentDtnManager();
+    dtnRef.current = manager;
+    void manager.hydrate();
+    return () => {
+      if (dtnRef.current === manager) dtnRef.current = null;
+    };
+  }, [meshIdentityId]);
+
+  useEffect(() => {
     setMeshStatus(EMPTY_MESH);
     if (!meshIdentityId) { setMesh(null); return; }
     const local = new LanMesh({
@@ -1255,6 +1283,15 @@ export function App() {
     const cur = stateRef.current;
     const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
     if (!cur?.identity || !url || !navigator.onLine) return 0;
+    const dtn = dtnRef.current;
+    if (dtn && relayRef.current) {
+      for (const record of dtn.getDueOutbox()) {
+        // MQTT publish is only an attempt; the signed receipt is the sole
+        // transition that removes a keep-until-ack record.
+        relayRef.current.publish(`${RELAY_PREFIX}/dm/${record.mailboxTag}`, record.wire);
+        dtn.markOutboxAttempt(record.id, 'mqtt', false, 'awaiting-signed-ack');
+      }
+    }
     const pending = await cloudDrainInbox(url, cur.identity);
     let count = 0;
     for (const message of pending) if (ingest(message.wire, 'relay').ok) count += 1;
@@ -1806,6 +1843,14 @@ export function App() {
   };
 
   const routeEnvelope = (proof: NonNullable<ChatMessage['proof']>, topic: string, localOnly: boolean, asset?: MeshItem) => {
+    if (topic.includes('/dm/')) {
+      dtnRef.current?.enqueueOutbox({
+        envelopeId: proof.envelopeId,
+        mailboxTag: proof.mailboxTag,
+        wire: proof.wirePacket,
+        policy: 'keep-until-ack',
+      });
+    }
     const local = meshRef.current;
     if (local) {
       void (async () => {
