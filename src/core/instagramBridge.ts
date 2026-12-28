@@ -50,12 +50,12 @@ export interface IgConversation {
 
 export function proxyIgMediaUrl(rawUrl: string | undefined, baseUrl: string): string {
   if (!rawUrl || !baseUrl) return '';
-  return `${baseUrl.replace(/\\/+$/, '')}/api/v1/instagram/media?url=${encodeURIComponent(rawUrl)}`;
+  return `${baseUrl.replace(/\/+$/, '')}/api/v1/instagram/media?url=${encodeURIComponent(rawUrl)}`;
 }
 
 async function igFetch<T>(baseUrl: string, path: string, token: string, init?: RequestInit): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
   try {
-    const res = await fetch(`${baseUrl.replace(/\\/+$/, '')}${path}`, {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}${path}`, {
       ...init,
       headers: {
         ...(init?.headers || {}),
@@ -137,7 +137,7 @@ export async function igLoadRssFeed(
   baseUrl: string
 ): Promise<{ ok: true; title: string; items: IgMediaItem[] } | { ok: false; error: string }> {
   try {
-    const res = await fetch(`${baseUrl.replace(/\\/+$/, '')}/api/v1/instagram/rss-feed?url=${encodeURIComponent(feedUrl.trim())}`, {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/v1/instagram/rss-feed?url=${encodeURIComponent(feedUrl.trim())}`, {
       cache: 'no-store',
     });
     const json = (await res.json().catch(() => ({}))) as {
@@ -173,7 +173,7 @@ export async function igLoadTelegramMirrorFeed(
     return { ok: false, error: 'شناسه کانال عمومی تلگرام معتبر نیست (مثال: @my_channel).' };
   }
   try {
-    const res = await fetch(`${baseUrl.replace(/\\/+$/, '')}/api/v1/connect/mirror?username=${encodeURIComponent(username)}`, {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/v1/connect/mirror?username=${encodeURIComponent(username)}`, {
       cache: 'no-store',
     });
     const json = (await res.json().catch(() => ({}))) as {
