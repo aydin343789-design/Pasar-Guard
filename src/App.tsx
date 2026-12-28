@@ -388,6 +388,8 @@ export function App() {
   const [cyrusTarget, setCyrusTarget] = useState(() => window.location.hash.match(/^#cyrus\/([a-f0-9]{24})$/)?.[1]);
   const [mesh, setMesh] = useState<LanMesh | null>(null);
   const [meshStatus, setMeshStatus] = useState<MeshSnapshot>(EMPTY_MESH);
+  const [nativeMeshActive, setNativeMeshActive] = useState(false);
+  const [nativeMeshPeers, setNativeMeshPeers] = useState(0);
   const [meshOpen, setMeshOpen] = useState(() => window.location.hash.startsWith('#mesh='));
   const [routeLogOpen, setRouteLogOpen] = useState(false);
   const [meshCode, setMeshCode] = useState(() => window.location.hash.startsWith('#mesh=') ? window.location.hash.slice(6) : '');
@@ -1157,11 +1159,16 @@ export function App() {
         if (contact && verifyMeshReceipt(frame.receipt, contact.ed25519Public)) markDelivered(frame.receipt.envelopeId, true);
       } catch { /* Ignore malformed or non-Pasargad radio frames. */ }
     });
+    const stopPeerListening = onNative('nativeMeshPeer', (event) => setNativeMeshPeers(event.connected || 0));
     void bridge.requestNativeMeshPermissions()
       .then(() => bridge.startNativeMesh({ serviceId: 'ir.pasargad.mesh.v1' }))
-      .catch(() => notify('مجوز اتصال نزدیک یا راه‌اندازی Mesh native انجام نشد.'));
+      .then(() => setNativeMeshActive(true))
+      .catch(() => { setNativeMeshActive(false); notify('مجوز اتصال نزدیک یا راه‌اندازی Mesh native انجام نشد.'); });
     return () => {
       stopListening();
+      stopPeerListening();
+      setNativeMeshActive(false);
+      setNativeMeshPeers(0);
       void bridge.stopNativeMesh().catch(() => {});
     };
   }, [ingest, markDelivered, meshIdentityId, notify]);
@@ -3674,7 +3681,7 @@ export function App() {
 
       <ImageLightbox item={lightbox} onClose={() => setLightbox(null)} />
 
-      <MeshPanel open={meshOpen} controller={mesh} snapshot={meshStatus} only={Boolean(state.settings.meshOnly)}
+      <MeshPanel open={meshOpen} controller={mesh} snapshot={meshStatus} nativeActive={nativeMeshActive} nativePeers={nativeMeshPeers} only={Boolean(state.settings.meshOnly)}
         forward={state.settings.meshForward !== false} initialCode={meshCode}
         onOnly={(meshOnly) => updateSettings({ meshOnly })} onForward={(meshForward) => updateSettings({ meshForward })}
         onClose={() => {

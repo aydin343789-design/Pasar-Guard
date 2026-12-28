@@ -148,6 +148,9 @@ function saveChannel(channel: ConnectChannel) {
 }
 
 function channelFrom(username: string, data: PublicMirrorResult, cloudUrl: string, previous?: ConnectChannel): ConnectChannel {
+  const avatarRelay = cloudUrl
+    ? `${cloudUrl.replace(/\/+$/, '')}/api/v1/connect/avatar/${encodeURIComponent(username)}`
+    : undefined;
   return {
     ...(previous || {}),
     id: `tg_${username}`,
@@ -156,7 +159,9 @@ function channelFrom(username: string, data: PublicMirrorResult, cloudUrl: strin
     status: 'active',
     postCount: data.posts.length,
     subscribers: data.subscribers ?? previous?.subscribers,
-    avatarUrl: mediaUrl(data.avatarUrl, cloudUrl) || previous?.avatarUrl,
+    // Do not point Android WebView at the nonexistent local /_pg_media avatar
+    // path; the Worker proxy returns image bytes and has the CORS contract.
+    avatarUrl: avatarRelay || mediaUrl(data.avatarUrl, cloudUrl) || previous?.avatarUrl,
     route: data.route,
     lastSyncAt: Date.now(),
   };

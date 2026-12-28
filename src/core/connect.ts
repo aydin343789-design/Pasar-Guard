@@ -170,8 +170,9 @@ export const workerSupportsMediaProxy = (version: string) => /^1\.[3-9]\.|^[2-9]
 export function resolveChannelAvatars(url: string, channel: Pick<ConnectChannel, 'username' | 'avatarUrl'>, version: string) {
   const direct = directTelegramAvatarUrl(channel.username);
   const relay = avatarRelayUrl(url, channel.username);
-  // APK media is already served by the on-device non-VPN proxy.
-  if (channel.avatarUrl?.includes('/_pg_media')) return { avatarUrl: channel.avatarUrl, fallbackAvatarUrl: direct };
+  // Older APK snapshots used a local /_pg_media path that is not an avatar
+  // endpoint. Repair those records through the real relay avatar proxy.
+  if (channel.avatarUrl?.includes('/_pg_media')) return { avatarUrl: relay, fallbackAvatarUrl: direct };
   // If worker itself already returned a concrete https:// avatar (e.g. cdn*.telesco.pe), prefer it.
   if (channel.avatarUrl && /^https:\/\//i.test(channel.avatarUrl) && !channel.avatarUrl.includes('/connect/avatar/')) {
     return {

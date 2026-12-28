@@ -6,13 +6,15 @@ import type { LanMesh, MeshSnapshot } from '../core/lanMesh';
 import type { ContactCard } from '../core/types';
 import { Avatar } from './Avatar';
 
-export function MeshPanel({ open, controller, snapshot, only, forward, initialCode, onOnly, onForward, onClose, onContact, onOpenRouteLog, notify }: {
+export function MeshPanel({ open, controller, snapshot, only, forward, initialCode, nativeActive = false, nativePeers = 0, onOnly, onForward, onClose, onContact, onOpenRouteLog, notify }: {
   open: boolean;
   controller: LanMesh | null;
   snapshot: MeshSnapshot;
   only: boolean;
   forward: boolean;
   initialCode: string;
+  nativeActive?: boolean;
+  nativePeers?: number;
   onOnly: (value: boolean) => void;
   onForward: (value: boolean) => void;
   onClose: () => void;
@@ -27,6 +29,7 @@ export function MeshPanel({ open, controller, snapshot, only, forward, initialCo
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
   const connected = snapshot.peers.filter((peer) => peer.state === 'connected');
+  const connectedCount = nativeActive ? nativePeers : connected.length;
 
   useEffect(() => { if (initialCode) setInput(initialCode); }, [initialCode]);
   useEffect(() => {
@@ -74,16 +77,17 @@ export function MeshPanel({ open, controller, snapshot, only, forward, initialCo
       <section className="pas-dialog mesh-dialog anim-modal" role="dialog" aria-modal="true" aria-labelledby="mesh-title" onClick={(e) => e.stopPropagation()}>
         <header className="pas-dialog-head"><div className="pas-icon-title"><Network size={21} /><div><h2 id="mesh-title">شبکهٔ مش</h2><p>ارتباط مستقیم محلی یا اینترنتی</p></div></div><button type="button" className="pas-icon" onClick={onClose} aria-label="بستن شبکه مش"><X size={20} /></button></header>
         <div className="pas-dialog-body mesh-body">
-          <div className="mesh-state"><div className="mesh-orbit"><Radio size={21} /></div><div><strong>{connected.length ? `${toFaDigits(connected.length)} دستگاه متصل` : snapshot.pending ? 'در انتظار تکمیل اتصال' : 'برای اتصال محلی آماده است'}</strong><p>برای اتصال محلی هر دو دستگاه روی یک وای‌فای باشند؛ اتصال از راه دور به اینترنت نیاز دارد و در بعضی شبکه‌ها ممکن است به TURN نیاز باشد.</p></div><span className={connected.length ? 'pas-live-dot is-live' : 'pas-live-dot'} /></div>
+          <div className="mesh-state"><div className="mesh-orbit"><Radio size={21} /></div><div><strong>{connectedCount ? `${toFaDigits(connectedCount)} دستگاه نزدیک متصل` : nativeActive ? 'در حال جست‌وجوی خودکار دستگاه‌ها' : snapshot.pending ? 'در انتظار تکمیل اتصال' : 'برای اتصال محلی آماده است'}</strong><p>{nativeActive ? 'جست‌وجو و اتصال Bluetooth/Wi‑Fi خودکار است؛ برای ارسال پیام نیازی به ساخت یا واردکردن لینک نیست.' : 'برای اتصال محلی هر دو دستگاه روی یک وای‌فای باشند؛ اتصال از راه دور به اینترنت نیاز دارد و در بعضی شبکه‌ها ممکن است به TURN نیاز باشد.'}</p></div><span className={connectedCount ? 'pas-live-dot is-live' : 'pas-live-dot'} /></div>
           <button type="button" className="pas-btn pas-btn-small" onClick={onOpenRouteLog}><ScrollText size={14} /> لاگ مسیر</button>
-          <div className="mesh-steps">
+          {nativeActive && <div className="mesh-codebox"><strong>Mesh native فعال است</strong><p className="mt-2">دستگاه‌های نزدیک به‌صورت خودکار پیدا می‌شوند و بسته‌های رمزنگاری‌شده را برای peer بعدی forward می‌کنند. می‌توانید برنامه را در background بگذارید.</p></div>}
+          {!nativeActive && <div className="mesh-steps">
             <div><span>۱</span><p>روی دستگاه اول «ساخت کد اتصال» را بزنید.</p></div>
             <div><span>۲</span><p>کد را روی دستگاه دوم وارد کنید و کد پاسخ را بگیرید.</p></div>
             <div><span>۳</span><p>پاسخ را روی دستگاه اول وارد کنید تا مسیر باز شود.</p></div>
-          </div>
-          <button type="button" className="pas-btn pas-btn-primary w-full" disabled={!controller || working} onClick={() => { void action(true); }}>
+          </div>}
+          {!nativeActive && <button type="button" className="pas-btn pas-btn-primary w-full" disabled={!controller || working} onClick={() => { void action(true); }}>
             {working ? <LoaderCircle className="animate-spin" size={17} /> : <Link2 size={17} />} ساخت کد اتصال
-          </button>
+          </button>}
           {issued && (
             <div className="mesh-codebox">
               <div className="flex items-center justify-between gap-2"><strong>{issued.kind === 'offer' ? 'کد دعوت محلی' : 'کد پاسخ برای دستگاه اول'}</strong><small>معتبر تا ۸ دقیقه</small></div>
@@ -100,7 +104,7 @@ export function MeshPanel({ open, controller, snapshot, only, forward, initialCo
               {showQr && qr && <img className="mesh-qr" src={qr} alt="کد تصویری اتصال مش" />}
             </div>
           )}
-          <form className="mesh-pair-form" onSubmit={(e) => { e.preventDefault(); void action(false); }}>
+          {!nativeActive && <form className="mesh-pair-form" onSubmit={(e) => { e.preventDefault(); void action(false); }}>
             <label htmlFor="mesh-input">کد دعوت یا پاسخ دستگاه دیگر</label>
             <textarea id="mesh-input" dir="ltr" rows={2} value={input} onChange={(e) => setInput(e.currentTarget.value)} placeholder="PGM1.…" maxLength={28_000} />
             <div className="flex flex-wrap items-center gap-2">
@@ -108,7 +112,7 @@ export function MeshPanel({ open, controller, snapshot, only, forward, initialCo
               <button type="button" className="pas-btn" onClick={() => navigator.clipboard.readText().then(setInput).catch(() => setError('کد را در کادر جای‌گذاری کنید.'))}><ClipboardPaste size={15} /> چسباندن</button>
               <label className="pas-text-button cursor-pointer">ورود فایل<input className="sr-only" type="file" accept=".txt,text/plain" onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (file && file.size < 28_000) void file.text().then(setInput); }} /></label>
             </div>
-          </form>
+          </form>}
           {error && <p className="pas-error" role="alert">{error}</p>}
           {snapshot.transfer && <div className="mesh-progress" role="status"><span>{snapshot.transfer.direction === 'out' ? 'ارسال محلی' : 'دریافت محلی'} · {formatBytesFa(snapshot.transfer.bytes)} از {formatBytesFa(snapshot.transfer.total)}</span><progress value={snapshot.transfer.bytes} max={snapshot.transfer.total} /></div>}
           {snapshot.peers.length > 0 && <div className="mesh-peers" aria-label="دستگاه‌های مش">
