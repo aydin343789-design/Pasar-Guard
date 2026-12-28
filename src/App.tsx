@@ -3414,8 +3414,6 @@ export function App() {
           navigator.clipboard?.writeText(myShortLink);
           notify(`لینک دعوت شما برای ${contact.displayName} کپی شد.`);
         }}
-        onDeleteContact={handleDeleteContact}
-        onDeleteChat={handleRemoveChatFromList}
       />
 
       <IdentityModal
