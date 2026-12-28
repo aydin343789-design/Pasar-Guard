@@ -52,8 +52,13 @@ export interface MeshPacketHeader {
   relayNode: number; // 0..255
 }
 
+export const MESH_EPHEMERAL_ROTATION_MS = 15 * 60 * 1000; // 15-minute rotating epoch
+export const MESH_ACK_MAX_SKEW_MS = 5 * 60 * 1000; // ±5-minute ACK replay freshness window
+export const MESH_MAX_PACKET_BYTES = 64 * 1024;
+export const MESH_MAX_BLE_PACKET_BYTES = 16 * 1024;
+
 export interface MeshNodeEntry {
-  nodeId: string; // 8 hex chars
+  nodeId: string; // 8 hex chars (ephemeral rotating tag)
   shortAddr: number;
   displayName?: string;
   medium: MeshMedium;
@@ -61,7 +66,6 @@ export interface MeshNodeEntry {
   lastSeenAt: number;
   packetsSeen: number;
   lastRttMs?: number;
-  rssiDbm?: number;
   stabilityScore?: number; // 0..100
   bandwidthTier?: 'low' | 'medium' | 'high';
 }
@@ -104,6 +108,36 @@ export function deriveNodeIdHex(ed25519PublicBase64Url: string): string {
     addr = new DataView(digest.buffer, digest.byteOffset + 4, 4).getUint32(0, false) || 1;
     if (addr === MESH_BROADCAST_ADDR) addr = MESH_BROADCAST_ADDR - 1;
   }
+  return uint32ToNodeId(addr);
+}
+
+/**
+ * Generates a fresh random 8-hex ephemeral routing ID (never 0x00000000 or 0xffffffff).
+ * Prevents passive observers from linking a device across sessions or time buckets.
+ */
+export function createEphemeralNodeId(): string {
+  while (true) {
+    const b = randomBytes(4);
+    const addr = new DataView(b.buffer).getUint32(0, false);
+    if (addr !== 0 && addr !== MESH_BROADCAST_ADDR) {
+      return uint32ToNodeId(addr);
+    }
+  }
+}
+
+/**
+ * Derives an unlinkable rotating 8-hex routing tag for a given time bucket.
+ * Passive observers cannot correlate tags across epochs without knowing the seed.
+ */
+export function deriveEphemeralRoutingTag(
+  seedHex: string,
+  nowMs = Date.now(),
+  windowMs = MESH_EPHEMERAL_ROTATION_MS
+): string {
+  const epoch = Math.floor(nowMs / windowMs);
+  const digest = sha256(utf8ToBytes(`${epoch}:${seedHex}`));
+  let addr = new DataView(digest.buffer, digest.byteOffset, 4).getUint32(0, false);
+  if (addr === 0 || addr === MESH_BROADCAST_ADDR) addr = 0x01020304;
   return uint32ToNodeId(addr);
 }
 
@@ -342,7 +376,7 @@ export class MeshFloodRouter {
     return result;
   }
 
-  /** Computes a composite link-quality score (0..100+) for next-hop routing decisions. */
+  /** Computes a composite privacy-safe link-quality score (no per-device RSSI logged/exposed). */
   scoreNode(entry: MeshNodeEntry, now = Date.now()): number {
     const ageSec = Math.max(0, (now - entry.lastSeenAt) / 1000);
     const freshness = ageSec < 15 ? 30 : ageSec < 60 ? 22 : ageSec < 300 ? 12 : 2;
@@ -354,16 +388,15 @@ export class MeshFloodRouter {
               : 12;
     const hopPenalty = entry.lastHopDistance * 7;
     const rttPenalty = entry.lastRttMs ? Math.min(18, entry.lastRttMs / 50) : 0;
-    const rssiBonus = entry.rssiDbm !== undefined ? Math.max(0, Math.min(20, (entry.rssiDbm + 100) / 3)) : 8;
-    const stability = entry.stabilityScore !== undefined ? (entry.stabilityScore / 100) * 15 : 8;
-    return Math.round(Math.max(0, freshness + mediumBonus + rssiBonus + stability - hopPenalty - rttPenalty));
+    const stability = entry.stabilityScore !== undefined ? (entry.stabilityScore / 100) * 20 : 10;
+    return Math.round(Math.max(0, freshness + mediumBonus + stability - hopPenalty - rttPenalty));
   }
 
-  /** Updates or inserts real telemetry for a discovered neighbor node. */
+  /** Updates or inserts privacy-safe link telemetry for a discovered neighbor (zero MAC/RSSI). */
   updateNodeMetrics(
     nodeIdHex: string,
     medium: MeshMedium,
-    metrics: { rssiDbm?: number; rttMs?: number; stabilityScore?: number; displayName?: string; hopDistance?: number },
+    metrics: { rttMs?: number; stabilityScore?: number; displayName?: string; hopDistance?: number },
     now = Date.now()
   ): MeshNodeEntry {
     const addr = nodeIdToUint32(nodeIdHex);
@@ -384,7 +417,6 @@ export class MeshFloodRouter {
       lastSeenAt: now,
       packetsSeen: (existing?.packetsSeen || 0) + 1,
       lastRttMs: metrics.rttMs ?? existing?.lastRttMs,
-      rssiDbm: metrics.rssiDbm ?? existing?.rssiDbm,
       stabilityScore: metrics.stabilityScore ?? existing?.stabilityScore ?? 75,
       bandwidthTier,
     };
@@ -586,19 +618,20 @@ export interface MeshDeliveryReceipt {
   v: 1;
   type: 'ack';
   packetId: string;
-  originNodeId: string; // original sender A
-  recipientNodeId: string; // final receiver C
+  originNodeId: string; // original sender ephemeral/routing ID
+  recipientNodeId: string; // final receiver ID
   recipientPubKey: string; // Ed25519 public key of C
   hopsTaken: number;
   medium: MeshMedium;
   ackedAt: number;
+  nonce?: string; // random replay-protection nonce
   signature: string; // Ed25519 signature by C over receipt core
 }
 
 function receiptCoreBytes(r: Omit<MeshDeliveryReceipt, 'signature'>): Uint8Array {
   return utf8ToBytes(
     JSON.stringify([
-      'pasargad-mesh-ack-v1',
+      'iran-mesh-ack-v1',
       r.v,
       r.packetId,
       r.originNodeId,
@@ -607,6 +640,7 @@ function receiptCoreBytes(r: Omit<MeshDeliveryReceipt, 'signature'>): Uint8Array
       r.hopsTaken,
       r.medium,
       r.ackedAt,
+      ...(r.nonce ? [r.nonce] : []),
     ])
   );
 }
@@ -630,6 +664,7 @@ export function createDeliveryReceipt(params: {
     hopsTaken: Math.max(1, params.hopsTaken),
     medium: params.medium,
     ackedAt: params.now ?? Date.now(),
+    nonce: bytesToHex(randomBytes(12)),
   };
   const sig = ed25519.sign(receiptCoreBytes(core), base64UrlToBytes(params.recipientEd25519Private));
   return { ...core, signature: bytesToBase64Url(sig) };
@@ -638,10 +673,16 @@ export function createDeliveryReceipt(params: {
 export function verifyDeliveryReceipt(
   receipt: MeshDeliveryReceipt,
   expectedOriginNodeId?: string,
-  expectedRecipientNodeId?: string
+  expectedRecipientNodeId?: string,
+  options?: { seenAckNonces?: Set<string>; now?: number; maxSkewMs?: number }
 ): { ok: true } | { ok: false; reason: string } {
   if (!receipt || receipt.v !== 1 || receipt.type !== 'ack') {
     return { ok: false, reason: 'BAD_ACK_FORMAT' };
+  }
+  const now = options?.now ?? Date.now();
+  const maxSkewMs = options?.maxSkewMs ?? MESH_ACK_MAX_SKEW_MS;
+  if (!Number.isFinite(receipt.ackedAt) || Math.abs(now - receipt.ackedAt) > maxSkewMs) {
+    return { ok: false, reason: 'ACK_TIMESTAMP_OUT_OF_WINDOW' };
   }
   if (expectedOriginNodeId && receipt.originNodeId !== expectedOriginNodeId.slice(0, 8)) {
     return { ok: false, reason: 'ORIGIN_MISMATCH' };
@@ -654,6 +695,12 @@ export function verifyDeliveryReceipt(
   }
   if (expectedRecipientNodeId && receipt.recipientNodeId !== expectedRecipientNodeId.slice(0, 8)) {
     return { ok: false, reason: 'RECIPIENT_MISMATCH' };
+  }
+  if (options?.seenAckNonces && receipt.nonce) {
+    const replayKey = `${receipt.packetId}:${receipt.nonce}`;
+    if (options.seenAckNonces.has(replayKey)) {
+      return { ok: false, reason: 'ACK_REPLAYED' };
+    }
   }
   try {
     const valid = ed25519.verify(
@@ -668,6 +715,7 @@ export function verifyDeliveryReceipt(
         hopsTaken: receipt.hopsTaken,
         medium: receipt.medium,
         ackedAt: receipt.ackedAt,
+        nonce: receipt.nonce,
       }),
       base64UrlToBytes(receipt.recipientPubKey)
     );
@@ -675,6 +723,40 @@ export function verifyDeliveryReceipt(
   } catch {
     return { ok: false, reason: 'INVALID_ACK_SIGNATURE' };
   }
+  if (options?.seenAckNonces && receipt.nonce) {
+    options.seenAckNonces.add(`${receipt.packetId}:${receipt.nonce}`);
+  }
   return { ok: true };
 }
 
+// ---------------------------------------------------------------------------
+// Constant-Bucket Wire Padding (Metadata Privacy)
+// Hides exact plaintext message length inside uniform power-of-two/fixed buckets.
+// Format: [4B big-endian plaintextLen][plaintext bytes][random filler bytes]
+// ---------------------------------------------------------------------------
+export const MESH_PADDING_BUCKETS = [256, 512, 1024, 2048, 4096] as const;
+
+export function padMeshPayload(payload: Uint8Array, minBucket = 256): Uint8Array {
+  const needed = 4 + payload.length;
+  let targetSize = MESH_PADDING_BUCKETS.find((b) => b >= Math.max(minBucket, needed));
+  if (!targetSize) {
+    // Round up to next 1024-byte boundary for larger payloads
+    targetSize = Math.ceil(needed / 1024) * 1024;
+  }
+  const out = new Uint8Array(targetSize);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, payload.length, false);
+  out.set(payload, 4);
+  if (needed < targetSize) {
+    out.set(randomBytes(targetSize - needed), needed);
+  }
+  return out;
+}
+
+export function unpadMeshPayload(padded: Uint8Array): Uint8Array | null {
+  if (padded.length < 4) return null;
+  const view = new DataView(padded.buffer, padded.byteOffset, padded.byteLength);
+  const len = view.getUint32(0, false);
+  if (4 + len > padded.length) return null;
+  return padded.slice(4, 4 + len);
+}
