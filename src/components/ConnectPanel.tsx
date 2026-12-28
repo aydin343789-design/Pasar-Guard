@@ -48,7 +48,12 @@ export function ConnectPanel({ identity, settings, notify, onSnapshot, onChannel
   const [error, setError] = useState('');
 
   const refresh = useCallback(async () => {
-    if (!cloud) return;
+    if (!cloud) {
+      setLoading(false);
+      setStatus(null);
+      setError('نشانی رلهٔ ابری تنظیم نشده است. ابتدا اتصال ابری را در تنظیمات بررسی کنید.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
