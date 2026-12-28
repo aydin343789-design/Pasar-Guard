@@ -13,7 +13,7 @@
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
 
-const VERSION = '1.6.0-fcm';
+const VERSION = '1.7.0-instagram';
 const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
 const OWNER_PUBKEY = '2Oi-qhUNAI9CJyHfrUSqhcG9_4UIWAw6Y298_aHnlI4';
 const AUTH_WINDOW_MS = 10 * 60 * 1000;
@@ -1272,6 +1272,109 @@ async function handleConnectMedia(request, url) {
   }
 }
 
+
+const IG_GRAPH_BASE = 'https://graph.instagram.com/v21.0';
+const IG_TOKEN_RE = /^[A-Za-z0-9._|\\-]{24,512}$/;
+const IG_ID_RE = /^\\d{3,32}$/;
+function igBearer(request) {
+  const raw = request.headers.get('Authorization') || '';
+  if (!raw.startsWith('Bearer ')) return null;
+  const token = raw.slice(7).trim();
+  return IG_TOKEN_RE.test(token) ? token : null;
+}
+async function igGraph(request, path, method = 'GET', body = undefined) {
+  const token = igBearer(request);
+  if (!token) return json({ ok: false, error: 'missing_token', message: 'توکن معتبر Instagram Graph API ارسال نشده است.' }, 401);
+  try {
+    const upstream = await fetch(IG_GRAPH_BASE + path, {
+      method,
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+    });
+    const data = await upstream.json().catch(() => ({}));
+    if (!upstream.ok) {
+      const error = data && data.error || {};
+      const status = upstream.status === 401 ? 401 : upstream.status === 403 ? 403 : 502;
+      return json({ ok: false, error: String(error.type || error.code || 'instagram_api_error'), message: String(error.message || 'خطا در API رسمی اینستاگرام.') }, status);
+    }
+    return json({ ok: true, data });
+  } catch {
+    return json({ ok: false, error: 'upstream_unreachable', message: 'ارتباط Worker با API رسمی اینستاگرام برقرار نشد.' }, 502);
+  }
+}
+async function handleInstagram(request, url, path) {
+  if (path === '/api/v1/instagram/profile' && request.method === 'GET') {
+    const result = await igGraph(request, '/me?fields=id,username,name,account_type,media_count,profile_picture_url');
+    if (!result.ok) return result;
+    const payload = await result.json();
+    return json({ ok: true, profile: payload.data || {} });
+  }
+  if (path === '/api/v1/instagram/media-feed' && request.method === 'GET') {
+    const limit = Math.max(1, Math.min(50, Math.floor(Number(url.searchParams.get('limit') || 20))));
+    const result = await igGraph(request, '/me/media?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count&limit=' + limit);
+    if (!result.ok) return result;
+    const payload = await result.json();
+    return json({ ok: true, items: Array.isArray(payload.data?.data) ? payload.data.data : [] });
+  }
+  if (path === '/api/v1/instagram/stories' && request.method === 'GET') {
+    const userId = String(url.searchParams.get('userId') || '');
+    if (!IG_ID_RE.test(userId)) return json({ ok: false, error: 'invalid_user_id', message: 'شناسه حساب اینستاگرام نامعتبر است.' }, 400);
+    const result = await igGraph(request, '/' + userId + '/stories?fields=id,media_type,media_url,thumbnail_url,permalink,timestamp');
+    if (!result.ok) return result;
+    const payload = await result.json();
+    return json({ ok: true, items: Array.isArray(payload.data?.data) ? payload.data.data : [] });
+  }
+  if (path === '/api/v1/instagram/conversations' && request.method === 'GET') {
+    const result = await igGraph(request, '/me/conversations?platform=instagram&fields=id,updated_time,participants,messages.limit(20){id,message,from,created_time}&limit=15');
+    if (!result.ok) return result;
+    const payload = await result.json();
+    return json({ ok: true, conversations: Array.isArray(payload.data?.data) ? payload.data.data : [] });
+  }
+  if (path === '/api/v1/instagram/messages/send' && request.method === 'POST') {
+    const token = igBearer(request);
+    if (!token) return json({ ok: false, error: 'missing_token', message: 'توکن معتبر ارسال نشده است.' }, 401);
+    const body = await readJson(request);
+    const recipientId = String(body?.recipientId || '');
+    const message = String(body?.text || '').trim().slice(0, 1000);
+    if (!IG_ID_RE.test(recipientId) || !message) return json({ ok: false, error: 'invalid_message', message: 'گیرنده یا متن پیام معتبر نیست.' }, 400);
+    return igGraph(request, '/me/messages', 'POST', { recipient: { id: recipientId }, message: { text: message } });
+  }
+  if (path === '/api/v1/instagram/media' && request.method === 'GET') {
+    const raw = String(url.searchParams.get('url') || '');
+    let current;
+    try { current = new URL(raw); } catch { return json({ ok: false, error: 'invalid_media_url' }, 400); }
+    const allowed = (u) => u.protocol === 'https:' && !u.username && !u.password &&
+      (u.hostname.toLowerCase().endsWith('.cdninstagram.com') || u.hostname.toLowerCase().endsWith('.fbcdn.net'));
+    for (let hop = 0; hop < 4; hop += 1) {
+      if (!allowed(current)) return json({ ok: false, error: 'media_host_not_allowed' }, 403);
+      let upstream;
+      try {
+        upstream = await fetch(current.toString(), {
+          headers: { ...(request.headers.get('Range') ? { Range: request.headers.get('Range') } : {}), 'User-Agent': 'Mozilla/5.0 (compatible; PasargadInstagramBridge/1.0)' },
+          redirect: 'manual',
+          signal: AbortSignal.timeout(25000),
+        });
+      } catch { return json({ ok: false, error: 'media_upstream_failed' }, 502); }
+      if (upstream.status >= 300 && upstream.status < 400) {
+        const location = upstream.headers.get('Location');
+        if (!location) return json({ ok: false, error: 'media_redirect_missing' }, 502);
+        try { current = new URL(location, current); } catch { return json({ ok: false, error: 'media_redirect_invalid' }, 502); }
+        continue;
+      }
+      const headers = new Headers(CORS);
+      for (const key of ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag', 'Last-Modified']) {
+        const value = upstream.headers.get(key); if (value) headers.set(key, value);
+      }
+      headers.set('Cache-Control', 'no-store');
+      return new Response(upstream.body, { status: upstream.status, headers });
+    }
+    return json({ ok: false, error: 'media_redirect_limit' }, 502);
+  }
+  return null;
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -1290,6 +1393,7 @@ export default {
       if (path === '/api/v1/push/unsubscribe' && request.method === 'POST') return handlePushUnsubscribe(request, env);
       if (path === '/api/v1/push/notify' && request.method === 'POST') return handlePushNotify(request, env);
       if (path === '/api/v1/fcm/register' && request.method === 'POST') return handleFcmRegister(request, env);
+      if (path.startsWith('/api/v1/instagram/')) { const instagramResponse = await handleInstagram(request, url, path); if (instagramResponse) return instagramResponse; }
       if (path === '/api/v1/reels' && request.method === 'GET') return handleReelsList(url, env);
       if (path === '/api/v1/reels' && request.method === 'POST') return handleReelPublish(request, env);
       if (path === '/api/v1/bot/call' && request.method === 'POST') return handleBotCall(request);
