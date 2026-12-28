@@ -96,8 +96,8 @@ async function gather(rtc: RTCPeerConnection) {
     });
   }
   const sdp = rtc.localDescription?.sdp;
-  if (!sdp || !/\ba=candidate:.*\btyp (?:host|srflx|relay)\b/m.test(sdp)) {
-    throw new Error('مسیر شبکه پیدا نشد. اینترنت یا شبکهٔ محلی را بررسی کنید؛ برای بعضی مودم‌ها و اپراتورها سرور TURN لازم است.');
+  if (!sdp || !/\ba=candidate:.*\btyp host\b/m.test(sdp)) {
+    throw new Error('این مرورگر مسیر محلی پیدا نکرد. اتصال به وای‌فای و اجازهٔ شبکهٔ محلی را بررسی کنید.');
   }
   return sdp;
 }
@@ -139,7 +139,6 @@ export class LanMesh {
       shouldForward: () => boolean;
       onItem: (item: MeshItem) => void | Promise<void>;
       onStatus: (value: MeshSnapshot) => void;
-      getIceServers?: () => Promise<RTCIceServer[]>;
     }
   ) {
     this.storage = new MeshStorage(options.space);
@@ -174,20 +173,11 @@ export class LanMesh {
     this.emit();
   }
 
-  private async link(id: string, expiresAt: number) {
-    if (!this.options.identity()) throw new Error('ابتدا وارد پاسارگاد شوید.');
+  private link(id: string, expiresAt: number) {
+    if (!this.options.identity()) throw new Error('ابتدا وارد ایران شوید.');
     if (typeof RTCPeerConnection === 'undefined') throw new Error('این مرورگر از اتصال مستقیم محلی پشتیبانی نمی‌کند.');
     if (this.links.size >= MAX_PEERS) throw new Error('حداکثر ۸ اتصال هم‌زمان ممکن است.');
-    // Prefer short-lived authenticated Cloudflare TURN credentials when configured.
-    // If the Worker has no TURN key yet, retain free STUN-only connectivity.
-    let iceServers: RTCIceServer[] = [];
-    try { iceServers = await this.options.getIceServers?.() || []; } catch { /* use STUN fallback */ }
-    const rtc = new RTCPeerConnection({
-      iceServers: iceServers.length ? iceServers : [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-      ],
-    });
+    const rtc = new RTCPeerConnection({ iceServers: [] });
     const link: Link = { id, rtc, expiresAt, state: 'pairing', queue: new Set(), requested: new Map(), sending: false };
     this.links.set(id, link);
     rtc.onconnectionstatechange = () => {
@@ -211,7 +201,7 @@ export class LanMesh {
   }
 
   async offer() {
-    const link = await this.link(bytesToHex(randomBytes(12)), Date.now() + CODE_TTL);
+    const link = this.link(bytesToHex(randomBytes(12)), Date.now() + CODE_TTL);
     try {
       this.attach(link, link.rtc.createDataChannel(LABEL, { ordered: true }));
       await link.rtc.setLocalDescription(await link.rtc.createOffer());
@@ -235,7 +225,7 @@ export class LanMesh {
       return { type: 'connecting' };
     }
     if (this.links.has(code.id)) throw new Error('این دعوت قبلاً ثبت شده است.');
-    const link = await this.link(code.id, code.expiresAt);
+    const link = this.link(code.id, code.expiresAt);
     link.card = card;
     link.state = 'connecting';
     try {

@@ -14,11 +14,9 @@ type BridgeTab = 'feed' | 'stories' | 'dm';
 export function InstagramBridgeSheet({
   onClose,
   notify,
-  baseUrl,
 }: {
   onClose: () => void;
   notify: (msg: string) => void;
-  baseUrl: string;
 }) {
   useBackLayer(true, onClose);
   // Token stays strictly in React memory — never saved to localStorage or server disk.
@@ -41,7 +39,7 @@ export function InstagramBridgeSheet({
     setError('');
     setDmError('');
     setStoriesError('');
-    const profRes = await igLoadProfile(baseUrl, activeToken);
+    const profRes = await igLoadProfile(activeToken);
     if (!profRes.ok) {
       setError(profRes.error);
       setLoading(false);
@@ -52,9 +50,9 @@ export function InstagramBridgeSheet({
     setToken(activeToken);
 
     const [feedRes, storyRes, dmRes] = await Promise.all([
-      igLoadFeed(baseUrl, activeToken, 20),
-      igLoadStories(baseUrl, activeToken, me.id),
-      igLoadConversations(baseUrl, activeToken),
+      igLoadFeed(activeToken, 20),
+      igLoadStories(activeToken, me.id),
+      igLoadConversations(activeToken),
     ]);
 
     if (feedRes.ok) setFeed(feedRes.data.items);
@@ -97,7 +95,7 @@ export function InstagramBridgeSheet({
     const text = (replyText[convId] || '').trim();
     if (!text || !token) return;
     setSendingTo(convId);
-    const res = await igSendMessage(baseUrl, token, recipientId, text);
+    const res = await igSendMessage(token, recipientId, text);
     setSendingTo(null);
     if (!res.ok) {
       notify(res.error);
@@ -105,7 +103,7 @@ export function InstagramBridgeSheet({
     }
     setReplyText((prev) => ({ ...prev, [convId]: '' }));
     notify('پیام دایرکت از طریق API رسمی ارسال شد.');
-    const refreshed = await igLoadConversations(baseUrl, token);
+    const refreshed = await igLoadConversations(token);
     if (refreshed.ok) setConversations(refreshed.data.conversations);
   };
 
@@ -242,7 +240,7 @@ export function InstagramBridgeSheet({
               <div className="flex items-center justify-between gap-3 p-3 rounded-xl border" style={{ backgroundColor: 'var(--tg-code-bg)', borderColor: 'var(--tg-border)' }}>
                 <div className="flex items-center gap-3 min-w-0">
                   {profile.profile_picture_url ? (
-                    <img src={proxyIgMediaUrl(profile.profile_picture_url, baseUrl)} alt="" className="w-11 h-11 rounded-full object-cover" />
+                    <img src={proxyIgMediaUrl(profile.profile_picture_url)} alt="" className="w-11 h-11 rounded-full object-cover" />
                   ) : (
                     <div className="w-11 h-11 rounded-full flex items-center justify-center bg-pink-600/20 text-pink-500 font-bold">
                       {profile.username.slice(0, 1).toUpperCase()}
@@ -291,8 +289,8 @@ export function InstagramBridgeSheet({
                   )}
                   {feed.map((item) => {
                     const isVideo = item.media_type === 'VIDEO';
-                    const src = proxyIgMediaUrl(item.media_url, baseUrl);
-                    const poster = proxyIgMediaUrl(item.thumbnail_url, baseUrl);
+                    const src = proxyIgMediaUrl(item.media_url);
+                    const poster = proxyIgMediaUrl(item.thumbnail_url);
                     return (
                       <article key={item.id} className="rounded-xl border overflow-hidden flex flex-col" style={{ borderColor: 'var(--tg-border)', backgroundColor: 'var(--tg-code-bg)' }}>
                         <div className="relative bg-black aspect-[4/5] flex items-center justify-center overflow-hidden">
@@ -345,9 +343,9 @@ export function InstagramBridgeSheet({
                     {stories.map((st) => (
                       <div key={st.id} className="rounded-xl overflow-hidden border bg-black aspect-[9/16]" style={{ borderColor: 'var(--tg-border)' }}>
                         {st.media_type === 'VIDEO' && st.media_url ? (
-                          <video src={proxyIgMediaUrl(st.media_url, baseUrl)} controls playsInline className="w-full h-full object-cover" />
+                          <video src={proxyIgMediaUrl(st.media_url)} controls playsInline className="w-full h-full object-cover" />
                         ) : st.media_url ? (
-                          <img src={proxyIgMediaUrl(st.media_url, baseUrl)} alt="" className="w-full h-full object-cover" />
+                          <img src={proxyIgMediaUrl(st.media_url)} alt="" className="w-full h-full object-cover" />
                         ) : null}
                       </div>
                     ))}

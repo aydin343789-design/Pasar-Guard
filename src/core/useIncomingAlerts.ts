@@ -1,15 +1,35 @@
-/** Announces every newly received message, regardless of relay, Telegram, or mesh transport. */
+/** One place that announces every new incoming message: contacts, groups, bots, DTN, mesh, and AI chat. */
 import { useEffect, useRef, type RefObject } from 'react';
-import { playMessageSound, showSystemNotification } from './notifications';
+import {
+  claimNotificationEvent,
+  playMessageSound,
+  recordMissedAlert,
+  setAppBadge,
+  showSystemNotification,
+  type AlertPriority,
+} from './notifications';
+import { toFaDigits } from './encoding';
 import type { ChatMessage, GerehAppState } from './types';
 
+const DAY = 24 * 60 * 60 * 1000;
+const OFFICIAL_CHANNEL_IDS = new Set(['ch-pasargad-official', 'ch-pasargad-public']);
+
 function preview(message: ChatMessage) {
-  if (message.text?.trim()) return message.text.trim().slice(0, 160);
+  if (message.text?.trim()) return message.text.trim().slice(0, 140);
   const kind = message.media?.mediaSubtype || message.media?.kind;
-  if (kind === 'photo' || kind === 'image') return '📷 عکس';
-  if (kind === 'video' || kind === 'roundvideo') return '🎬 ویدئو';
-  if (kind === 'voice' || kind === 'audio') return '🎙️ پیام صوتی';
-  return message.media ? `📎 ${message.media.name || 'فایل'}` : 'پیام جدید';
+  if (kind === 'photo' || kind === 'image') return 'تصویر جدید';
+  if (kind === 'video' || kind === 'roundvideo') return 'ویدئوی جدید';
+  if (kind === 'voice' || kind === 'audio') return 'پیام صوتی جدید';
+  return message.media ? `فایل: ${message.media.name || 'پیوست'}` : 'پیام جدید';
+}
+
+export interface IncomingAlertBanner {
+  chatId: string;
+  title: string;
+  senderName: string;
+  previewText: string;
+  transport?: string;
+  priority?: AlertPriority;
 }
 
 export function useIncomingAlerts(
@@ -17,75 +37,105 @@ export function useIncomingAlerts(
   enabled: boolean,
   activeChatId: RefObject<string | null>,
   appHidden: RefObject<boolean>,
+  onBanner?: (alert: IncomingAlertBanner) => void
 ) {
   const seen = useRef<Set<string> | null>(null);
   const owner = useRef<string | null>(null);
+  const startedAt = useRef(0);
+  const onBannerRef = useRef(onBanner);
+  useEffect(() => {
+    onBannerRef.current = onBanner;
+  });
+
+  const totalUnread = state
+    ? state.chats.reduce((sum, c) => sum + (c.muted ? 0 : c.unreadCount || 0), 0)
+    : 0;
+
+  // Sync unread counter to browser tab title + OS app badge
+  useEffect(() => {
+    if (!enabled || !state) return;
+    void setAppBadge(totalUnread);
+    document.title =
+      totalUnread > 0
+        ? `(${toFaDigits(totalUnread)}) ایران — پیام جدید`
+        : 'ایران — پیام‌رسان رمزنگاری‌شده و شبکهٔ مش آفلاین';
+  }, [totalUnread, enabled, Boolean(state)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!enabled || !state?.identity) return;
     if (!seen.current || owner.current !== state.identity.id) {
       owner.current = state.identity.id;
-      // Existing history is not new. Messages arriving after this snapshot are announced,
-      // including delayed inbox messages delivered after the device reconnects.
-      seen.current = new Set(
-        Object.entries(state.messages).flatMap(([chatId, list]) =>
-          list.map((message) => `${chatId}:${message.id}`)
-        ),
-      );
+      seen.current = new Set(Object.values(state.messages).flat().map((m) => m.id));
+      startedAt.current = Date.now();
       return;
     }
-
     const known = seen.current;
-    const fresh: Array<{ chatId: string; chatTitle: string; chatKind: string; muted: boolean; message: ChatMessage }> = [];
-
+    const fresh = new Map<string, ChatMessage[]>();
     for (const [chatId, list] of Object.entries(state.messages)) {
-      const chat = state.chats.find((item) => item.id === chatId);
-      if (!chat) continue;
+      const isChannel = state.chats.some((c) => c.id === chatId && c.kind === 'channel');
       for (const message of list) {
-        const key = `${chatId}:${message.id}`;
-        if (known.has(key)) continue;
-        known.add(key);
+        if (known.has(message.id)) continue;
+        known.add(message.id);
         if (message.outgoing || message.isSystem) continue;
         if (
           message.id.startsWith('bot-welcome') ||
           message.id.startsWith('bot-reply-') ||
           message.id.startsWith('ai-welcome')
-        ) continue;
-        fresh.push({
+        )
+          continue;
+        if (message.timestamp < (isChannel ? startedAt.current - 10 * 60_000 : Date.now() - DAY)) continue;
+        fresh.set(chatId, [...(fresh.get(chatId) || []), message]);
+      }
+    }
+    if (!fresh.size || state.settings.notifications === false) return;
+    const hidden = document.visibilityState === 'hidden' || Boolean(appHidden.current);
+
+    for (const [chatId, list] of fresh) {
+      const chat = state.chats.find((c) => c.id === chatId);
+      if (!chat || chat.muted || chat.connectChannelId) continue;
+      const last = list[list.length - 1];
+      if (!claimNotificationEvent(`msg:${last.id}`)) continue;
+
+      const isOfficial = OFFICIAL_CHANNEL_IDS.has(chat.id) || (chat.channelId ? OFFICIAL_CHANNEL_IDS.has(chat.channelId) : false);
+      const priority: AlertPriority = isOfficial ? 'high' : 'normal';
+      const title = state.settings.notificationPreview
+        ? (isOfficial ? `${chat.title} · اعلان دوربرد` : chat.title)
+        : 'ایران';
+
+      const textPreview = state.settings.notificationPreview
+        ? `${chat.kind === 'group' ? `${last.senderName}: ` : ''}${preview(last)}${list.length > 1 ? ` (+${toFaDigits(list.length - 1)})` : ''}`
+        : 'پیام رمزنگاری‌شده جدید دریافت شد';
+
+      // Always persist missed alert when user isn't currently viewing this chat
+      if (activeChatId.current !== chatId || hidden) {
+        recordMissedAlert({
+          id: `msg:${last.id}`,
           chatId,
-          chatTitle: chat.title,
-          chatKind: chat.kind,
-          muted: Boolean(chat.muted),
-          message,
+          title,
+          body: textPreview,
+          route: last.transport,
+          priority,
+          timestamp: last.timestamp,
+        });
+        playMessageSound(priority);
+        onBannerRef.current?.({
+          chatId,
+          title,
+          senderName: last.senderName,
+          previewText: textPreview,
+          transport: last.transport,
+          priority,
         });
       }
-    }
 
-    if (!fresh.length || state.settings.notifications === false) return;
-
-    for (const item of fresh) {
-      if (item.muted) continue;
-      const eventId = `msg:${item.chatId}:${item.message.id}`;
-      const body = state.settings.notificationPreview
-        ? `${item.chatKind === 'group' || item.chatKind === 'channel' ? `${item.message.senderName}: ` : ''}${preview(item.message)}`
-        : 'پیام جدید دریافت شد';
-
-      // Always attempt a real OS notification, even while Pasargad is in the foreground.
-      // The event id is claimed inside showSystemNotification to prevent cross-transport duplicates.
-      const shouldShowSystem = state.settings.systemNotifications !== false;
-      if (shouldShowSystem) {
+      // System OS / native bridge notification when hidden or high-priority long-range alert
+      if ((hidden || isOfficial) && state.settings.systemNotifications !== false) {
         void showSystemNotification(
-          state.settings.notificationPreview ? item.chatTitle : 'پاسارگاد',
-          body,
-          { tag: eventId, onClickChat: item.chatId, eventId },
-        ).then((shown) => {
-          if (!shown && !appHidden.current && activeChatId.current !== item.chatId) {
-            playMessageSound();
-          }
-        });
-      } else if (!appHidden.current && activeChatId.current !== item.chatId) {
-        playMessageSound();
+          state.settings.notificationPreview ? `${chat.title} · ایران` : 'ایران',
+          textPreview,
+          { tag: chatId, onClickChat: chatId, route: last.transport, priority }
+        );
       }
     }
-  }, [state?.messages, state?.chats, state?.identity?.id, state?.settings?.notifications, state?.settings?.notificationPreview, state?.settings?.systemNotifications, enabled, activeChatId, appHidden]);
+  }, [state?.messages, state?.identity?.id, enabled]); // eslint-disable-line react-hooks/exhaustive-deps
 }

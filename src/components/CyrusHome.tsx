@@ -45,9 +45,22 @@ const STORY_SAMPLES = SAMPLES.map((post, index): CyrusViewPost => ({
   sampleUrl: post.cover,
 }));
 
-// Story-view indicators are session-only. Do not persist viewing history or author/post identifiers.
+const SEEN_STORIES_KEY = 'iran.cyrus.seenStories.v1';
+
 function loadSeenStories(): Set<string> {
-  return new Set();
+  try {
+    const raw = localStorage.getItem(SEEN_STORIES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveSeenStories(set: Set<string>) {
+  try {
+    localStorage.setItem(SEEN_STORIES_KEY, JSON.stringify([...set].slice(-200)));
+  } catch { /* ignore storage quota */ }
 }
 
 type Feed = 'home' | 'search' | 'reels' | 'profile' | 'saved';
@@ -74,7 +87,6 @@ export function CyrusHome({
   onRecord,
   onMesh,
   notify,
-  cloudUrl,
   chats = [],
   contacts = [],
   messages = {},
@@ -103,7 +115,6 @@ export function CyrusHome({
   onRecord: (item: MeshItem) => Promise<void>;
   onMesh: () => void;
   notify: (message: string) => void;
-  cloudUrl: string;
   chats?: Chat[];
   contacts?: Contact[];
   messages?: Record<string, ChatMessage[]>;
@@ -135,7 +146,6 @@ export function CyrusHome({
   useBackLayer(Boolean(viewer), () => setViewer(null));
   useBackLayer(Boolean(commentsFor), () => setCommentsFor(null));
   useBackLayer(dmOpen, () => setDmOpen(false));
-  useBackLayer(igBridgeOpen, () => setIgBridgeOpen(false));
   useBackLayer(Boolean(sharePost), () => setSharePost(null));
   useBackLayer(createMenu, () => setCreateMenu(false));
   useBackLayer(Boolean(author), () => setAuthor(null));
@@ -164,6 +174,7 @@ export function CyrusHome({
       if (prev.has(key)) return prev;
       const next = new Set(prev);
       next.add(key);
+      saveSeenStories(next);
       return next;
     });
   };
@@ -289,12 +300,19 @@ export function CyrusHome({
   };
 
   useEffect(() => {
-    if (!target) { opened.current = undefined; setMissing(false); return; }
+    if (!target) {
+      opened.current = undefined;
+      setMissing((prev) => (prev ? false : prev));
+      return;
+    }
     if (opened.current === target) return;
     const post = posts.find((p) => p.id === target);
-    if (!post) { setMissing(true); return; }
+    if (!post) {
+      setMissing((prev) => (prev ? prev : true));
+      return;
+    }
     opened.current = target;
-    setMissing(false);
+    setMissing((prev) => (prev ? false : prev));
     openViewer([post], 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [posts, target]);
@@ -1085,7 +1103,13 @@ export function CyrusHome({
         />
       )}
 
-      {igBridgeOpen && <InstagramBridgeSheet baseUrl={cloudUrl} onClose={() => setIgBridgeOpen(false)} notify={notify} />}
+      {/* Real Official Meta Instagram Graph API Bridge Sheet */}
+      {igBridgeOpen && (
+        <InstagramBridgeSheet
+          onClose={() => setIgBridgeOpen(false)}
+          notify={notify}
+        />
+      )}
     </main>
   );
 }

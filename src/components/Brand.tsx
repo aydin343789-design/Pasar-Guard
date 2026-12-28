@@ -10,7 +10,7 @@ export function brandAsset(custom: string | undefined, fallback: string) {
 }
 
 export function BrandLogo({ src, size = 44, className = '' }: { src?: string; size?: number; className?: string }) {
-  return <img className={`pas-logo ${className}`} src={brandAsset(src, PASARGAD_LOGO)} width={size} height={size} alt="نشان پاسارگاد" draggable={false} />;
+  return <img className={`pas-logo ${className}`} src={brandAsset(src, PASARGAD_LOGO)} width={size} height={size} alt="نشان ایران" draggable={false} />;
 }
 
 export function BrandArtwork({ artwork, onChange, onNotify }: {
@@ -50,7 +50,7 @@ export function BrandArtwork({ artwork, onChange, onNotify }: {
 
   return (
     <div className="pas-artwork">
-      <input ref={input} type="file" accept="image/*" hidden aria-label="بارگذاری تصویر پاسارگاد" onChange={(e) => {
+      <input ref={input} type="file" accept="image/*" hidden aria-label="بارگذاری تصویر ایران" onChange={(e) => {
         const file = e.currentTarget.files?.[0]; e.currentTarget.value = ''; if (file) void apply(file);
       }} />
       {(['logo', 'wallpaper'] as const).map((key) => (

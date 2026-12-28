@@ -205,7 +205,7 @@ export function TelegramRoutesPanel({ settings, relayLive, onAddTelegramChannel,
           <section className="shield-card">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2>مسیرهای دریافت بدون فیلتر تلگرام و پاسارگاد</h2>
+                <h2>مسیرهای دریافت بدون فیلتر تلگرام و ایران</h2>
                 <p className="shield-sub">مسیرهای آینه‌ای Google Translate برای تلگرام به‌همراه رله‌های MQTT و سرویس Cloudflare — همگی بدون فیلترشکن.</p>
               </div>
               <button type="button" className="pas-btn pas-btn-primary" onClick={() => void probeAllRoutes()} disabled={routeProbing}>

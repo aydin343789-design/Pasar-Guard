@@ -137,7 +137,7 @@ export function generateIdentity(displayName: string): LocalIdentity {
   const edPubB64 = bytesToBase64Url(edPub);
   const xPubB64 = bytesToBase64Url(xPub);
   const id = deriveFingerprint(edPubB64);
-  const cleanName = displayName.trim() || 'کاربر پاسارگاد';
+  const cleanName = displayName.trim() || 'کاربر ایران';
 
   return {
     id,
@@ -171,12 +171,7 @@ export function identityToCard(identity: LocalIdentity): ContactCard {
  * - v2 (65B + name): [0x02, edPub(32B), xPub(32B), nameUtf8] — for legacy independent x25519 keys
  */
 export function encodeContactCard(card: ContactCard): string {
-  const avatar = typeof card.avatarUrl === 'string' ? card.avatarUrl : '';
-  const shareableAvatar = (avatar.startsWith('data:image/') && avatar.length <= 180_000)
-    || (avatar.startsWith('https://') && avatar.length <= 2_048);
-  // Keep small embedded images and public HTTPS avatar URLs in the full contact card.
-  // The compact binary format intentionally omits avatar metadata.
-  if (shareableAvatar) {
+  if (typeof card.avatarUrl === 'string' && card.avatarUrl.startsWith('data:image/') && card.avatarUrl.length <= 180_000) {
     return CARD_PREFIX + bytesToBase64Url(utf8ToBytes(JSON.stringify(card)));
   }
   const edBytes = base64UrlToBytes(card.ed25519Public);
@@ -252,11 +247,8 @@ export function decodeContactCard(raw: string): ContactCard | null {
       handle: parsed.handle || makeHandle(parsed.displayName, id),
       avatarColor: parsed.avatarColor || pickAvatarColor(id),
       avatarUrl:
-        typeof parsed.avatarUrl === 'string' && (
-          (parsed.avatarUrl.startsWith('data:image/') && parsed.avatarUrl.length <= 300_000)
-          || (parsed.avatarUrl.startsWith('https://') && parsed.avatarUrl.length <= 2_048)
-        )
-          ? parsed.avatarUrl
+        typeof parsed.avatarUrl === 'string' && parsed.avatarUrl.startsWith('data:image/')
+          ? parsed.avatarUrl.slice(0, 300_000)
           : undefined,
       ed25519Public: parsed.ed25519Public,
       x25519Public: parsed.x25519Public,
