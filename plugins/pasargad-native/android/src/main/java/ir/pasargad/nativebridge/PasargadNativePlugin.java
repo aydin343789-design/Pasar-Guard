@@ -34,6 +34,7 @@ import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.android.gms.nearby.Nearby;
 import com.google.android.gms.nearby.connection.AdvertisingOptions;
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback;
+import com.google.android.gms.nearby.connection.ConnectionInfo;
 import com.google.android.gms.nearby.connection.ConnectionResolution;
 import com.google.android.gms.nearby.connection.ConnectionsClient;
 import com.google.android.gms.nearby.connection.ConnectionsStatusCodes;
@@ -120,7 +121,7 @@ public class PasargadNativePlugin extends Plugin {
         try {
             nativeMeshClient = Nearby.getConnectionsClient(getContext());
             ConnectionLifecycleCallback lifecycle = new ConnectionLifecycleCallback() {
-                @Override public void onConnectionInitiated(@NonNull String endpointId, ConnectionResolution resolution) {
+                @Override public void onConnectionInitiated(@NonNull String endpointId, ConnectionInfo info) {
                     nativeMeshClient.acceptConnection(endpointId, nativeMeshPayloadCallback);
                 }
                 @Override public void onConnectionResult(@NonNull String endpointId, com.google.android.gms.common.api.Status status) {
