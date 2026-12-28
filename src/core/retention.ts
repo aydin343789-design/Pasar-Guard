@@ -7,9 +7,20 @@ import type { ChatKind, ChatMessage, GerehAppState } from './types';
 export const KEEP_MESSAGES = 10;
 
 /** Unsent outgoing messages stay until they leave the outbox, so nothing queued is lost. */
-function stillSending(message: ChatMessage, kind?: ChatKind) {
+export function stillSending(message: ChatMessage, kind?: ChatKind) {
   return message.outgoing && Boolean(message.proof)
     && (message.status === 'queued' || (kind === 'direct' && message.status === 'relayed'));
+}
+
+/**
+ * Removes a read private-chat history while preserving only unresolved outbox
+ * entries. The caller must verify that the chat is direct and has no unread
+ * messages; this pure helper keeps that destructive policy easy to test.
+ */
+export function purgeReadPrivateMessages(list: ChatMessage[]): { kept: ChatMessage[]; removed: ChatMessage[] } {
+  const kept = list.filter((message) => stillSending(message, 'direct'));
+  const keptIds = new Set(kept.map((message) => message.id));
+  return { kept, removed: list.filter((message) => !keptIds.has(message.id)) };
 }
 
 export function keepRecentMessages(list: ChatMessage[], kind?: ChatKind): ChatMessage[] {

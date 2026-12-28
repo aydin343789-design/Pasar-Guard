@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { ArrowDownToLine, ClipboardPaste, Copy, Link2, LoaderCircle, MessageCircle, Network, QrCode, Radio, X } from 'lucide-react';
+import { ArrowDownToLine, ClipboardPaste, Copy, Link2, LoaderCircle, MessageCircle, Network, QrCode, Radio, ScrollText, X } from 'lucide-react';
 import { formatBytesFa, toFaDigits } from '../core/encoding';
 import type { LanMesh, MeshSnapshot } from '../core/lanMesh';
 import type { ContactCard } from '../core/types';
 import { Avatar } from './Avatar';
 
-export function MeshPanel({ open, controller, snapshot, only, forward, initialCode, onOnly, onForward, onClose, onContact, notify }: {
+export function MeshPanel({ open, controller, snapshot, only, forward, initialCode, onOnly, onForward, onClose, onContact, onOpenRouteLog, notify }: {
   open: boolean;
   controller: LanMesh | null;
   snapshot: MeshSnapshot;
@@ -17,6 +17,7 @@ export function MeshPanel({ open, controller, snapshot, only, forward, initialCo
   onForward: (value: boolean) => void;
   onClose: () => void;
   onContact: (contact: ContactCard) => void;
+  onOpenRouteLog: () => void;
   notify: (message: string) => void;
 }) {
   const [input, setInput] = useState('');
@@ -74,6 +75,7 @@ export function MeshPanel({ open, controller, snapshot, only, forward, initialCo
         <header className="pas-dialog-head"><div className="pas-icon-title"><Network size={21} /><div><h2 id="mesh-title">شبکهٔ مش</h2><p>ارتباط مستقیم محلی یا اینترنتی</p></div></div><button type="button" className="pas-icon" onClick={onClose} aria-label="بستن شبکه مش"><X size={20} /></button></header>
         <div className="pas-dialog-body mesh-body">
           <div className="mesh-state"><div className="mesh-orbit"><Radio size={21} /></div><div><strong>{connected.length ? `${toFaDigits(connected.length)} دستگاه متصل` : snapshot.pending ? 'در انتظار تکمیل اتصال' : 'برای اتصال محلی آماده است'}</strong><p>برای اتصال محلی هر دو دستگاه روی یک وای‌فای باشند؛ اتصال از راه دور به اینترنت نیاز دارد و در بعضی شبکه‌ها ممکن است به TURN نیاز باشد.</p></div><span className={connected.length ? 'pas-live-dot is-live' : 'pas-live-dot'} /></div>
+          <button type="button" className="pas-btn pas-btn-small" onClick={onOpenRouteLog}><ScrollText size={14} /> لاگ مسیر</button>
           <div className="mesh-steps">
             <div><span>۱</span><p>روی دستگاه اول «ساخت کد اتصال» را بزنید.</p></div>
             <div><span>۲</span><p>کد را روی دستگاه دوم وارد کنید و کد پاسخ را بگیرید.</p></div>

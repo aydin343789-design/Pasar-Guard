@@ -1,15 +1,9 @@
 /**
- * Real persistent delivery & receive route logger for Iran Messenger.
- * Records the exact transport path(s) used for every message and file:
- *   - MQTT WebSocket Relay
- *   - Nostr NIP-01 Relay
- *   - Local WebSocket Mesh Relay (/ws/mesh)
- *   - Cloudflare Worker Inbox
- *   - Wi-Fi / LAN Direct (WebRTC BTP)
- *   - Bluetooth LE (BLE GATT)
- *   - Serval Rhizome DTN Bundle
- *   - Browser Offline Bus (BroadcastChannel)
- *   - Manual Packet / QR
+ * Privacy-preserving transport metrics.
+ *
+ * This module deliberately stores aggregates, never per-message records. It must
+ * not receive or persist message/envelope IDs, mailbox tags, peer identifiers,
+ * keys, addresses, names, payloads, or free-form error text.
  */
 
 export type RouteChannel =
@@ -25,22 +19,38 @@ export type RouteChannel =
 
 export type RouteDirection = 'send' | 'receive' | 'retry' | 'forward';
 export type RouteOutcome = 'delivered' | 'relayed' | 'queued' | 'failed' | 'rejected';
-export type RoutePayloadKind = 'text' | 'image' | 'file' | 'voice' | 'reaction' | 'ack';
+export type RouteErrorCode =
+  | 'none'
+  | 'offline'
+  | 'timeout'
+  | 'network'
+  | 'auth'
+  | 'rate_limited'
+  | 'invalid_packet'
+  | 'replay'
+  | 'capacity'
+  | 'expired'
+  | 'unsupported'
+  | 'unknown';
 
-export interface RouteLogEntry {
-  id: string;
-  ts: number;
+export interface RouteMetricEntry {
+  /** Start of a coarse five-minute aggregation window; not an event timestamp. */
+  windowStart: number;
   direction: RouteDirection;
   route: RouteChannel;
   outcome: RouteOutcome;
-  envelopeId: string;
-  chatTitle?: string;
-  payloadKind: RoutePayloadKind;
-  sizeBytes: number;
-  cipher?: string;
-  hops?: number;
-  detail?: string;
+  errorCode: RouteErrorCode;
+  sizeBucket: '0' | '1k' | '10k' | '100k' | '1m' | '10m' | 'large';
+  latencyBucket: 'unknown' | '100ms' | '1s' | '5s' | '30s' | 'slow';
+  hopBucket: '0' | '1' | '2-3' | '4-7' | '8+';
+  retryBucket: '0' | '1' | '2-3' | '4+';
+  queueDepthBucket: '0' | '1-5' | '6-20' | '21-100' | '101+';
+  count: number;
+  totalBytes: number;
 }
+
+/** Compatibility name for existing diagnostic UI imports; it is aggregate-only. */
+export type RouteLogEntry = RouteMetricEntry;
 
 export const ROUTE_LABELS: Record<RouteChannel, string> = {
   mqtt: 'رله MQTT',
@@ -49,7 +59,7 @@ export const ROUTE_LABELS: Record<RouteChannel, string> = {
   worker: 'ورکر ابری (Cloudflare)',
   'wifi-lan': 'وای‌فای / LAN (WebRTC BTP)',
   bluetooth: 'بلوتوث (BLE GATT)',
-  dtn: 'صندوق آفلاین DTN (Serval)',
+  dtn: 'صندوق آفلاین DTN',
   broadcast: 'باس محلی آفلاین',
   manual: 'بسته دستی / QR',
 };
@@ -69,102 +79,121 @@ export const DIRECTION_LABELS: Record<RouteDirection, string> = {
   forward: 'بازپخش',
 };
 
-const STORAGE_KEY = 'iran_route_log_v1';
+const STORAGE_KEY = 'pasargad_route_metrics_v1';
+const LEGACY_STORAGE_KEY = 'iran_route_log_v1';
 const MAX_ENTRIES = 300;
+const WINDOW_MS = 5 * 60 * 1000;
 
-type Listener = (entries: RouteLogEntry[]) => void;
-
+type Listener = (entries: RouteMetricEntry[]) => void;
 const listeners = new Set<Listener>();
-let memoryCache: RouteLogEntry[] | null = null;
+let memoryCache: RouteMetricEntry[] | null = null;
 
 function canUseStorage(): boolean {
-  try {
-    return typeof localStorage !== 'undefined' && localStorage !== null;
-  } catch {
-    return false;
-  }
+  try { return typeof localStorage !== 'undefined' && localStorage !== null; } catch { return false; }
 }
 
-function loadEntries(): RouteLogEntry[] {
+function loadEntries(): RouteMetricEntry[] {
   if (memoryCache) return memoryCache;
-  if (!canUseStorage()) {
-    memoryCache = [];
-    return memoryCache;
-  }
+  if (!canUseStorage()) return (memoryCache = []);
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      memoryCache = [];
-      return memoryCache;
+      // Never migrate the old per-message log: even parsing it would retain
+      // sensitive identifiers in application memory. Remove it in place.
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+      return (memoryCache = []);
     }
     const parsed = JSON.parse(raw) as unknown;
-    memoryCache = Array.isArray(parsed) ? (parsed as RouteLogEntry[]).slice(-MAX_ENTRIES) : [];
+    memoryCache = Array.isArray(parsed) ? parsed.slice(-MAX_ENTRIES) as RouteMetricEntry[] : [];
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
     return memoryCache;
   } catch {
     memoryCache = [];
+    try { localStorage.removeItem(LEGACY_STORAGE_KEY); } catch { /* restricted storage */ }
     return memoryCache;
   }
 }
 
-function persist(entries: RouteLogEntry[]) {
+function persist(entries: RouteMetricEntry[]) {
   memoryCache = entries.slice(-MAX_ENTRIES);
   if (canUseStorage()) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(memoryCache));
-    } catch {
-      // keep in memory even if storage quota is full
-    }
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch { /* keep aggregate metrics in memory */ }
   }
   const snapshot = [...memoryCache].reverse();
-  for (const fn of listeners) {
-    try {
-      fn(snapshot);
-    } catch {
-      // ignore listener errors
-    }
-  }
+  for (const fn of listeners) { try { fn(snapshot); } catch { /* observer isolation */ } }
 }
 
-export function recordRouteLog(entry: Omit<RouteLogEntry, 'id' | 'ts'> & { ts?: number }): RouteLogEntry {
-  const full: RouteLogEntry = {
-    ...entry,
-    id: `rl-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 7)}`,
-    ts: entry.ts ?? Date.now(),
-    envelopeId: (entry.envelopeId || '').slice(0, 16),
-    detail: entry.detail?.slice(0, 180),
+function bucketSize(bytes: number): RouteMetricEntry['sizeBucket'] {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0';
+  if (bytes <= 1_024) return '1k';
+  if (bytes <= 10_240) return '10k';
+  if (bytes <= 102_400) return '100k';
+  if (bytes <= 1_048_576) return '1m';
+  if (bytes <= 10_485_760) return '10m';
+  return 'large';
+}
+function bucketLatency(ms: number | undefined): RouteMetricEntry['latencyBucket'] {
+  if (!Number.isFinite(ms) || ms === undefined || ms < 0) return 'unknown';
+  if (ms <= 100) return '100ms'; if (ms <= 1_000) return '1s';
+  if (ms <= 5_000) return '5s'; if (ms <= 30_000) return '30s'; return 'slow';
+}
+function bucketNumber(value: number | undefined, kind: 'hop' | 'retry' | 'queue'): string {
+  const n = Number.isFinite(value) && value !== undefined ? Math.max(0, Math.floor(value)) : 0;
+  if (kind === 'hop') return n === 0 ? '0' : n === 1 ? '1' : n <= 3 ? '2-3' : n <= 7 ? '4-7' : '8+';
+  if (kind === 'retry') return n === 0 ? '0' : n === 1 ? '1' : n <= 3 ? '2-3' : '4+';
+  return n === 0 ? '0' : n <= 5 ? '1-5' : n <= 20 ? '6-20' : n <= 100 ? '21-100' : '101+';
+}
+
+const ERROR_CODES = new Set<RouteErrorCode>(['none', 'offline', 'timeout', 'network', 'auth', 'rate_limited', 'invalid_packet', 'replay', 'capacity', 'expired', 'unsupported', 'unknown']);
+
+export function recordRouteLog(input: {
+  direction: RouteDirection;
+  route: RouteChannel;
+  outcome: RouteOutcome;
+  errorCode?: RouteErrorCode | string;
+  sizeBytes?: number;
+  latencyMs?: number;
+  hops?: number;
+  retryCount?: number;
+  queueDepth?: number;
+  ts?: number;
+}): RouteMetricEntry {
+  const ts = Number.isFinite(input.ts) ? (input.ts as number) : Date.now();
+  const errorCode = input.errorCode && ERROR_CODES.has(input.errorCode as RouteErrorCode)
+    ? input.errorCode as RouteErrorCode : input.outcome === 'failed' || input.outcome === 'rejected' ? 'unknown' : 'none';
+  const metric: Omit<RouteMetricEntry, 'count' | 'totalBytes'> = {
+    windowStart: Math.floor(ts / WINDOW_MS) * WINDOW_MS,
+    direction: input.direction,
+    route: input.route,
+    outcome: input.outcome,
+    errorCode,
+    sizeBucket: bucketSize(input.sizeBytes ?? 0),
+    latencyBucket: bucketLatency(input.latencyMs),
+    hopBucket: bucketNumber(input.hops, 'hop') as RouteMetricEntry['hopBucket'],
+    retryBucket: bucketNumber(input.retryCount, 'retry') as RouteMetricEntry['retryBucket'],
+    queueDepthBucket: bucketNumber(input.queueDepth, 'queue') as RouteMetricEntry['queueDepthBucket'],
   };
   const current = loadEntries();
-  persist([...current, full]);
-  return full;
+  const found = current.find((entry) => Object.keys(metric).every((key) => entry[key as keyof RouteMetricEntry] === metric[key as keyof typeof metric]));
+  if (found) {
+    const updated = current.map((entry) => entry === found ? { ...entry, count: entry.count + 1, totalBytes: entry.totalBytes + Math.max(0, Math.floor(input.sizeBytes || 0)) } : entry);
+    persist(updated);
+    return updated.find((entry) => entry === found || entry.windowStart === found.windowStart && entry.direction === found.direction && entry.route === found.route && entry.outcome === found.outcome && entry.errorCode === found.errorCode && entry.sizeBucket === found.sizeBucket && entry.latencyBucket === found.latencyBucket && entry.hopBucket === found.hopBucket && entry.retryBucket === found.retryBucket && entry.queueDepthBucket === found.queueDepthBucket) as RouteMetricEntry;
+  }
+  const created: RouteMetricEntry = { ...metric, count: 1, totalBytes: Math.max(0, Math.floor(input.sizeBytes || 0)) };
+  persist([...current, created]);
+  return created;
 }
 
-export function getRouteLog(): RouteLogEntry[] {
-  return [...loadEntries()].reverse();
-}
-
-export function clearRouteLog(): void {
-  persist([]);
-}
-
-export function subscribeRouteLog(listener: Listener): () => void {
-  listeners.add(listener);
-  listener(getRouteLog());
-  return () => {
-    listeners.delete(listener);
-  };
-}
+export function getRouteLog(): RouteMetricEntry[] { return [...loadEntries()].reverse(); }
+export function clearRouteLog(): void { persist([]); }
+export function subscribeRouteLog(listener: Listener): () => void { listeners.add(listener); listener(getRouteLog()); return () => listeners.delete(listener); }
 
 export function exportRouteLogJson(): string {
-  return JSON.stringify(
-    {
-      app: 'ایران',
-      exportedAt: new Date().toISOString(),
-      count: loadEntries().length,
-      entries: getRouteLog(),
-    },
-    null,
-    2
-  );
+  return JSON.stringify({ app: 'پاسارگاد', schema: 'route-metrics-v1', exportedAt: new Date().toISOString(), entries: getRouteLog() }, null, 2);
 }
 
 export function mapTransportToRoute(transport: string): RouteChannel {

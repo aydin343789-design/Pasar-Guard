@@ -125,6 +125,7 @@ import { ShareInviteModal } from './components/ShareInviteModal';
 import { Sidebar } from './components/Sidebar';
 import { BrandLogo, brandAsset, PASARGAD_WALLPAPER } from './components/Brand';
 import { MeshPanel } from './components/MeshPanel';
+import { RouteLogSheet } from './components/RouteLogSheet';
 import { CyrusHome } from './components/CyrusHome';
 import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
 import { ConnectPanel } from './components/ConnectPanel';
@@ -146,7 +147,7 @@ import { blobToBase64, enableNativeDownloads, isNativeApp, nativeBridge, onNativ
 import { useIncomingAlerts } from './core/useIncomingAlerts';
 import { dismissRelease, findNewRelease } from './core/updateCheck';
 import { closeTopLayer, useBackLayer } from './core/backStack';
-import { KEEP_MESSAGES, orphanedAssetIds, trimMessages } from './core/retention';
+import { KEEP_MESSAGES, orphanedAssetIds, purgeReadPrivateMessages, trimMessages } from './core/retention';
 import { capBySize, shrinkImageDataUrl } from './core/storage';
 import { parseReaction, reactionMsgId, setReaction } from './core/reactions';
 import { configureDownloads } from './core/downloads';
@@ -375,6 +376,7 @@ export function App() {
   const [mesh, setMesh] = useState<LanMesh | null>(null);
   const [meshStatus, setMeshStatus] = useState<MeshSnapshot>(EMPTY_MESH);
   const [meshOpen, setMeshOpen] = useState(() => window.location.hash.startsWith('#mesh='));
+  const [routeLogOpen, setRouteLogOpen] = useState(false);
   const [meshCode, setMeshCode] = useState(() => window.location.hash.startsWith('#mesh=') ? window.location.hash.slice(6) : '');
   const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine);
   const [cyrusRecords, setCyrusRecords] = useState<CyrusRecord[]>(() => loadCachedRecords());
@@ -577,10 +579,7 @@ export function App() {
     if (!current || chat?.kind !== 'direct' || (chat.unreadCount || 0) > 0) return;
     const oldMessages = current.messages[chatId] || [];
     if (!oldMessages.length) return;
-    // Never discard an outgoing item that is still waiting for delivery.
-    const pending = oldMessages.filter((message) => message.outgoing
-      && (message.status === 'queued' || message.status === 'relayed'));
-    const removed = oldMessages.filter((message) => !pending.some((item) => item.id === message.id));
+    const { kept: pending, removed } = purgeReadPrivateMessages(oldMessages);
     const next = { ...current, messages: { ...current.messages, [chatId]: pending } };
     stateRef.current = next;
     setState(next);
@@ -3589,7 +3588,9 @@ export function App() {
           if (window.location.hash.startsWith('#mesh=')) {
             const url = new URL(window.location.href); url.hash = ''; window.history.replaceState({ pasargadGuard: false }, '', url);
           }
-        }} onContact={(card) => { addContactCard(card); setMeshOpen(false); }} notify={notify} />
+        }} onContact={(card) => { addContactCard(card); setMeshOpen(false); }} onOpenRouteLog={() => { setMeshOpen(false); setRouteLogOpen(true); }} notify={notify} />
+
+      <RouteLogSheet open={routeLogOpen} onClose={() => setRouteLogOpen(false)} notify={notify} />
 
       <SecondDeviceModal
         open={dupDetected}

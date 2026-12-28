@@ -186,6 +186,28 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .pas-text-button { color: var(--tg-accent); font-weight: 760; cursor: pointer; }
 .pas-error { color: var(--tg-danger); font-size: 12px; background: var(--tg-danger-soft); padding: 9px 11px; border-radius: 8px; line-height: 1.7; }
 
+.route-log-overlay { place-items: end center; padding: 0; }
+.route-log-sheet { width: min(100%, 760px); max-height: min(88dvh, 820px); border-radius: 22px 22px 0 0; animation: route-log-sheet-in .24s ease-out both; }
+.route-log-grabber { width: 42px; height: 4px; border-radius: 99px; background: var(--pas-line); margin: 9px auto 0; flex: 0 0 auto; }
+.route-log-body { display: flex; flex-direction: column; gap: 12px; }
+.route-log-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; text-align: center; }
+.route-log-summary > div { padding: 9px 6px; border: 1px solid var(--pas-line); border-radius: 13px; background: var(--tg-code-bg); }
+.route-log-summary b, .route-log-summary small { display: block; }
+.route-log-summary b { font-size: 16px; }
+.route-log-summary small { font-size: 10px; color: var(--pas-quiet); }
+.route-log-filters, .route-log-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.route-log-filters .is-active { color: #fff; background: var(--tg-accent); border-color: var(--tg-accent); }
+.route-log-list { display: flex; flex-direction: column; gap: 7px; overflow-y: auto; }
+.route-log-item { display: flex; align-items: flex-start; gap: 9px; padding: 10px; border: 1px solid var(--pas-line); border-radius: 13px; background: var(--tg-code-bg); font-size: 11px; }
+.route-log-icon { flex: 0 0 auto; margin-top: 2px; }
+.route-log-main { min-width: 0; flex: 1; }
+.route-log-main strong, .route-log-main small { display: block; line-height: 1.8; }
+.route-log-main small { color: var(--pas-quiet); overflow-wrap: anywhere; }
+.route-log-item time { flex: 0 0 auto; text-align: left; color: var(--pas-quiet); font-size: 10px; line-height: 1.8; }
+.route-log-empty { padding: 28px 14px; border: 1px solid var(--pas-line); border-radius: 14px; color: var(--pas-quiet); text-align: center; font-size: 11px; line-height: 1.9; }
+@keyframes route-log-sheet-in { from { opacity: 0; transform: translateY(100%); } to { opacity: 1; transform: translateY(0); } }
+@media (max-width: 520px) { .route-log-summary { gap: 5px; } .route-log-body { padding-inline: 13px; } .route-log-item time { display: none; } }
+
 .mesh-body { display: flex; flex-direction: column; gap: 13px; }
 .mesh-state { display: flex; align-items: center; gap: 10px; padding: 11px; border-radius: 10px; background: var(--tg-code-bg); }
 .mesh-state strong { font-size: 13px; font-weight: 800; }
