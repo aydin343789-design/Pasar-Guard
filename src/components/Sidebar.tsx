@@ -15,7 +15,6 @@ import {
   Pin,
   Search,
   Smartphone,
-  Trash2,
   UserPlus,
   Users,
   VolumeX,
@@ -122,6 +121,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         return list.some((m) => m.text.toLowerCase().includes(q));
       })
       .sort((a, b) => {
+        const aOfficial = a.id === 'ch-pasargad-public' ? 0 : a.id === 'ch-pasargad-official' ? 1 : 2;
+        const bOfficial = b.id === 'ch-pasargad-public' ? 0 : b.id === 'ch-pasargad-official' ? 1 : 2;
+        if (aOfficial !== bOfficial) return aOfficial - bOfficial;
         if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
         return b.lastMessageAt - a.lastMessageAt;
       });
@@ -208,7 +210,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="جستجو در پاسارگاد"
+            placeholder="جستجو در ایران"
             className="w-full bg-transparent text-sm outline-none"
             style={{ color: 'var(--tg-text)' }}
           />
@@ -468,28 +470,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     ) : null}
                   </div>
                 </div>
-                <span
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`حذف ${chat.title}`}
-                  title="حذف گفتگو از فهرست"
-                  className="shrink-0 p-1.5 rounded-lg opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity cursor-pointer"
-                  style={{ color: active ? '#ffd0d0' : 'var(--tg-danger)' }}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (window.confirm(`«${chat.title}» از فهرست پیام‌ها حذف شود؟`)) onDeleteChat(chat.id);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      event.stopPropagation();
-                      if (window.confirm(`«${chat.title}» از فهرست پیام‌ها حذف شود؟`)) onDeleteChat(chat.id);
-                    }
-                  }}
-                >
-                  <Trash2 size={15} />
-                </span>
               </button>
             );
           })

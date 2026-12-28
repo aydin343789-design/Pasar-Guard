@@ -16,6 +16,7 @@ import {
   Image as ImageIcon,
   Info,
   Lock,
+  LogOut,
   Mic,
   MoreVertical,
   Paperclip,
@@ -33,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import { computeDataUrlHash, computeSafetyEmojis } from '../core/crypto';
+import { isProtectedChat } from '../core/seed';
 import { useBackLayer } from '../core/backStack';
 import { startDownload } from '../core/downloads';
 import { LIKE } from '../core/reactions';
@@ -92,12 +94,13 @@ interface ChatWindowProps {
   onToggleMute: (chatId: string) => void;
   onTogglePin: (chatId: string) => void;
   onClearHistory: (chatId: string) => void;
-  onRemoveChat?: (chatId: string) => void;
+  onDeleteChat?: (chatId: string) => void;
   onRotateGroupKey?: (chatId: string) => void;
   onPreviewImage: (media: MediaAttachment, caption: string) => void;
   onJoinInvite: (payload: string) => void;
   onNotify: (msg: string) => void;
   onRefreshChannel?: (connectChannelId: string) => Promise<number>;
+  onSubscribeChannel?: (chatId: string) => void;
 }
 
 const QUICK_REACTIONS = ['👍', '❤️', '🔥', '😂', '👏', '🔐'];
@@ -178,12 +181,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onToggleMute,
   onTogglePin,
   onClearHistory,
-  onRemoveChat,
+  onDeleteChat,
   onRotateGroupKey: _onRotateGroupKey,
   onPreviewImage,
   onJoinInvite,
   onNotify,
   onRefreshChannel,
+  onSubscribeChannel,
 }) => {
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<MessageReplyRef | null>(null);
@@ -551,6 +555,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     }
   };
 
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      handleSubmit();
+    }
+  };
+
   const scrollToMessage = (id: string) => {
     const node = msgNodesRef.current[id];
     if (!node) return;
@@ -774,20 +785,28 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   style={{ color: 'var(--tg-danger)' }}
                 >
                   <Trash2 size={16} />
-                  حذف تاریخچه
+                  پاکسازی تاریخچه محلی
                 </button>
-                {onRemoveChat && (
+                {onDeleteChat && !isProtectedChat(chat) && (
                   <button
                     type="button"
                     onClick={() => {
                       setShowMoreMenu(false);
-                      if (window.confirm(`«${chat.title}» از فهرست این دستگاه حذف شود؟`)) onRemoveChat(chat.id);
+                      onDeleteChat(chat.id);
                     }}
-                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-sm hover:bg-[var(--tg-bg-hover)] cursor-pointer"
+                    className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-sm font-semibold hover:bg-[var(--tg-bg-hover)] cursor-pointer"
                     style={{ color: 'var(--tg-danger)' }}
                   >
-                    <Trash2 size={16} />
-                    {chat.kind === 'channel' ? 'حذف کانال' : chat.kind === 'group' ? 'حذف گروه' : 'حذف مخاطب'}
+                    {chat.kind === 'channel' || chat.kind === 'group' ? (
+                      chat.isOwner ? <Trash2 size={16} /> : <LogOut size={16} />
+                    ) : (
+                      <Trash2 size={16} />
+                    )}
+                    {chat.kind === 'channel'
+                      ? (chat.isOwner ? 'حذف کانال' : 'خارج شدن از کانال')
+                      : chat.kind === 'group'
+                        ? (chat.isOwner ? 'حذف گروه' : 'خارج شدن از گروه')
+                        : 'حذف چت'}
                   </button>
                 )}
               </div>
@@ -939,12 +958,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                         : 'justify-end'
                   }`}
                   onContextMenu={(e) => {
-                    const selection = window.getSelection();
-                    const selectedText = selection?.toString().trim();
-                    const anchor = selection?.anchorNode;
-                    // Keep the native text-selection/copy menu available for selected
-                    // portions of long Telegram links and configuration messages.
-                    if (selectedText && anchor && e.currentTarget.contains(anchor)) return;
                     e.preventDefault();
                     e.stopPropagation();
                     setActiveActionMsgId(actionsVisible ? null : msg.id);
@@ -1283,15 +1296,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                             <button
                               type="button"
                               onClick={() => {
-                                const selection = window.getSelection();
-                                const selectedText = selection?.toString().trim();
-                                const messageNode = msgNodesRef.current[msg.id];
-                                const anchor = selection?.anchorNode;
-                                const textToCopy = selectedText && anchor && messageNode?.contains(anchor)
-                                  ? selectedText
-                                  : msg.text;
-                                void navigator.clipboard?.writeText(textToCopy);
-                                onNotify(selectedText ? 'بخش انتخاب‌شده کپی شد.' : 'متن پیام کپی شد.');
+                                navigator.clipboard?.writeText(msg.text);
+                                onNotify('متن پیام کپی شد.');
                                 setActiveActionMsgId(null);
                               }}
                               className="px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--tg-bg-hover)] cursor-pointer"
@@ -1394,7 +1400,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       {/* Bottom Composer or Read-Only Channel Mute Footer */}
       <div className="relative z-20 px-2.5 sm:px-6 pb-3 pt-1">
         <div className="max-w-3xl mx-auto">
-          {chat.connectChannelId ? (
+          {chat.kind === 'channel' && !chat.isOwner && !chat.connectChannelId && chat.isSubscribed === false && onSubscribeChannel ? (
+            <button
+              type="button"
+              onClick={() => onSubscribeChannel(chat.id)}
+              className="w-full h-12 rounded-2xl shadow-md flex items-center justify-center gap-2 text-sm font-bold text-white cursor-pointer transition-transform active:scale-[0.99]"
+              style={{ backgroundColor: 'var(--tg-accent)' }}
+            >
+              <span>مشترک شدن در کانال</span>
+            </button>
+          ) : chat.connectChannelId ? (
             <button
               type="button"
               disabled={refreshing || !onRefreshChannel}
@@ -1645,6 +1660,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                         e.target.style.height = 'auto';
                         e.target.style.height = `${Math.min(120, e.target.scrollHeight)}px`;
                       }}
+                      onKeyDown={handleKeyDown}
                       placeholder={
                         chat.kind === 'channel'
                           ? isOpenPublicChannel

@@ -59,8 +59,7 @@ export function botIncomingMessage(platform: BotPlatform, update: BotUpdate, med
 }
 
 export function ensureBotChats(state: GerehAppState): GerehAppState {
-  const removed = new Set(state.removedChatIds || []);
-  const missing = BOT_PLATFORMS.filter((meta) => !removed.has(botChatId(meta.id)) && !state.chats.some((chat) => chat.id === botChatId(meta.id)));
+  const missing = BOT_PLATFORMS.filter((meta) => !state.chats.some((chat) => chat.id === botChatId(meta.id)));
   if (!missing.length) return state;
   const chats: Chat[] = [...state.chats];
   const messages = { ...state.messages };

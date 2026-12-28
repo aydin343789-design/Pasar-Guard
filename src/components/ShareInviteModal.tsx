@@ -86,7 +86,7 @@ export const ShareInviteModal: React.FC<ShareInviteModalProps> = ({
           </button>
 
           <div className="text-[11px] font-bold pt-1" style={{ color: 'var(--tg-text-secondary)' }}>
-            یا مستقیم برای مخاطبان پاسارگاد بفرستید:
+            یا مستقیم برای مخاطبان ایران بفرستید:
           </div>
 
           {contacts.length === 0 ? (

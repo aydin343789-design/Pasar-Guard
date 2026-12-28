@@ -14,14 +14,26 @@ import type {
   MessageMediaKind,
 } from './types';
 
-export const OFFICIAL_PUBLIC_TITLE = 'کانال عمومی پاسارگاد';
-export const OFFICIAL_NEWS_TITLE = 'کانال رسمی پاسارگاد';
+export const OFFICIAL_PUBLIC_TITLE = 'کانال عمومی ایران';
+export const OFFICIAL_NEWS_TITLE = 'کانال رسمی ایران';
 const REBRAND_MIGRATION = 'v7-pasargad';
 const OFFICIAL_OWNER_PUBKEY = OWNER_PUBKEYS[0];
-const OFFICIAL_PUBLIC_ID = 'ch-pasargad-public';
-const OFFICIAL_NEWS_ID = 'ch-pasargad-official';
-/** Built-in channels that can never be deleted. */
-export const PROTECTED_CHAT_IDS = [OFFICIAL_PUBLIC_ID, OFFICIAL_NEWS_ID];
+export const OFFICIAL_PUBLIC_ID = 'ch-pasargad-public';
+export const OFFICIAL_NEWS_ID = 'ch-pasargad-official';
+/** Built-in channels and app tool chats (AI Assistant & bots) that can never be deleted. */
+export const PROTECTED_CHAT_IDS = [
+  OFFICIAL_PUBLIC_ID,
+  OFFICIAL_NEWS_ID,
+  'ai-assistant',
+  'bot-telegram',
+  'bot-rubika',
+  'bot-bale',
+];
+
+export function isProtectedChat(chat: Pick<Chat, 'id' | 'botPlatform'> | null | undefined): boolean {
+  if (!chat) return false;
+  return PROTECTED_CHAT_IDS.includes(chat.id) || Boolean(chat.botPlatform);
+}
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
   textSize: 14,
@@ -40,6 +52,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   meshForward: true,
   cloudUrl: 'https://pasargad-relay.aydin34378.workers.dev',
   botPlatform: 'telegram',
+  subscribedConnectChannels: [],
 };
 
 const CURRENT_MIGRATIONS = [
@@ -68,8 +81,8 @@ function createOfficialChannelBundle(
   const title = isPublic ? OFFICIAL_PUBLIC_TITLE : OFFICIAL_NEWS_TITLE;
   const handle = isPublic ? 'pasargad_public' : 'pasargad_official';
   const description = isPublic
-    ? 'کانال عمومی برای گفتگوی مخاطبان پاسارگاد. تنظیمات فقط در اختیار مالک و مدیران است.'
-    : 'کانال رسمی اطلاع‌رسانی پاسارگاد. اطلاعیه‌ها را در این کانال دنبال کنید.';
+    ? 'کانال عمومی برای گفتگوی مخاطبان ایران. تنظیمات فقط در اختیار مالک و مدیران است.'
+    : 'کانال رسمی اطلاع‌رسانی ایران. اطلاعیه‌ها را در این کانال دنبال کنید.';
   const text = isPublic
     ? `به ${OFFICIAL_PUBLIC_TITLE} خوش آمدید.\n\nاینجا فضای گفتگوی همهٔ اعضاست. برای ارتباط بدون اینترنت، از نوار بالا «شبکهٔ مش» را باز کنید.`
     : `به ${OFFICIAL_NEWS_TITLE} خوش آمدید.\n\nاطلاعیه‌ها و پیام‌های مهم فقط توسط ${identity.displayName} (مالک) و مدیران منتخب در این کانال منتشر می‌شود.`;
@@ -99,6 +112,7 @@ function createOfficialChannelBundle(
     channelPubKey: systemPubKey,
     ...(systemPrivKey ? { channelPrivKey: systemPrivKey } : {}),
     isOwner: identity.ed25519Public === OFFICIAL_OWNER_PUBKEY,
+    isSubscribed: identity.ed25519Public === OFFICIAL_OWNER_PUBKEY,
     pinned: true,
     channelRole: isPublic ? 'broadcast' : 'announcement',
     adminIds: [],
@@ -110,7 +124,7 @@ function createOfficialChannelBundle(
       notifySubscribers: true,
       publicDirectory: true,
     },
-    estimatedSubscribers: 1,
+    estimatedSubscribers: 0,
     unreadCount: 0,
     lastMessageAt: timestamp,
   };
@@ -419,15 +433,16 @@ export function upgradeStateIfNeeded(input: GerehAppState): GerehAppState {
         if (!publicChannel && !official) return chat;
         return { ...chat, title: publicChannel ? OFFICIAL_PUBLIC_TITLE : OFFICIAL_NEWS_TITLE,
           channelHandle: publicChannel ? 'pasargad_public' : 'pasargad_official',
-          description: chat.description?.replace(/گره/g, 'پاسارگاد') };
+          description: chat.description?.replace(/گره/g, 'ایران') };
       }),
     };
   }
 
-  // Ensure EMQX (fast primary) and HiveMQ (parallel backup) are both present and enabled
-  const existingRelays = (state.relays || []).map((r) =>
-    r.url.includes('test.mosquitto.org') ? { ...r, enabled: false } : r
-  );
+  // Ensure EMQX (fast primary) and HiveMQ (parallel backup) are both present and enabled,
+  // and drop legacy placeholder YOUR-RELAY-* entries so real working personal relays take their place.
+  const existingRelays = (state.relays || [])
+    .filter((r) => !r.url.includes('YOUR-RELAY-') && !r.url.includes('.invalid'))
+    .map((r) => (r.url.includes('test.mosquitto.org') ? { ...r, enabled: false } : r));
   const emqx = existingRelays.find((r) => r.url.includes('broker.emqx.io')) || { ...DEFAULT_RELAYS[0] };
   const hive = existingRelays.find((r) => r.url.includes('broker.hivemq.com')) || { ...DEFAULT_RELAYS[1] };
   const relays = [
@@ -438,7 +453,7 @@ export function upgradeStateIfNeeded(input: GerehAppState): GerehAppState {
     ),
   ];
 
-  // Merge any missing default relays (Google backup slots, etc.)
+  // Merge any missing default relays (including the 12 real regional personal relays)
   const existingIds = new Set(relays.map((r) => r.id));
   const existingUrls = new Set(relays.map((r) => r.url));
   for (const def of DEFAULT_RELAYS) {

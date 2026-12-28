@@ -21,11 +21,15 @@ const AAD = utf8ToBytes('gereh-sqlcipher-web-vault-v1');
 interface StoredVaultBlob {
   v: 1;
   protectedByPasscode: boolean;
+  iterations?: number;
   salt: string; // base64url 16 bytes
   nonce: string; // base64url 12 bytes
   ct: string; // base64url ChaCha20-Poly1305 ciphertext
   updatedAt: number;
 }
+
+const DEFAULT_VAULT_PBKDF2_ITERS = 210_000;
+const LEGACY_VAULT_PBKDF2_ITERS = 60_000;
 
 export function isIsolatedDeviceTab(): boolean {
   try {
@@ -55,8 +59,8 @@ function getOrCreateDeviceKey(): Uint8Array {
   return fresh;
 }
 
-function derivePasscodeKey(passcode: string, salt: Uint8Array): Uint8Array {
-  return pbkdf2(sha256, utf8ToBytes(passcode), salt, { c: 60_000, dkLen: 32 });
+function derivePasscodeKey(passcode: string, salt: Uint8Array, iterations = DEFAULT_VAULT_PBKDF2_ITERS): Uint8Array {
+  return pbkdf2(sha256, utf8ToBytes(passcode), salt, { c: iterations, dkLen: 32 });
 }
 
 export function inspectVaultStatus(): {
@@ -85,7 +89,9 @@ export function saveVault(state: GerehAppState, passcode?: string): number {
   const salt = randomBytes(16);
   const nonce = randomBytes(12);
   const usePasscode = Boolean(passcode && passcode.length > 0 && state.passcodeEnabled);
-  const key = usePasscode ? derivePasscodeKey(passcode!, salt) : getOrCreateDeviceKey();
+  const key = usePasscode
+    ? derivePasscodeKey(passcode!, salt, DEFAULT_VAULT_PBKDF2_ITERS)
+    : getOrCreateDeviceKey();
 
   // Keep large inline media and encrypted packets out of localStorage. The
   // compact copy is restored from IndexedDB by hydrateVaultState on next load.
@@ -96,6 +102,7 @@ export function saveVault(state: GerehAppState, passcode?: string): number {
     const blob: StoredVaultBlob = {
       v: 1,
       protectedByPasscode: usePasscode,
+      ...(usePasscode ? { iterations: DEFAULT_VAULT_PBKDF2_ITERS } : {}),
       salt: bytesToBase64Url(salt),
       nonce: bytesToBase64Url(nonce),
       ct: bytesToBase64Url(ct),
@@ -135,7 +142,7 @@ export function loadVault(passcode?: string): GerehAppState | null {
     const nonce = base64UrlToBytes(blob.nonce);
     const ct = base64UrlToBytes(blob.ct);
     const key = blob.protectedByPasscode
-      ? derivePasscodeKey(passcode || '', salt)
+      ? derivePasscodeKey(passcode || '', salt, blob.iterations || LEGACY_VAULT_PBKDF2_ITERS)
       : getOrCreateDeviceKey();
     const plain = chacha20poly1305(key, nonce, AAD).decrypt(ct);
     return JSON.parse(bytesToUtf8(plain)) as GerehAppState;

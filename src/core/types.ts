@@ -7,10 +7,13 @@ export type DeliveryStatus = 'queued' | 'relayed' | 'delivered';
 export type MessageMediaKind = 'image' | 'file' | 'voice';
 export type ThemeMode = 'light' | 'dark';
 
+export type RelayRegion = 'auto' | 'eu' | 'us' | 'asia' | 'me' | 'global';
+
 export interface LocalIdentity {
   id: string; // short hex derived from Ed25519 pubkey
   displayName: string;
   handle: string; // e.g. ehsan·4821
+  username?: string; // globally unique claimed handle (e.g. aydin.ir)
   avatarColor: string;
   avatarUrl?: string; // locally stored compressed profile photo (data URL)
   ed25519Private: string; // base64url (32 bytes)
@@ -213,6 +216,8 @@ export interface Chat {
   channelPrivKey?: string; // only present if current user is the publisher
   isOwner?: boolean;
   estimatedSubscribers?: number;
+  isSubscribed?: boolean; // whether this device has clicked "مشترک شدن" on a channel
+  subscriberKeys?: string[]; // locally cached deduplicated Ed25519 subscriber pubkeys
   channelHandle?: string;
   channelRole?: ChannelRole;
   channelSettings?: ChannelSettings;
@@ -268,22 +273,22 @@ export interface AppSettings {
   botPlatform?: 'telegram' | 'bale' | 'rubika';
   botToken?: string; // encrypted inside the vault; never bundled in the APK
   aiApiKey?: string; // OpenRouter key, encrypted inside the vault; never bundled in the APK
-  aiGroqApiKey?: string; // Groq key, encrypted inside the vault; never bundled in the APK
-  aiProvider?: 'auto' | 'paasta' | 'openrouter' | 'groq'; // auto tries Paasta, OpenRouter, then Groq
-  aiPaastaModel?: string;
   aiModel?: string;
   aiBotAutoReply?: boolean; // answer incoming bot messages with the AI
   keepAliveBackground?: boolean; // Android foreground service for background messages
   botChatId?: string;
   botConfigs?: Partial<Record<'telegram' | 'bale' | 'rubika', { token?: string; chatId?: string; bridgeUrl?: string }>>;
   artwork?: { logo?: string; wallpaper?: string };
+  preferredRelayRegion?: RelayRegion; // manual region filter (zero GPS/IP tracking)
+  subscribedConnectChannels?: string[]; // personal per-user Telegram channel IDs (never leaked to others)
 }
 
 export interface BlindRelayNode {
   id: string;
   name: string;
   url: string;
-  kind: 'local-blind-pool' | 'google-apps-script' | 'websocket' | 'mqtt-websocket';
+  kind: 'local-blind-pool' | 'google-apps-script' | 'websocket' | 'mqtt-websocket' | 'nostr-relay' | 'personal-relay';
+  region?: RelayRegion;
   isPublic: boolean;
   enabled: boolean;
   latencyMs: number;

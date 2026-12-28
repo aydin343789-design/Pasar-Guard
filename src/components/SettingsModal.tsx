@@ -66,7 +66,7 @@ function shortKey(pub: string) {
 }
 
 const WALLPAPERS: { id: WallpaperStyle; label: string; preview: string }[] = [
-  { id: 'pasargad', label: 'پاسارگاد', preview: 'var(--pas-wallpaper) center 44% / cover' },
+  { id: 'pasargad', label: 'ایران', preview: 'var(--pas-wallpaper) center 44% / cover' },
   { id: 'classic', label: 'کلاسیک', preview: 'linear-gradient(135deg,#d5e6c8,#b9d9b4)' },
   { id: 'plain', label: 'ساده', preview: 'linear-gradient(135deg,#e9eef2,#f7f9fa)' },
   { id: 'dusk', label: 'غروب', preview: 'linear-gradient(135deg,#c7d7e8,#9fb9d4)' },
@@ -122,7 +122,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       : `${Math.max(1, Math.round(bytes / 1024))} کیلوبایت`;
 
   const moderate = (kind: ModerationKind, params: Parameters<typeof onModerate>[1]) => {
-    try { onModerate(kind, params); onNotify('در فید ایران‌ستاگرام اعمال شد.'); }
+    try { onModerate(kind, params); onNotify('در فید کورش اعمال شد.'); }
     catch (error) { onNotify((error as Error).message || 'انجام نشد.'); }
   };
 
@@ -160,7 +160,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         >
           <div className="flex items-center gap-2 font-bold text-sm">
             <SlidersHorizontal size={17} style={{ color: 'var(--tg-accent)' }} />
-            <span>تنظیمات پاسارگاد</span>
+            <span>تنظیمات ایران</span>
           </div>
           <div className="flex items-center gap-1.5">
             <button
@@ -190,7 +190,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             { id: 'privacy' as const, label: 'حریم خصوصی', icon: Shield },
             { id: 'notifications' as const, label: 'اعلان‌ها', icon: Bell },
             { id: 'bots' as const, label: 'ربات‌ها', icon: Send },
-            { id: 'cyrus' as const, label: 'ایران‌ستاگرام', icon: ShieldAlert },
+            { id: 'cyrus' as const, label: 'کورش', icon: ShieldAlert },
             { id: 'data' as const, label: 'داده', icon: Database },
           ].map((item) => {
             const Icon = item.icon;
@@ -286,7 +286,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </Section>
 
-              <Section title="تصاویر پاسارگاد">
+              <Section title="تصاویر ایران">
                 <BrandArtwork artwork={settings.artwork} onChange={(artwork) => onUpdateSettings({ artwork,
                   ...(artwork?.wallpaper && artwork.wallpaper !== settings.artwork?.wallpaper ? { wallpaper: 'pasargad' as const } : {}),
                 })} onNotify={onNotify} />
@@ -452,15 +452,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={() => {
                   playMessageSound();
-                  void (async () => {
-                    const granted = await requestNotificationPermission();
-                    if (!granted) {
-                      setPushMsg('اجازه اعلان در تنظیمات اندروید داده نشده است.');
-                      return;
-                    }
-                    const shown = await showSystemNotification('پاسارگاد', 'این یک اعلان آزمایشی است.');
-                    setPushMsg(shown ? 'اعلان آزمایشی با موفقیت نمایش داده شد.' : 'اعلان نمایش داده نشد؛ مجوز و کانال اعلان پاسارگاد را بررسی کنید.');
-                  })();
+                  void requestNotificationPermission().then(() => showSystemNotification('ایران', 'این یک اعلان آزمایشی است.'));
                 }}
                 className="w-full py-2 rounded-xl text-xs font-bold border cursor-pointer"
                 style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-accent)' }}
@@ -472,7 +464,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 onChange={(v) => onUpdateSettings({ mediaAutoDownload: v })}
               />
 
-              <Section title="رله ابری پاسارگاد (Cloudflare) — اختیاری">
+              <Section title="رله ابری ایران (Cloudflare) — اختیاری">
                 <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
                   با راه‌اندازی Worker (پوشهٔ cloudflare/ در مخزن) پیام‌های مخاطب آفلاین نگه داشته می‌شود و به‌محض آنلاین شدن به او تحویل داده می‌شود.
                   همچنین اعلان «پیام جدید» حتی وقتی برنامه بسته است ارسال می‌شود. محتوای پیام‌ها همیشه رمزشده و برای Worker ناخواناست.
@@ -512,7 +504,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 {(pushMsg || cloudMsg) && <p className="text-[11px] leading-relaxed" role="status" style={{ color: 'var(--tg-accent)' }}>{pushMsg || cloudMsg}</p>}
                 {!pushSupported() && <p className="text-[11px]" style={{ color: 'var(--tg-warn)' }}>
-                  این بخش برای Web Push مرورگر است. در APK، اعلان‌های سیستمی از افزونهٔ بومی اندروید و گزینهٔ «دریافت دائمی در پس‌زمینه» استفاده می‌کنند؛ در نسخهٔ وب، Chrome را نصب کنید و Web Push را فعال کنید.
+                  در مرورگر فعلی (یا WebView داخل APK) اعلان پس‌زمینهٔ وب پشتیبانی نمی‌شود؛ اعلان‌های درون‌برنامه‌ای همچنان کار می‌کنند. برای اعلان کامل، نسخهٔ وب را در Chrome نصب کنید.
                 </p>}
               </Section>
               <div
@@ -528,7 +520,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {tab === 'bots' && (
             <>
               <div className="p-3 rounded-2xl text-[11px] leading-relaxed" style={{ backgroundColor: 'var(--tg-accent-soft)', color: 'var(--tg-text)' }}>
-                اتصال چندمسیره (مستقیم → حداکثر ۵ پل مستقل → رلهٔ ابری). نشانی پل‌ها را با ویرگول یا نقطه‌ویرگول جدا کنید؛ هر مسیر ناموفق به‌صورت خودکار رد می‌شود. توکن‌ها فقط داخل vault رمزگذاری‌شدهٔ همین دستگاه می‌مانند.
+                اتصال هوشمند ۳ لایه (مستقیم → پل اختیاری داخلی → رلهٔ ابری بی‌حالت). هر پلتفرم چت جداگانه در صفحهٔ گفتگوها دارد و توکن‌ها فقط داخل vault رمزگذاری‌شدهٔ همین دستگاه می‌مانند.
                 <br />
                 <span className="opacity-85">نکته دربارهٔ بله و روبیکا: سرورهای بله/روبیکا در مرورگر محدودیت CORS دارند و گاهی به سرورهای خارج از ایران پاسخ نمی‌دهند؛ روی APK اندروید مستقیم کار می‌کنند و در نسخهٔ وب می‌توانید یک نشانی پل اختیاری داخل ایران هم وارد کنید.</span>
               </div>
@@ -538,7 +530,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 const setConfig = (patch: { token?: string; chatId?: string; bridgeUrl?: string }) => onUpdateSettings({
                   botConfigs: { ...(settings.botConfigs || {}), [meta.id]: { ...(settings.botConfigs?.[meta.id] || {}), ...patch } },
                 });
-                const isIranBot = meta.id === 'telegram' || meta.id === 'bale' || meta.id === 'rubika';
+                const isIranBot = meta.id === 'bale' || meta.id === 'rubika';
                 return (
                   <Section key={meta.id} title={meta.title}>
                     <p className="text-[10.5px] leading-relaxed" dir="ltr" style={{ color: 'var(--tg-text-muted)' }}>
@@ -587,10 +579,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <input
                         value={settings.botConfigs?.[meta.id]?.bridgeUrl || ''}
                         onChange={(e) => setConfig({ bridgeUrl: e.target.value.trim() })}
-                        placeholder="حداکثر ۵ نشانی پل مستقل؛ با ویرگول جدا کنید"
+                        placeholder="نشانی پل داخلی اختیاری (مثال: http://127.0.0.1:8000)"
                         dir="ltr"
                         autoComplete="off"
-                        aria-label={`مسیرهای پل جایگزین ${meta.title}`}
+                        aria-label={`پل اختیاری ${meta.title}`}
                         className="w-full px-3 py-2 rounded-xl border outline-none text-[11px]"
                         style={{ backgroundColor: 'var(--tg-search-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
                       />
@@ -615,7 +607,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         disabled={Boolean(botBusy)}
                         onClick={() => {
                           setBotBusy(meta.id); setBotMsg('');
-                          void sendBotMessage(settings, meta.id, 'پیام آزمایشی پاسارگاد').then((result) => {
+                          void sendBotMessage(settings, meta.id, 'پیام آزمایشی ایران').then((result) => {
                             setBotMsg(result.ok ? `پیام آزمایشی از ${meta.title} ارسال شد (${result.via}).` : (result.error || 'ارسال انجام نشد.'));
                           }).finally(() => setBotBusy(false));
                         }}
@@ -643,7 +635,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="p-3 rounded-2xl text-[11px] leading-relaxed flex items-start gap-2"
                 style={{ backgroundColor: owner ? 'var(--tg-green-soft)' : 'var(--tg-code-bg)', color: owner ? 'var(--tg-green)' : 'var(--tg-text-secondary)' }}>
                 <ShieldAlert size={14} className="shrink-0 mt-0.5" style={{ color: 'var(--tg-accent)' }} />
-                <span>هر کاربر می‌تواند پیج‌های نامناسب را شخصاً مسدود یا گزارش کند. مالک برنامه می‌تواند کاربر متخلف را برای همهٔ نصب‌کننده‌های پاسارگاد مسدود کند و ریلز خارج از عرف را حذف کند. تصمیمات مالک با امضای دیجیتال او روی رله‌ها منتشر می‌شوند.</span>
+                <span>هر کاربر می‌تواند پیج‌های نامناسب را شخصاً مسدود یا گزارش کند. مالک برنامه می‌تواند کاربر متخلف را برای همهٔ نصب‌کننده‌های ایران مسدود کند و ریلز خارج از عرف را حذف کند. تصمیمات مالک با امضای دیجیتال او روی رله‌ها منتشر می‌شوند.</span>
               </div>
 
               {owner ? <>
@@ -706,7 +698,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   این کلید مالک رسمیِ تعبیه‌شده در برنامه است. اقدامات فقط پس از امضای دیجیتال و انتشار موفق روی رله‌ها برای نسخه‌های دیگر اعمال می‌شوند؛ در صورت قطع رله، پیام خطا نمایش داده می‌شود.
                 </div>
               </> : <>
-                <Section title="مدیریت سراسری ایران‌ستاگرام">
+                <Section title="مدیریت سراسری کورش">
                   <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
                     این پنل فقط برای هویت مالک رسمیِ مورد اعتمادِ داخل نسخهٔ برنامه فعال است. واردکردن کلید عمومی یا ثبت حساب شخصی، مالکیت ایجاد نمی‌کند؛ برای گزارش یا پنهان‌کردن پیج‌ها از ابزارهای شخصی استفاده کنید.
                   </p>

@@ -12,7 +12,6 @@
  *     only stores opaque bytes.
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
-import { smartFetch } from './native';
 import { sha256 } from '@noble/hashes/sha2.js';
 import {
   base64UrlToBytes,
@@ -22,6 +21,7 @@ import {
 } from './encoding';
 import { encryptedAssetSize, CYRUS_MEDIA_PIECE } from './cyrusNet';
 import { readCyrusRecord, type CyrusRecord } from './cyrus';
+import { smartFetch } from './native';
 import type { MeshItem } from './meshStorage';
 import type { AppSettings, LargeMediaReference, LocalIdentity } from './types';
 
@@ -74,13 +74,7 @@ async function call(url: string, path: string, body: unknown, timeoutMs = 8000, 
       credentials: 'omit',
     });
     return res;
-  } catch (error) {
-    // Preserve actionable diagnostics for owner recovery instead of collapsing
-    // native bridge / DNS / TLS / timeout failures into the generic null result.
-    if (path.startsWith('/api/v1/owner/recovery/')) {
-      const detail = error instanceof Error ? error.message : String(error || 'unknown network error');
-      throw new Error(`خطای ارتباط با Worker از مسیر برنامه: ${detail}`);
-    }
+  } catch {
     return null;
   } finally {
     clearTimeout(timer);
@@ -91,62 +85,6 @@ export async function cloudHealth(url: string) {
   const res = await call(normalizeCloudUrl(url), '/api/v1/health', null, 6000, 'GET');
   if (!res || !res.ok) return null;
   try { return await res.json() as { ok: boolean; push: boolean; version: string }; } catch { return null; }
-}
-
-/** Fetch short-lived Cloudflare TURN credentials without exposing the TURN key to the app. */
-export async function cloudTurnIceServers(url: string, identity: LocalIdentity): Promise<RTCIceServer[]> {
-  const res = await call(normalizeCloudUrl(url), '/api/v1/turn/credentials', auth(identity), 12_000);
-  if (!res?.ok) return [];
-  try {
-    const data = await res.json() as { iceServers?: RTCIceServer[] };
-    if (!Array.isArray(data.iceServers)) return [];
-    return data.iceServers.filter((server) => {
-      const urls = server.urls;
-      return typeof urls === 'string' ? /^(stun|stuns|turn|turns):/.test(urls)
-        : Array.isArray(urls) && urls.length > 0 && urls.every((item) => typeof item === 'string'
-          && /^(stun|stuns|turn|turns):/.test(item));
-    });
-  } catch {
-    return [];
-  }
-}
-
-/** Save an encrypted owner-identity backup. The recovery code itself never leaves the device. */
-export async function cloudSaveOwnerRecovery(
-  url: string,
-  identity: LocalIdentity,
-  lookup: string,
-  bundle: { v: 1; salt: string; nonce: string; ct: string },
-): Promise<boolean> {
-  const res = await call(normalizeCloudUrl(url), '/api/v1/owner/recovery/save', {
-    ...auth(identity), lookup, bundle,
-  }, 12_000);
-  if (!res) throw new Error('ارتباط با رله برقرار نشد؛ اینترنت، آدرس Worker و دسترسی شبکه را بررسی کنید.');
-  if (!res.ok) {
-    let code = '';
-    try { code = String((await res.clone().json() as { error?: string; detail?: string }).error || (await res.clone().json() as { detail?: string }).detail || ''); } catch { /* non-JSON response */ }
-    if (res.status === 401) throw new Error('هویت مالک توسط سرور تأیید نشد؛ نسخه برنامه و کلید مالک را بررسی کنید.');
-    if (res.status === 404 || code === 'not_found') throw new Error('مسیر بازیابی روی Worker نصب نشده است؛ Worker را به‌روزرسانی کنید.');
-    if (res.status >= 500) throw new Error('خطای سرور یا جدول D1 رخ داده است. احتمالاً جدول owner_recovery هنوز روی D1 ساخته نشده؛ ابتدا طرح پایگاه داده را اجرا و سپس Worker را مستقر کنید.');
-    throw new Error(`ثبت پشتیبان ناموفق بود (HTTP ${res.status}${code ? ': ' + code : ''}).`);
-  }
-  return true;
-}
-
-/** Fetch an opaque encrypted owner backup by the one-way lookup derived from the recovery code. */
-export async function cloudLoadOwnerRecovery(
-  url: string,
-  lookup: string,
-): Promise<{ v: 1; salt: string; nonce: string; ct: string } | null> {
-  const res = await call(normalizeCloudUrl(url), '/api/v1/owner/recovery/load', { lookup }, 12_000);
-  if (!res?.ok) return null;
-  try {
-    const data = await res.json() as { bundle?: { v?: number; salt?: string; nonce?: string; ct?: string } };
-    const bundle = data.bundle;
-    if (bundle?.v !== 1 || typeof bundle.salt !== 'string' || typeof bundle.nonce !== 'string'
-      || typeof bundle.ct !== 'string') return null;
-    return bundle as { v: 1; salt: string; nonce: string; ct: string };
-  } catch { return null; }
 }
 
 /** Queue a sealed DM for an offline peer. The wire is opaque ciphertext. */
@@ -163,13 +101,6 @@ export async function cloudDrainInbox(url: string, identity: LocalIdentity): Pro
     return (data.messages || []).filter((m): m is { id: string; wire: string } =>
       typeof m.id === 'string' && typeof m.wire === 'string' && m.wire.startsWith('GEREH1:'));
   } catch { return []; }
-}
-
-/** Register this Android installation's FCM token against the signed identity mailbox. */
-export async function cloudRegisterFcmToken(url: string, identity: LocalIdentity, token: string) {
-  if (!token || token.length > 4096) return false;
-  const res = await call(url, '/api/v1/fcm/register', { ...auth(identity), token }, 10_000);
-  return Boolean(res?.ok);
 }
 
 /** Ask the worker to send a content-free push to a peer with an active subscription. */
@@ -340,3 +271,44 @@ export function cloudFetcher(url: string) {
 export function shortInboxId(id: string) {
   return bytesToHex(base64UrlToBytes(id), 3);
 }
+
+
+/** Save an encrypted owner-identity backup. The recovery code itself never leaves the device. */
+// The Worker persists encrypted records in the owner_recovery table.
+export async function cloudSaveOwnerRecovery(
+  url: string,
+  identity: LocalIdentity,
+  lookup: string,
+  bundle: { v: 1; salt: string; nonce: string; ct: string },
+): Promise<boolean> {
+  const res = await call(normalizeCloudUrl(url), '/api/v1/owner/recovery/save', {
+    ...auth(identity), lookup, bundle,
+  }, 12_000);
+  if (!res) throw new Error('ارتباط با رله برقرار نشد؛ اینترنت، آدرس Worker و دسترسی شبکه را بررسی کنید.');
+  if (!res.ok) {
+    let code = '';
+    try { code = String((await res.clone().json() as { error?: string; detail?: string }).error || (await res.clone().json() as { detail?: string }).detail || ''); } catch { /* non-JSON response */ }
+    if (res.status === 401) throw new Error('هویت مالک توسط سرور تأیید نشد؛ نسخه برنامه و کلید مالک را بررسی کنید.');
+    if (res.status === 404 || code === 'not_found') throw new Error('مسیر بازیابی روی Worker نصب نشده است؛ Worker را به‌روزرسانی کنید.');
+    if (res.status >= 500) throw new Error('خطای سرور یا جدول D1 رخ داده است. احتمالاً جدول owner_recovery هنوز روی D1 ساخته نشده؛ ابتدا طرح پایگاه داده را اجرا و سپس Worker را مستقر کنید.');
+    throw new Error(`ثبت پشتیبان ناموفق بود (HTTP ${res.status}${code ? ': ' + code : ''}).`);
+  }
+  return true;
+}
+
+/** Fetch an opaque encrypted owner backup by the one-way lookup derived from the recovery code. */
+export async function cloudLoadOwnerRecovery(
+  url: string,
+  lookup: string,
+): Promise<{ v: 1; salt: string; nonce: string; ct: string } | null> {
+  const res = await call(normalizeCloudUrl(url), '/api/v1/owner/recovery/load', { lookup }, 12_000);
+  if (!res?.ok) return null;
+  try {
+    const data = await res.json() as { bundle?: { v?: number; salt?: string; nonce?: string; ct?: string } };
+    const bundle = data.bundle;
+    if (bundle?.v !== 1 || typeof bundle.salt !== 'string' || typeof bundle.nonce !== 'string'
+      || typeof bundle.ct !== 'string') return null;
+    return bundle as { v: 1; salt: string; nonce: string; ct: string };
+  } catch { return null; }
+}
+

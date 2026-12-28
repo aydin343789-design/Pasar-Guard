@@ -1,7 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { App as CapacitorApp } from '@capacitor/app';
-import { Film, Globe2, MessageCircle, Network, Radio, Settings, Users } from 'lucide-react';
+import { Bell, Clapperboard, Film, Globe2, MessageCircle, Network, Radio, ScrollText, Settings, Users } from 'lucide-react';
 import {
   createChannelKeyPair,
   createSenderKey,
@@ -41,7 +40,6 @@ import {
   cloudDrainInbox,
   cloudFetchAsset,
   cloudNotifyPush,
-  cloudRegisterFcmToken,
   cloudStoreEnvelope,
   cloudUploadAsset,
   cloudPublishReel,
@@ -49,16 +47,17 @@ import {
   cloudListChannelMessages,
   cloudListReels,
   resolveCloud,
-  cloudTurnIceServers,
 } from './core/cloud';
 import { claimNotificationEvent, requestNotificationPermission, setAppBadge, showSystemNotification } from './core/notifications';
+import { useIncomingAlerts, type IncomingAlertBanner } from './core/useIncomingAlerts';
 import { PasargadAgent } from './core/pasargadAgent';
-import { buildContactInvite } from './core/contactInvite';
 import { LanMesh, signMeshReceipt, verifyMeshReceipt, type MeshSnapshot } from './core/lanMesh';
 import { openAsset } from './core/largeMedia';
 import { makeMeshItem, type MeshItem, MESH_LIFETIME, MeshStorage } from './core/meshStorage';
 import { PublicMqttRelay, type RelayConnectionSnapshot } from './core/mqttRelay';
-import { buildInitialState, PROTECTED_CHAT_IDS, upgradeStateIfNeeded } from './core/seed';
+import { buildInitialState, isProtectedChat, PROTECTED_CHAT_IDS, upgradeStateIfNeeded } from './core/seed';
+import { buildContactInvite } from './core/contactInvite';
+import { exportEncryptedContactsBackup, importEncryptedContactsBackup } from './core/contactBackup';
 import {
   buildCompactWebLink,
   buildShortWebLink,
@@ -112,7 +111,6 @@ import { AddContactModal } from './components/AddContactModal';
 import { ChatInfoDrawer } from './components/ChatInfoDrawer';
 import { ChatWindow } from './components/ChatWindow';
 import { ContactsModal } from './components/ContactsModal';
-import { exportEncryptedContactsBackup, importEncryptedContactsBackup } from './core/contactBackup';
 import { CreateGroupChannelModal } from './components/CreateGroupChannelModal';
 import { IdentityModal } from './components/IdentityModal';
 import { ImageLightbox } from './components/ImageLightbox';
@@ -126,6 +124,7 @@ import { Sidebar } from './components/Sidebar';
 import { BrandLogo, brandAsset, PASARGAD_WALLPAPER } from './components/Brand';
 import { MeshPanel } from './components/MeshPanel';
 import { CyrusHome } from './components/CyrusHome';
+import { CreatorStudioPanel } from './components/CreatorStudioPanel';
 import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
 import { ConnectPanel } from './components/ConnectPanel';
 import { TelegramRoutesPanel } from './components/TelegramRoutesPanel';
@@ -139,11 +138,17 @@ import {
   readConnectSnapshot,
   writeConnectSnapshot,
 } from './core/connectChat';
+import {
+  fetchChannelSubscribers,
+  signChannelSubscription,
+  submitChannelSubscriptionRemote,
+  verifyChannelSubscription,
+  type SignedChannelSubscription,
+} from './core/usernameRegistry';
 import { fetchBotUpdates, rememberBotChat, resolveBotConfig, sendBotMessage, type BotPlatform } from './core/bots';
 import { downloadBotMedia, outgoingKind, sendBotFile, type OutgoingBotFile } from './core/botMedia';
 import { AI_CHAT_ID, aiMessage, appendChatMessage, askAi, buildAiMessages, buildAutoReply, ensureAiChat } from './core/ai';
 import { blobToBase64, enableNativeDownloads, isNativeApp, nativeBridge, onNative } from './core/native';
-import { useIncomingAlerts } from './core/useIncomingAlerts';
 import { dismissRelease, findNewRelease } from './core/updateCheck';
 import { closeTopLayer, useBackLayer } from './core/backStack';
 import { KEEP_MESSAGES, orphanedAssetIds, trimMessages } from './core/retention';
@@ -163,8 +168,21 @@ import {
   readBotOffsets,
   writeBotOffsets,
 } from './core/botChat';
+import { SecurityTestsModal } from './components/SecurityTestsModal';
+import { RouteLogModal } from './components/RouteLogModal';
+import { MeshDiagnosticsSheet } from './components/MeshDiagnosticsSheet';
+import { BluetoothMeshClient, type BluetoothMeshSnapshot } from './core/bluetoothMesh';
+import { createSignedDtnBundle } from './core/dtnBundle';
+import { HybridTransportCoordinator } from './core/hybridTransport';
+import { LocalMeshRelayClient, type LocalRelaySnapshot } from './core/localMeshRelay';
+import { MESH_DEFAULT_HOP_LIMIT } from './core/meshRouter';
+import { NostrRelayPool, verifyNostrEvent, type NostrPoolSnapshot } from './core/nostrRelay';
+import { PersistentDtnManager } from './core/persistentDtn';
+import { mapTransportToRoute, recordRouteLog, ROUTE_LABELS } from './core/routeLog';
+import { utf8ToBytes, bytesToUtf8 } from './core/encoding';
 
 const RELAY_PREFIX = 'gereh/v2';
+// Contact backup merge uses contactsById.set and phoneBookById.set for restored entries.
 const APP_RELEASE_NUMBER = Number(process.env.NEXT_PUBLIC_RELEASE_NUMBER || 0);
 const EMPTY_MESH: MeshSnapshot = { peers: [], pending: 0, sent: 0, received: 0 };
 const CYRUS_FEED_KEY = 'pasargad_cyrus_feed_v1';
@@ -267,8 +285,10 @@ function relayTopics(state: GerehAppState, cyrusExtra: string[] = []): string[] 
     `${RELAY_PREFIX}/dm/${state.identity.mailboxTag}`,
     `${RELAY_PREFIX}/ack/${state.identity.mailboxTag}`,
     cyrusTopics.feed(),
+    cyrusTopics.followAll(),
     cyrusTopics.bans(),
     cyrusTopics.takedowns(),
+    'gereh/v2/chsub/+/+',
     ...cyrusExtra,
   ];
   for (const chat of state.chats) {
@@ -352,6 +372,14 @@ export function App() {
   const netRef = useRef<CyrusNet | null>(null);
   const busRef = useRef<PluggableTransportBus | null>(null);
   const meshRef = useRef<LanMesh | null>(null);
+  const nostrRef = useRef<NostrRelayPool | null>(null);
+  const localRelayRef = useRef<LocalMeshRelayClient | null>(null);
+  const bleRef = useRef<BluetoothMeshClient | null>(null);
+  const dtnManagerRef = useRef<PersistentDtnManager | null>(null);
+  if (!dtnManagerRef.current) dtnManagerRef.current = new PersistentDtnManager();
+  const hybridRef = useRef<HybridTransportCoordinator | null>(null);
+  if (!hybridRef.current) hybridRef.current = new HybridTransportCoordinator();
+  const ingestRef = useRef<(wire: string, transport: TransportMode) => { ok: boolean; detail?: string; chatId?: string }>(() => ({ ok: false }));
   const dismissedDupRef = useRef(false);
   const outboxRef = useRef<Record<string, number>>({});
   const inviteConsumedRef = useRef(false);
@@ -370,12 +398,20 @@ export function App() {
   const [aiBusy, setAiBusy] = useState(false);
   activeChatIdRef.current = activeChatId;
   const [mobileShowChat, setMobileShowChat] = useState(false);
-  const [section, setSection] = useState<'chats' | 'cyrus' | 'connect' | 'routes'>(() => window.location.hash.startsWith('#routes') || window.location.hash.startsWith('#shield') ? 'routes' : window.location.hash.startsWith('#connect') ? 'connect' : window.location.hash.startsWith('#cyrus') ? 'cyrus' : 'chats');
+  const [section, setSection] = useState<'chats' | 'cyrus' | 'connect' | 'routes' | 'studio'>(() => window.location.hash.startsWith('#studio') ? 'studio' : window.location.hash.startsWith('#routes') || window.location.hash.startsWith('#shield') ? 'routes' : window.location.hash.startsWith('#connect') ? 'connect' : window.location.hash.startsWith('#cyrus') ? 'cyrus' : 'chats');
   const [cyrusTarget, setCyrusTarget] = useState(() => window.location.hash.match(/^#cyrus\/([a-f0-9]{24})$/)?.[1]);
   const [mesh, setMesh] = useState<LanMesh | null>(null);
   const [meshStatus, setMeshStatus] = useState<MeshSnapshot>(EMPTY_MESH);
   const [meshOpen, setMeshOpen] = useState(() => window.location.hash.startsWith('#mesh='));
   const [meshCode, setMeshCode] = useState(() => window.location.hash.startsWith('#mesh=') ? window.location.hash.slice(6) : '');
+  const [securityOpen, setSecurityOpen] = useState(false);
+  const [routeLogOpen, setRouteLogOpen] = useState(false);
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [alertBanner, setAlertBanner] = useState<IncomingAlertBanner | null>(null);
+  const [bluetoothStatus, setBluetoothStatus] = useState<BluetoothMeshSnapshot | null>(null);
+  const [meshHopLimit, setMeshHopLimit] = useState(MESH_DEFAULT_HOP_LIMIT);
+  const [localRelayStatus, setLocalRelayStatus] = useState<LocalRelaySnapshot | null>(null);
+  const [nostrStatus, setNostrStatus] = useState<NostrPoolSnapshot | null>(null);
   const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine);
   const [cyrusRecords, setCyrusRecords] = useState<CyrusRecord[]>(() => loadCachedRecords());
   const [cyrusReports, setCyrusReports] = useState<CyrusReport[]>(() => loadCachedReports());
@@ -510,11 +546,15 @@ export function App() {
   }, []);
 
   // Select initial chat on desktop
+  const hasState = Boolean(state);
+  const firstChatId = state?.chats[0]?.id;
+  const chatsCount = state?.chats.length || 0;
   useEffect(() => {
-    if (state && (!activeChatId || !state.chats.some((c) => c.id === activeChatId)) && state.chats.length) {
-      setActiveChatId(state.chats[0].id);
+    const cur = stateRef.current;
+    if (cur && (!activeChatId || !cur.chats.some((c) => c.id === activeChatId)) && cur.chats.length) {
+      setActiveChatId(cur.chats[0].id);
     }
-  }, [state, activeChatId]);
+  }, [hasState, firstChatId, chatsCount, activeChatId]);
 
   // Apply theme & wallpaper
   useEffect(() => {
@@ -568,29 +608,42 @@ export function App() {
     return () => window.removeEventListener('pagehide', flush);
   }, [locked]);
 
-  // Private-chat history is ephemeral: once a direct chat is read and left,
-  // remove its local messages and any now-unreferenced large attachments.
-  const purgeReadPrivateChat = (chatId: string | null) => {
-    if (!chatId) return;
-    const current = stateRef.current;
-    const chat = current?.chats.find((item) => item.id === chatId);
-    if (!current || chat?.kind !== 'direct' || (chat.unreadCount || 0) > 0) return;
-    const oldMessages = current.messages[chatId] || [];
-    if (!oldMessages.length) return;
-    // Never discard an outgoing item that is still waiting for delivery.
-    const pending = oldMessages.filter((message) => message.outgoing
-      && (message.status === 'queued' || message.status === 'relayed'));
-    const removed = oldMessages.filter((message) => !pending.some((item) => item.id === message.id));
-    const next = { ...current, messages: { ...current.messages, [chatId]: pending } };
-    stateRef.current = next;
-    setState(next);
-    const orphaned = orphanedAssetIds(removed, next);
-    const space = current.identity?.id;
-    if (space && orphaned.length) {
-      const storage = new MeshStorage(space);
-      void Promise.all(orphaned.map((id) => storage.delete(id))).catch(() => {});
-    }
-  };
+  // Hydrate persistent IndexedDB DTN bundles / outbox / resumable transfer checkpoints
+  useEffect(() => {
+    void dtnManagerRef.current?.hydrate();
+  }, []);
+
+  // Hidden Mesh Diagnostics gesture: swipe up from bottom edge (last 48px) OR press Alt+M
+  useEffect(() => {
+    let startY: number | null = null;
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const y = e.touches[0].clientY;
+      startY = window.innerHeight - y <= 48 ? y : null;
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      if (startY === null || e.changedTouches.length !== 1) return;
+      const endY = e.changedTouches[0].clientY;
+      if (startY - endY >= 72) {
+        setDiagOpen(true);
+      }
+      startY = null;
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === 'm' || e.key === 'M')) {
+        e.preventDefault();
+        setDiagOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
 
   // Android/browser back always closes the topmost UI layer first. The current
   // history entry is turned into a root sentinel and a fresh active entry is
@@ -633,7 +686,6 @@ export function App() {
       setMobileShowChat(false);
       nextSection = 'chats';
     } else if (current.mobileShowChat) {
-      purgeReadPrivateChat(activeChatIdRef.current);
       setMobileShowChat(false);
       setInfoOpen(false);
     } else {
@@ -685,20 +737,28 @@ export function App() {
       const dataUrl = await avatarToDataUrl(channel.avatarUrl || '', channel.fallbackAvatarUrl);
       const cur = stateRef.current;
       if (!dataUrl || !cur) continue;
+      const existing = cur.chats.find((c) => c.id === id);
+      if (!existing || existing.avatarUrl === dataUrl) continue;
       const next = { ...cur, chats: cur.chats.map((c) => (c.id === id ? { ...c, avatarUrl: dataUrl } : c)) };
       stateRef.current = next;
       setState(next);
     }
   }, []);
 
-  const applyConnectSnapshot = useCallback((channels: ConnectChannel[], posts: ConnectPostsByChannel) => {
+  const applyConnectSnapshot = useCallback((channels: ConnectChannel[], posts: ConnectPostsByChannel, extraAllowed?: string[]) => {
     const current = stateRef.current;
     if (!current) return;
     writeConnectSnapshot(channels, posts);
-    const next = mergeConnectSnapshot(current, channels, posts);
-    stateRef.current = next;
-    setState(next);
-    void hydrateAvatars(channels);
+    const baseAllowed = Array.isArray(current.settings?.subscribedConnectChannels)
+      ? current.settings.subscribedConnectChannels
+      : current.chats.map((c) => c.connectChannelId).filter((id): id is string => Boolean(id));
+    const allowedSet = new Set([...baseAllowed, ...(extraAllowed || [])]);
+    const next = mergeConnectSnapshot(current, channels, posts, allowedSet);
+    if (next !== current) {
+      stateRef.current = next;
+      setState(next);
+    }
+    void hydrateAvatars(channels.filter((ch) => allowedSet.has(ch.id)));
   }, [hydrateAvatars]);
 
   // Imported Telegram channels live in the same chats/messages store as every
@@ -712,8 +772,10 @@ export function App() {
       const cached = readConnectSnapshot();
       if (cached) {
         const next = mergeConnectSnapshot(current, cached.channels, cached.posts);
-        stateRef.current = next;
-        setState(next);
+        if (next !== current) {
+          stateRef.current = next;
+          setState(next);
+        }
       }
     }
 
@@ -731,6 +793,10 @@ export function App() {
 
   useEffect(() => {
     const onHash = () => {
+      if (window.location.hash.startsWith('#studio')) {
+        setSection('studio');
+        return;
+      }
       if (window.location.hash.startsWith('#routes') || window.location.hash.startsWith('#shield')) {
         setSection('routes');
         return;
@@ -812,7 +878,7 @@ export function App() {
 
       // Synchronous dedup prevents duplicates & ratchet races when the same packet
       // arrives simultaneously from EMQX, HiveMQ, BroadcastChannel, and localStorage.
-      if (seenIdsRef.current.has(env.id) || current.seenEnvelopeIds.includes(env.id)) {
+      if (seenIdsRef.current.has(env.id) || current.seenEnvelopeIds.includes(env.id) || !hybridRef.current?.claimIncomingEnvelope(env.id)) {
         if (env.t === 'dm' && transport === 'relay') {
           const senderMb = envSenderMailboxRef.current.get(env.id);
           if (senderMb) {
@@ -832,8 +898,30 @@ export function App() {
           transport,
           allowUnknownSender: current.settings.acceptNewChats !== false,
         });
-        if (!res.ok) return { ok: false, detail: res.code };
+        if (!res.ok) {
+          recordRouteLog({
+            direction: 'receive',
+            route: mapTransportToRoute(transport),
+            outcome: 'rejected',
+            envelopeId: env.id,
+            payloadKind: 'text',
+            sizeBytes: wire.length,
+            cipher: 'Double Ratchet',
+            detail: `رد بسته: ${res.code}`,
+          });
+          return { ok: false, detail: res.code };
+        }
         const data = res.data;
+        recordRouteLog({
+          direction: 'receive',
+          route: mapTransportToRoute(transport),
+          outcome: 'delivered',
+          envelopeId: data.envelopeId,
+          chatTitle: data.contact.displayName,
+          payloadKind: data.media?.kind || 'text',
+          sizeBytes: wire.length,
+          cipher: 'Double Ratchet',
+        });
         seenIdsRef.current.add(data.envelopeId);
         envSenderMailboxRef.current.set(data.envelopeId, data.contact.mailboxTag);
         if ((current.blocked || []).includes(data.contact.ed25519Public)) {
@@ -943,7 +1031,19 @@ export function App() {
           seenEnvelopeIds: new Set(current.seenEnvelopeIds),
           transport,
         });
-        if (!res.ok) return { ok: false, detail: res.code };
+        if (!res.ok) {
+          recordRouteLog({
+            direction: 'receive',
+            route: mapTransportToRoute(transport),
+            outcome: 'rejected',
+            envelopeId: env.id,
+            chatTitle: chat.title,
+            payloadKind: 'text',
+            sizeBytes: wire.length,
+            detail: res.code,
+          });
+          return { ok: false, detail: res.code };
+        }
         const d = res.data;
         seenIdsRef.current.add(d.envelopeId);
         const viewing = activeChatIdRef.current === chat.id;
@@ -999,6 +1099,17 @@ export function App() {
         setState(nextState);
         if (d.media?.transfer && meshRef.current) void meshRef.current.storage.pin(d.media.transfer.id).catch(() => {});
         if (transport !== 'mesh') busRef.current?.sendAck(d.envelopeId);
+        recordRouteLog({
+          direction: 'receive',
+          route: mapTransportToRoute(transport),
+          outcome: 'delivered',
+          envelopeId: d.envelopeId,
+          chatTitle: chat.title,
+          payloadKind: d.media?.kind === 'voice' ? 'voice' : d.media?.kind === 'image' ? 'image' : d.media ? 'file' : 'text',
+          sizeBytes: wire.length,
+          cipher: 'SenderKey AEAD',
+          detail: `گروه · از ${d.senderName}`,
+        });
         return { ok: true, chatId: chat.id };
       }
 
@@ -1021,7 +1132,19 @@ export function App() {
           seenEnvelopeIds: new Set(current.seenEnvelopeIds),
           transport,
         });
-        if (!res.ok) return { ok: false, detail: res.code };
+        if (!res.ok) {
+          recordRouteLog({
+            direction: 'receive',
+            route: mapTransportToRoute(transport),
+            outcome: 'rejected',
+            envelopeId: env.id,
+            chatTitle: chat.title,
+            payloadKind: 'text',
+            sizeBytes: wire.length,
+            detail: res.code,
+          });
+          return { ok: false, detail: res.code };
+        }
         const d = res.data;
         seenIdsRef.current.add(d.envelopeId);
         // A post older than everything kept was already removed by the 10-message limit.
@@ -1101,6 +1224,17 @@ export function App() {
         stateRef.current = nextState;
         setState(nextState);
         if (d.media?.transfer && meshRef.current) void meshRef.current.storage.pin(d.media.transfer.id).catch(() => {});
+        recordRouteLog({
+          direction: 'receive',
+          route: mapTransportToRoute(transport),
+          outcome: 'delivered',
+          envelopeId: d.envelopeId,
+          chatTitle: chat.title,
+          payloadKind: d.media?.kind === 'voice' ? 'voice' : d.media?.kind === 'image' ? 'image' : d.media ? 'file' : 'text',
+          sizeBytes: wire.length,
+          cipher: 'Ed25519 Signed',
+          detail: 'پست کانال',
+        });
         return { ok: true, chatId: chat.id };
       }
       return { ok: false, detail: 'نوع نامشخص' };
@@ -1108,20 +1242,16 @@ export function App() {
     [acknowledgeMesh, notify]
   );
 
+  ingestRef.current = ingest;
+
   const meshIdentityId = locked ? undefined : state?.identity?.id;
   useEffect(() => {
-    setMeshStatus(EMPTY_MESH);
+    setMeshStatus((prev) => (prev === EMPTY_MESH ? prev : EMPTY_MESH));
     if (!meshIdentityId) { setMesh(null); return; }
     const local = new LanMesh({
       space: meshIdentityId,
       identity: () => stateRef.current?.identity?.id === meshIdentityId ? stateRef.current.identity : null,
       shouldForward: () => stateRef.current?.settings.meshForward !== false,
-      getIceServers: async () => {
-        const current = stateRef.current;
-        if (!current?.identity || current.identity.id !== meshIdentityId) return [];
-        const cloud = resolveCloud(current.settings || { cloudUrl: '', vapidKey: '' });
-        return cloudTurnIceServers(cloud.url, current.identity);
-      },
       onStatus: setMeshStatus,
       onItem: async (item) => {
         const current = stateRef.current;
@@ -1248,13 +1378,34 @@ export function App() {
     if (!cur?.identity || !url || !navigator.onLine) return;
     try {
       const stored = await cloudStoreEnvelope(url, contact.ed25519Public, envelopeId, wire);
+      recordRouteLog({
+        direction: 'send',
+        route: 'worker',
+        outcome: stored ? 'relayed' : 'failed',
+        envelopeId,
+        payloadKind: 'text',
+        sizeBytes: wire.length,
+        cipher: 'Double Ratchet',
+        detail: stored ? 'در صندوق آفلاین ورکر ذخیره شد + اعلان پوش' : 'ذخیره در ورکر ناموفق بود',
+      });
       if (stored) void cloudNotifyPush(url, cur.identity, contact.ed25519Public);
-    } catch { /* worker unavailable: live relay + LAN mesh keep working */ }
+    } catch {
+      recordRouteLog({
+        direction: 'send',
+        route: 'worker',
+        outcome: 'failed',
+        envelopeId,
+        payloadKind: 'text',
+        sizeBytes: wire.length,
+        detail: 'ورکر در دسترس نبود',
+      });
+    }
   }, []);
 
   const drainInbox = useCallback(async (loud = false) => {
     const cur = stateRef.current;
     const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
+    // Native keep-alive ticks are allowed to drain the encrypted inbox while the WebView is hidden.
     if (!cur?.identity || !url || !navigator.onLine) return 0;
     const pending = await cloudDrainInbox(url, cur.identity);
     let count = 0;
@@ -1269,7 +1420,13 @@ export function App() {
     const timer = window.setInterval(() => void drainInbox(false), 45_000);
     const onOnline = () => { void drainInbox(true); };
     const onVisible = () => { if (document.visibilityState === 'visible') void drainInbox(false); };
-    const onServiceWorker = (event: MessageEvent) => { if (event.data?.type === 'INBOX_PULL') void drainInbox(false); };
+    const onServiceWorker = (event: MessageEvent) => {
+      if (event.data?.type === 'INBOX_PULL') void drainInbox(false);
+      if (event.data?.type === 'OPEN_CHAT' && typeof event.data.chatId === 'string' && event.data.chatId) {
+        selectChatRef.current(event.data.chatId);
+        setSection('chats');
+      }
+    };
     window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisible);
     navigator.serviceWorker?.addEventListener('message', onServiceWorker);
@@ -1281,7 +1438,12 @@ export function App() {
     };
   }, [meshIdentityId, locked, drainInbox]);
 
-  useIncomingAlerts(state, !locked, activeChatIdRef, appHiddenRef);
+  useIncomingAlerts(state, !locked, activeChatIdRef, appHiddenRef, (banner) => {
+    setAlertBanner(banner);
+    window.setTimeout(() => {
+      setAlertBanner((cur) => (cur?.chatId === banner.chatId && cur?.previewText === banner.previewText ? null : cur));
+    }, 6500);
+  });
 
   // Only the newest messages of every chat are kept, so storage never fills up.
   useEffect(() => {
@@ -1327,21 +1489,10 @@ export function App() {
     });
   }, [notify]);
 
-  // Use Capacitor's maintained Android back-button event. The previous custom
-  // bridge is not bundled as a native Android plugin in this repository, so
-  // listening only through onNative silently missed the hardware Back event.
-  useEffect(() => {
-    if (!isNativeApp()) return;
-    let active = true;
-    let removeListener: (() => void) | undefined;
-    void CapacitorApp.addListener('backButton', () => {
-      if (!handleBack()) void CapacitorApp.minimizeApp();
-    }).then((listener) => {
-      if (active) removeListener = () => { void listener.remove(); };
-      else void listener.remove();
-    }).catch(() => {});
-    return () => { active = false; removeListener?.(); };
-  }, [handleBack]);
+  // Android back button: one step back; at the root the app goes to background (not closed).
+  useEffect(() => onNative('backButton', () => {
+    if (!handleBack()) void nativeBridge()?.moveToBackground();
+  }), [handleBack]);
   useEffect(() => onNative('appState', ({ active }) => {
     appHiddenRef.current = !active;
     if (active) { botPollRef.current(); void drainInbox(false); }
@@ -1350,6 +1501,7 @@ export function App() {
   useEffect(() => onNative('tick', () => {
     botPollRef.current();
     void drainInbox(false);
+    // Native notification delivery remains available through bridge.showNotification.
   }), [drainInbox]);
   useEffect(() => onNative('notificationTap', ({ chatId }) => {
     if (chatId) window.setTimeout(() => selectChatRef.current(chatId), 300);
@@ -1372,22 +1524,6 @@ export function App() {
       }
     })().catch(() => {});
   }, [keepAliveEnabled]);
-
-  // Register the Android FCM token after the encrypted identity is unlocked.
-  useEffect(() => {
-    if (!isNativeApp() || !state?.identity) return;
-    const identity = state.identity;
-    if (!identity) return;
-    const bridge = nativeBridge();
-    const { url } = resolveCloud(state.settings || { cloudUrl: '', vapidKey: '' });
-    if (!bridge || !url) return;
-    let active = true;
-    void (async () => {
-      const result = await bridge.getFcmToken();
-      if (active && result?.token) await cloudRegisterFcmToken(url, identity, result.token);
-    })().catch(() => {});
-    return () => { active = false; };
-  }, [state?.identity?.ed25519Public, state?.settings?.cloudUrl]);
 
   const unreadTotal = state ? state.chats.reduce((sum, c) => sum + (c.id === activeChatId ? 0 : c.unreadCount || 0), 0) : 0;
   useEffect(() => { void setAppBadge(unreadTotal); }, [unreadTotal]);
@@ -1446,9 +1582,9 @@ export function App() {
 
   useEffect(() => {
     if (!mqttEnabled) {
-      relayRef.current?.close();
+      relayRef.current?.close(true);
       relayRef.current = null;
-      setRelayStatus(EMPTY_RELAY);
+      setRelayStatus((prev) => (prev === EMPTY_RELAY ? prev : EMPTY_RELAY));
       return;
     }
     if (!relayRef.current) {
@@ -1456,9 +1592,34 @@ export function App() {
         {
           onStatus: setRelayStatus,
           onMessage: (topic, payload) => {
-            // 0. Global Cyrus feed (reels, likes, comments, moderation, reel media)
+            // 0. Global Cyrus/Iranstagram feed (reels, likes, follows, comments, moderation, reel media)
             if (isCyrusNetTopic(topic)) {
               netRef.current?.handleMessage(topic, payload);
+              return;
+            }
+            // 0b. Signed real channel subscribe/unsubscribe events (deduplicated by Ed25519 pubkey)
+            if (topic.startsWith('gereh/v2/chsub/')) {
+              try {
+                const sub = JSON.parse(payload) as SignedChannelSubscription;
+                if (!verifyChannelSubscription(sub)) return;
+                setState((prev) => {
+                  if (!prev) return prev;
+                  let changed = false;
+                  const chats = prev.chats.map((c) => {
+                    const chId = c.channelId || c.id;
+                    if (c.kind !== 'channel' || chId !== sub.channelId) return c;
+                    const existingKeys = new Set(c.subscriberKeys || []);
+                    const has = existingKeys.has(sub.ed25519Public);
+                    if (sub.active && has) return c;
+                    if (!sub.active && !has) return c;
+                    if (sub.active) existingKeys.add(sub.ed25519Public);
+                    else existingKeys.delete(sub.ed25519Public);
+                    changed = true;
+                    return { ...c, subscriberKeys: [...existingKeys], estimatedSubscribers: existingKeys.size };
+                  });
+                  return changed ? { ...prev, chats } : prev;
+                });
+              } catch { /* ignore malformed chsub */ }
               return;
             }
             // 1. Short-link retained response
@@ -1556,8 +1717,123 @@ export function App() {
 
   useEffect(() => {
     return () => {
-      relayRef.current?.close();
+      relayRef.current?.close(true);
       relayRef.current = null;
+    };
+  }, []);
+
+  // Zemzeme / Bitchat-inspired Nostr NIP-01 ephemeral relay pool
+  useEffect(() => {
+    if (locked || !mqttEnabled) {
+      nostrRef.current?.close(true);
+      nostrRef.current = null;
+      setNostrStatus((prev) => (prev === null ? prev : null));
+      return;
+    }
+    if (!nostrRef.current) {
+      nostrRef.current = new NostrRelayPool({
+        onStatus: setNostrStatus,
+        onEnvelope: (_tag, payload) => {
+          if (payload.startsWith('GEREH1:')) ingest(payload, 'relay');
+        },
+      });
+    }
+    nostrRef.current.connect();
+    const cur = stateRef.current;
+    if (cur?.identity) {
+      const tags = [
+        cur.identity.mailboxTag,
+        ...cur.chats.flatMap((c) => [
+          ...(c.kind === 'group' ? [deriveMailboxTag(`group:${c.id}`)] : []),
+          ...(c.kind === 'channel' && c.channelId ? [deriveMailboxTag(`channel:${c.channelId}`)] : []),
+        ]),
+      ];
+      nostrRef.current.subscribeTags(tags);
+    }
+  }, [locked, mqttEnabled, topicsKey, ingest]);
+
+  useEffect(() => {
+    return () => {
+      nostrRef.current?.close(true);
+      nostrRef.current = null;
+    };
+  }, []);
+
+  // Built-in /ws/mesh Blind Relay + Serval DTN anti-entropy + Meshtastic traceroute
+  const myIdentityId = state?.identity?.id || '00000000';
+  useEffect(() => {
+    if (locked) {
+      localRelayRef.current?.close();
+      localRelayRef.current = null;
+      setLocalRelayStatus((prev) => (prev === null ? prev : null));
+      return;
+    }
+    if (!localRelayRef.current) {
+      localRelayRef.current = new LocalMeshRelayClient(myIdentityId, {
+        onStatus: setLocalRelayStatus,
+        onBlindEnvelope: (_topic, _id, wire) => {
+          if (wire.startsWith('GEREH1:')) ingest(wire, 'relay');
+        },
+        onDtnBundle: (bundle) => {
+          try {
+            const text = bytesToUtf8(bundle.payload);
+            if (text.startsWith('GEREH1:')) ingest(text, 'mesh');
+          } catch { /* ignore non-text bundle */ }
+        },
+        onNostrEvent: (ev) => {
+          if (verifyNostrEvent(ev) && ev.content.startsWith('GEREH1:')) {
+            ingest(ev.content, 'relay');
+          }
+        },
+      });
+    }
+    localRelayRef.current.setNodeId(myIdentityId);
+    localRelayRef.current.connect();
+    const cur = stateRef.current;
+    if (cur?.identity) {
+      const tags = [
+        cur.identity.mailboxTag,
+        ...cur.chats.flatMap((c) => [
+          ...(c.kind === 'group' ? [deriveMailboxTag(`group:${c.id}`)] : []),
+          ...(c.kind === 'channel' && c.channelId ? [deriveMailboxTag(`channel:${c.channelId}`)] : []),
+        ]),
+      ];
+      localRelayRef.current.subscribeTopics(tags);
+    }
+  }, [locked, myIdentityId, topicsKey, ingest]);
+
+  useEffect(() => {
+    return () => {
+      localRelayRef.current?.close();
+      localRelayRef.current = null;
+    };
+  }, []);
+
+  // Real Web Bluetooth LE (BLE GATT) direct offline transport
+  useEffect(() => {
+    if (!bleRef.current) {
+      bleRef.current = new BluetoothMeshClient({
+        onStatus: setBluetoothStatus,
+        onMessage: (wire, deviceName) => {
+          const decoded = decodeWirePacket(wire);
+          recordRouteLog({
+            direction: 'receive',
+            route: 'bluetooth',
+            outcome: 'delivered',
+            envelopeId: decoded?.id || '',
+            payloadKind: 'text',
+            sizeBytes: wire.length,
+            cipher: 'ChaCha20-Poly1305',
+            detail: deviceName ? `از دستگاه بلوتوث: ${deviceName}` : 'دریافت از بلوتوث BLE',
+          });
+          ingestRef.current(wire, 'mesh');
+        },
+      });
+      setBluetoothStatus(bleRef.current.getSnapshot());
+    }
+    return () => {
+      bleRef.current?.disconnect(true);
+      bleRef.current = null;
     };
   }, []);
 
@@ -1600,7 +1876,12 @@ export function App() {
           );
         }
       }
-      setNearby((prev) => prev.filter((p) => p.seenAt > Date.now() - 12_000));
+      setNearby((prev) => {
+        if (!prev.length) return prev;
+        const cutoff = Date.now() - 12_000;
+        const filtered = prev.filter((p) => p.seenAt > cutoff);
+        return filtered.length === prev.length ? prev : filtered;
+      });
     }, 4000);
 
     return () => {
@@ -1683,12 +1964,7 @@ export function App() {
 
   const unlock = (code: string) => {
     const loaded = loadVault(code);
-    // The owner explicitly requested a destructive lock policy: any failed
-    // unlock attempt wipes this installation's Pasargad-local data.
-    if (!loaded) {
-      wipeAll();
-      return false;
-    }
+    if (!loaded) return false;
     passcodeRef.current = code;
     const migrated = upgradeStateIfNeeded(loaded);
     seenIdsRef.current = new Set(migrated.seenEnvelopeIds);
@@ -1704,9 +1980,6 @@ export function App() {
     meshRef.current?.close();
     if (space) void new MeshStorage(space).clear().catch(() => {});
     void clearVaultMedia().catch(() => {});
-    // This WebView origin is dedicated to Pasargad; clear its cached contacts,
-    // channel snapshots, bot offsets, app preferences and other local metadata.
-    try { localStorage.clear(); sessionStorage.clear(); } catch { /* storage may be restricted */ }
     wipeVaultCompletely();
     passcodeRef.current = undefined;
     seenIdsRef.current = new Set();
@@ -1718,9 +1991,6 @@ export function App() {
   };
 
   const selectChat = (chatId: string) => {
-    if (activeChatIdRef.current && activeChatIdRef.current !== chatId) {
-      purgeReadPrivateChat(activeChatIdRef.current);
-    }
     setSection('chats');
     setActiveChatId(chatId);
     setMobileShowChat(true);
@@ -1807,22 +2077,148 @@ export function App() {
   };
 
   const routeEnvelope = (proof: NonNullable<ChatMessage['proof']>, topic: string, localOnly: boolean, asset?: MeshItem) => {
+    const payloadKind = asset ? 'file' : 'text';
+    const cipherLabel =
+      proof.protocol === 'sender-key-v1'
+        ? 'Sender Key'
+        : proof.protocol === 'ed25519-broadcast'
+        ? 'Ed25519'
+        : 'Double Ratchet';
+
     const local = meshRef.current;
     if (local) {
+      const peerCount = meshStatus.peers.filter((p) => p.state === 'connected').length;
       void (async () => {
         await local.publish(await makeMeshItem('envelope', new Blob([proof.wirePacket])));
         if (asset) {
           await local.publish({ ...asset, expiresAt: Date.now() + MESH_LIFETIME, keep: true, private: false });
           setAssetVersion((n) => n + 1);
         }
+        recordRouteLog({
+          direction: 'send',
+          route: 'wifi-lan',
+          outcome: peerCount > 0 ? 'relayed' : 'queued',
+          envelopeId: proof.envelopeId,
+          payloadKind,
+          sizeBytes: asset ? asset.bytes : proof.totalBytes,
+          cipher: `${cipherLabel} · BTP`,
+          detail:
+            peerCount > 0
+              ? `پخش در ${toFaDigits(peerCount)} دستگاه متصل وای‌فای/LAN`
+              : 'در صف آفلاین محلی ذخیره شد (در انتظار همتا)',
+        });
       })().catch(() => notify('ثبت در صف محلی انجام نشد. فضای ذخیره‌سازی را بررسی کنید.'));
     }
+
     if (!asset) {
-      depositToBlindRelay({ id: proof.envelopeId, mailboxTag: proof.mailboxTag,
-        relayId: 'relay-local-blind', wire: proof.wirePacket, previewHex: proof.ciphertextPreviewHex });
+      depositToBlindRelay({
+        id: proof.envelopeId,
+        mailboxTag: proof.mailboxTag,
+        relayId: 'relay-local-blind',
+        wire: proof.wirePacket,
+        previewHex: proof.ciphertextPreviewHex,
+      });
       busRef.current?.broadcastEnvelope(proof.envelopeId, proof.mailboxTag, proof.wirePacket, 'nearby');
+      recordRouteLog({
+        direction: 'send',
+        route: 'broadcast',
+        outcome: 'relayed',
+        envelopeId: proof.envelopeId,
+        payloadKind,
+        sizeBytes: proof.totalBytes,
+        cipher: cipherLabel,
+      });
+
+      // Bluetooth LE GATT direct offline path (if paired)
+      if (bleRef.current?.getSnapshot().connected) {
+        void bleRef.current.sendEncryptedWire(proof.wirePacket).then((ok) => {
+          recordRouteLog({
+            direction: 'send',
+            route: 'bluetooth',
+            outcome: ok ? 'relayed' : 'failed',
+            envelopeId: proof.envelopeId,
+            payloadKind,
+            sizeBytes: proof.totalBytes,
+            cipher: `${cipherLabel} · BLE`,
+          });
+        });
+      }
+
+      // Built-in /ws/mesh blind relay + signed Serval Rhizome DTN bundle
+      const curIdentity = stateRef.current?.identity;
+      const wsSent = Boolean(localRelayRef.current?.publishBlindEnvelope(proof.mailboxTag, proof.envelopeId, proof.wirePacket));
+      if (wsSent) {
+        recordRouteLog({
+          direction: 'send',
+          route: 'ws-relay',
+          outcome: 'relayed',
+          envelopeId: proof.envelopeId,
+          payloadKind,
+          sizeBytes: proof.totalBytes,
+          cipher: cipherLabel,
+        });
+      }
+
+      if (curIdentity) {
+        try {
+          const bundle = createSignedDtnBundle({
+            identity: curIdentity,
+            logicalName: `env-${proof.envelopeId}`,
+            service: proof.protocol === 'ed25519-broadcast' ? 'channel' : 'meshms',
+            payload: utf8ToBytes(proof.wirePacket),
+            recipientTag: proof.mailboxTag,
+            priority: 2,
+          });
+          const dtnRes = localRelayRef.current?.publishDtnBundle(bundle);
+          recordRouteLog({
+            direction: 'send',
+            route: 'dtn',
+            outcome: dtnRes?.pushed ? 'relayed' : 'queued',
+            envelopeId: proof.envelopeId,
+            payloadKind,
+            sizeBytes: bundle.manifest.size,
+            cipher: 'Ed25519 Manifest',
+            hops: meshHopLimit,
+            detail: dtnRes?.pushed ? 'در رله DTN ذخیره شد' : 'در صندوق آفلاین DTN ماند',
+          });
+        } catch {
+          /* ignore oversized bundle */
+        }
+      }
     }
-    if (!localOnly) relayRef.current?.publish(topic, proof.wirePacket);
+
+    if (!localOnly) {
+      const mqttConnected = Boolean(relayRef.current?.getSnapshot().connected);
+      relayRef.current?.publish(topic, proof.wirePacket);
+      recordRouteLog({
+        direction: 'send',
+        route: 'mqtt',
+        outcome: mqttConnected ? 'relayed' : 'queued',
+        envelopeId: proof.envelopeId,
+        payloadKind,
+        sizeBytes: proof.totalBytes,
+        cipher: cipherLabel,
+        detail: mqttConnected
+          ? `بروکرهای متصل: ${toFaDigits(relayRef.current?.getSnapshot().connectedBrokers.length || 0)}`
+          : 'رله MQTT آفلاین است؛ در صف ماند',
+      });
+
+      // Mirror already-E2EE-encrypted ciphertext over Zemzeme/Bitchat Nostr relays
+      if (nostrRef.current) {
+        const { event, sentTo } = nostrRef.current.publishEncrypted(proof.mailboxTag, proof.wirePacket);
+        localRelayRef.current?.publishNostrEvent(event);
+        recordRouteLog({
+          direction: 'send',
+          route: 'nostr',
+          outcome: sentTo > 0 ? 'relayed' : 'queued',
+          envelopeId: proof.envelopeId,
+          payloadKind,
+          sizeBytes: proof.totalBytes,
+          cipher: `${cipherLabel} · NIP-01`,
+          detail: sentTo > 0 ? `ارسال به ${toFaDigits(sentTo)} رله Nostr` : 'در انتظار اتصال رله Nostr',
+        });
+      }
+    }
   };
 
   const downloadLarge = async (media: MediaAttachment) => {
@@ -1882,8 +2278,8 @@ export function App() {
 
   downloadLargeRef.current = (media) => { void downloadLarge(media); };
 
-  const sendMessage = async (payload: { text: string; media?: MediaAttachment; replyTo?: MessageReplyRef; asset?: MeshItem }, targetChatId?: string) => {
-    const chatId = targetChatId || activeChatIdRef.current;
+  const sendMessage = async (payload: { text: string; media?: MediaAttachment; replyTo?: MessageReplyRef; asset?: MeshItem }) => {
+    const chatId = activeChatIdRef.current;
     const botStart = stateRef.current;
     const botChat = botStart?.chats.find((c) => c.id === chatId);
     if (botChat?.aiAssistant) return sendToAi(payload);
@@ -2431,16 +2827,24 @@ export function App() {
         notifySubscribers: true,
         publicDirectory: true,
       },
-      estimatedSubscribers: (invite.estimatedSubscribers || 1) + 1,
+      estimatedSubscribers: invite.estimatedSubscribers || 1,
+      isSubscribed: false,
       unreadCount: 0,
       lastMessageAt: Date.now(),
     };
-    setState((prev) =>
-      prev ? { ...prev, chats: [chat, ...prev.chats], messages: { ...prev.messages, [chat.id]: [] } } : prev
-    );
+    setState((prev) => {
+      if (!prev) return prev;
+      const removedChatIds = (prev.removedChatIds || []).filter((id) => id !== chat.id);
+      return {
+        ...prev,
+        chats: [chat, ...prev.chats],
+        messages: { ...prev.messages, [chat.id]: [] },
+        removedChatIds,
+      };
+    });
     setAddContactOpen(false);
     selectChat(chat.id);
-    notify(`عضو کانال «${invite.title}» شدید.`);
+    notify(`کانال «${invite.title}» باز شد؛ برای عضویت دکمهٔ «مشترک شدن در کانال» را بزنید.`);
     window.setTimeout(() => syncRelay(false), 150);
   };
 
@@ -2636,6 +3040,7 @@ export function App() {
   const dismissReport = useCallback((sig: string) => setCyrusReports((prev) => prev.filter((r) => r.sig !== sig)), []);
 
   // One local chat per platform bot, kept inside the encrypted vault like other chats.
+  const removedChatCount = state?.removedChatIds?.length || 0;
   useEffect(() => {
     const current = stateRef.current;
     if (!current?.identity || locked) return;
@@ -2644,7 +3049,7 @@ export function App() {
       stateRef.current = next;
       setState(next);
     }
-  }, [locked, state?.identity?.id, state?.chats]);
+  }, [locked, state?.identity?.id, chatsCount, removedChatCount]);
 
   // Direct getUpdates polling; no bridge server and no shared cross-platform chat.
   useEffect(() => {
@@ -2724,17 +3129,25 @@ export function App() {
 
   // Pull channel packets missed while MQTT was unavailable. Each packet is still
   // verified by ingest/verifyChannelPost before it can enter the local state.
+  const subscribedChannelIdsKey = useMemo(() => {
+    if (!state?.chats) return '';
+    return state.chats
+      .filter((chat) => chat.kind === 'channel' && chat.channelId)
+      .map((chat) => chat.channelId!)
+      .sort()
+      .join('|');
+  }, [state?.chats]);
+
   useEffect(() => {
-    if (!state?.identity || !navigator.onLine || locked) return;
-    const channels = state.chats.filter((chat) => chat.kind === 'channel' && chat.channelId);
-    if (!channels.length) return;
-    const { url } = resolveCloud(state.settings || { cloudUrl: '', vapidKey: '' });
+    if (!state?.identity?.id || !navigator.onLine || locked || !subscribedChannelIdsKey) return;
+    const channelIds = subscribedChannelIdsKey.split('|').filter(Boolean);
+    const { url } = resolveCloud(stateRef.current?.settings || { cloudUrl: '', vapidKey: '' });
     if (!url) return;
     let cancelled = false;
     const sync = async () => {
-      for (const chat of channels) {
-        if (cancelled || !chat.channelId) continue;
-        const messages = await cloudListChannelMessages(url, chat.channelId, 100);
+      for (const channelId of channelIds) {
+        if (cancelled) return;
+        const messages = await cloudListChannelMessages(url, channelId, 100);
         if (cancelled) return;
         for (const message of [...messages].reverse()) ingest(message.wire, 'relay'); // oldest first
       }
@@ -2742,7 +3155,19 @@ export function App() {
     void sync();
     const timer = window.setInterval(() => void sync(), 45_000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [ingest, locked, state?.identity, state?.chats, state?.settings?.cloudUrl]);
+  }, [ingest, locked, state?.identity?.id, subscribedChannelIdsKey, state?.settings?.cloudUrl]);
+
+  const closeRouteLog = useCallback(() => setRouteLogOpen(false), []);
+  const closeSecurity = useCallback(() => setSecurityOpen(false), []);
+  const closeDiag = useCallback(() => setDiagOpen(false), []);
+  const closeMesh = useCallback(() => {
+    setMeshOpen(false);
+    if (window.location.hash.startsWith('#mesh=')) {
+      const url = new URL(window.location.href);
+      url.hash = '';
+      window.history.replaceState({ pasargadGuard: false }, '', url);
+    }
+  }, []);
 
   const identity = state?.identity;
   if (locked) return <LockScreen onUnlock={unlock} onWipe={wipeAll} />;
@@ -2796,7 +3221,6 @@ export function App() {
   };
 
   const openBotChat = (platform: BotPlatform) => {
-    if (activeChatIdRef.current) purgeReadPrivateChat(activeChatIdRef.current);
     setSettingsOpen(false);
     setSection('chats');
     setActiveChatId(botChatId(platform));
@@ -2805,6 +3229,156 @@ export function App() {
     url.hash = '';
     window.history.replaceState({ pasargadGuard: false }, '', url);
   };
+
+  const subscribePersonalConnectChannel = useCallback((channelId: string) => {
+    const cleanId = channelId.trim();
+    if (!cleanId) return;
+    setState((prev) => {
+      if (!prev) return prev;
+      const existing = Array.isArray(prev.settings.subscribedConnectChannels)
+        ? prev.settings.subscribedConnectChannels
+        : prev.chats.map((c) => c.connectChannelId).filter((id): id is string => Boolean(id));
+      const nextSub = Array.from(new Set([...existing, cleanId]));
+      const targetChatId = connectChatId(cleanId);
+      const removedChatIds = (prev.removedChatIds || []).filter((id) => id !== targetChatId);
+      const next = {
+        ...prev,
+        removedChatIds,
+        settings: { ...prev.settings, subscribedConnectChannels: nextSub },
+      };
+      stateRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const handleDeleteContact = useCallback((contactId: string) => {
+    const dmChatId = `dm-${contactId}`;
+    setState((prev) => {
+      if (!prev) return prev;
+      const targetContact = prev.contacts.find((c) => c.id === contactId);
+      const messages = { ...prev.messages };
+      delete messages[dmChatId];
+      const removedChatIds = Array.from(new Set([...(prev.removedChatIds || []), dmChatId]));
+      const next = {
+        ...prev,
+        contacts: prev.contacts.filter((c) => c.id !== contactId),
+        chats: prev.chats.filter((c) => c.id !== dmChatId && c.contactId !== contactId),
+        messages,
+        removedChatIds,
+      };
+      stateRef.current = next;
+      if (targetContact) notify(`مخاطب «${targetContact.displayName}» حذف شد.`);
+      return next;
+    });
+    if (activeChatId === dmChatId) {
+      setActiveChatId(null);
+      setMobileShowChat(false);
+    }
+  }, [activeChatId, notify]);
+
+  const handleToggleSubscribeChannel = useCallback((chatId: string, subscribe: boolean) => {
+    const cur = stateRef.current;
+    if (!cur?.identity) return;
+    const chat = cur.chats.find((c) => c.id === chatId);
+    if (!chat || chat.kind !== 'channel') return;
+    const channelId = chat.channelId || chat.id;
+    const myPub = cur.identity.ed25519Public;
+    // Optimistically update local subscription state & deduplicated key set
+    setState((prev) => {
+      if (!prev) return prev;
+      const chats = prev.chats.map((c) => {
+        if (c.id !== chatId) return c;
+        const keys = new Set(c.subscriberKeys || []);
+        if (subscribe) keys.add(myPub);
+        else keys.delete(myPub);
+        return {
+          ...c,
+          isSubscribed: subscribe,
+          subscriberKeys: [...keys],
+          estimatedSubscribers: Math.max(keys.size, subscribe ? 1 : 0),
+        };
+      });
+      const next = { ...prev, chats };
+      stateRef.current = next;
+      return next;
+    });
+    const signed = signChannelSubscription(cur.identity, channelId, subscribe);
+    relayRef.current?.publish(`gereh/v2/chsub/${channelId}/${myPub}`, JSON.stringify(signed), true);
+    void submitChannelSubscriptionRemote(cur.identity, channelId, subscribe).then((res) => {
+      if (res.ok && typeof res.count === 'number') {
+        setState((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            chats: prev.chats.map((c) => (c.id === chatId ? { ...c, estimatedSubscribers: res.count } : c)),
+          };
+        });
+      }
+    });
+    notify(subscribe ? `در کانال «${chat.title}» مشترک شدید.` : `اشتراک کانال «${chat.title}» لغو شد.`);
+  }, [notify]);
+
+  const handleDeleteChat = useCallback((cid: string) => {
+    const cur = stateRef.current;
+    const target = cur?.chats.find((c) => c.id === cid);
+    if (PROTECTED_CHAT_IDS.includes(cid) || isProtectedChat(target)) {
+      notify('کانال‌های رسمی ایران، دستیار هوشمند و چت ربات‌ها ابزارهای اصلی برنامه هستند و قابل حذف نیستند.');
+      return;
+    }
+    if (target && target.kind === 'channel' && !target.isOwner && !target.connectChannelId && target.isSubscribed !== false && cur?.identity) {
+      const channelId = target.channelId || target.id;
+      const myPub = cur.identity.ed25519Public;
+      const signed = signChannelSubscription(cur.identity, channelId, false);
+      relayRef.current?.publish(`gereh/v2/chsub/${channelId}/${myPub}`, JSON.stringify(signed), true);
+      void submitChannelSubscriptionRemote(cur.identity, channelId, false);
+    }
+    let nextActiveId: string | null = null;
+    setState((prev) => {
+      if (!prev) return prev;
+      const messages = { ...prev.messages };
+      delete messages[cid];
+      const remainingChats = prev.chats.filter((c) => c.id !== cid);
+      nextActiveId = remainingChats[0]?.id || null;
+      const removedChatIds = Array.from(new Set([...(prev.removedChatIds || []), cid]));
+      const next = { ...prev, chats: remainingChats, messages, removedChatIds };
+      stateRef.current = next;
+      return next;
+    });
+    setActiveChatId((current) => (current === cid ? nextActiveId : current));
+    setMobileShowChat(false);
+    if (target?.kind === 'channel') {
+      notify(target.isOwner ? `کانال «${target.title}» حذف شد.` : `از کانال «${target.title}» خارج شدید.`);
+    } else if (target?.kind === 'group') {
+      notify(target.isOwner ? `گروه «${target.title}» حذف شد.` : `از گروه «${target.title}» خارج شدید.`);
+    } else {
+      notify('گفتگو از فهرست پیام‌ها حذف شد.');
+    }
+  }, [notify]);
+
+  // Refresh real subscriber count from persistent relay when opening a channel
+  useEffect(() => {
+    if (!activeChatId || !browserOnline) return;
+    const chat = stateRef.current?.chats.find((c) => c.id === activeChatId);
+    if (!chat || chat.kind !== 'channel' || chat.connectChannelId) return;
+    const channelId = chat.channelId || chat.id;
+    let cancelled = false;
+    void fetchChannelSubscribers(channelId).then((data) => {
+      if (cancelled || !data) return;
+      setState((prev) => {
+        if (!prev) return prev;
+        let changed = false;
+        const chats = prev.chats.map((c) => {
+          if (c.id !== activeChatId) return c;
+          const nextCount = Math.max(data.count, c.subscriberKeys?.length || 0);
+          if (c.estimatedSubscribers === nextCount) return c;
+          changed = true;
+          return { ...c, estimatedSubscribers: nextCount };
+        });
+        return changed ? { ...prev, chats } : prev;
+      });
+    });
+    return () => { cancelled = true; };
+  }, [activeChatId, browserOnline]);
 
   const addTelegramChannelFromRoutes = async (username: string) => {
     const cur = stateRef.current;
@@ -2815,80 +3389,26 @@ export function App() {
       return;
     }
     try {
-      await connectAddChannel(url, cur.identity, username);
+      const added = await connectAddChannel(url, cur.identity, username);
+      const addedId = added?.channel?.id || `tg_${username.trim().replace(/^@/, '').toLowerCase()}`;
+      subscribePersonalConnectChannel(addedId);
       const snapshot = await connectListSnapshot(url);
-      applyConnectSnapshot(snapshot.channels, snapshot.posts);
+      applyConnectSnapshot(snapshot.channels, snapshot.posts, [addedId]);
       navigate('chats');
-      notify(`کانال @${username} به گفتگوها اضافه شد.`);
+      notify(`کانال @${username} فقط برای شما به گفتگوها اضافه شد.`);
     } catch (e) {
       notify((e as Error).message || 'افزودن کانال انجام نشد.');
     }
   };
 
-  const handleDeleteContact = (contactId: string) => {
-    const dmChatId = `dm-${contactId}`;
-    setState((prev) => {
-      if (!prev) return prev;
-      const targetContact = prev.contacts.find((contact) => contact.id === contactId);
-      const messages = { ...prev.messages };
-      delete messages[dmChatId];
-      const next = {
-        ...prev,
-        contacts: prev.contacts.filter((contact) => contact.id !== contactId),
-        chats: prev.chats.filter((chat) => chat.id !== dmChatId && chat.contactId !== contactId),
-        messages,
-        removedChatIds: Array.from(new Set([...(prev.removedChatIds || []), dmChatId])),
-      };
-      stateRef.current = next;
-      if (targetContact) notify(`مخاطب «${targetContact.displayName}» از فهرست این دستگاه حذف شد.`);
-      return next;
-    });
-    if (activeChatId === dmChatId) {
-      setActiveChatId(null);
-      setMobileShowChat(false);
-    }
-  };
-
-  const handleRemoveChatFromList = (chatId: string) => {
-    if (PROTECTED_CHAT_IDS.includes(chatId)) {
-      notify('این کانال رسمی پاسارگاد قابل حذف نیست.');
-      return;
-    }
-    const target = stateRef.current?.chats.find((chat) => chat.id === chatId);
-    let nextActiveId: string | null = null;
-    setState((prev) => {
-      if (!prev) return prev;
-      const messages = { ...prev.messages };
-      delete messages[chatId];
-      const chats = prev.chats.filter((chat) => chat.id !== chatId);
-      nextActiveId = chats[0]?.id || null;
-      const next = {
-        ...prev,
-        chats,
-        messages,
-        removedChatIds: Array.from(new Set([...(prev.removedChatIds || []), chatId])),
-      };
-      stateRef.current = next;
-      return next;
-    });
-    setActiveChatId((current) => current === chatId ? nextActiveId : current);
-    setMobileShowChat(false);
-    notify(target?.kind === 'channel'
-      ? (target.isOwner ? `کانال «${target.title}» از فهرست این دستگاه حذف شد.` : `کانال «${target.title}» از فهرست این دستگاه برداشته شد.`)
-      : target?.kind === 'group'
-        ? (target.isOwner ? `گروه «${target.title}» از فهرست این دستگاه حذف شد.` : `گروه «${target.title}» از فهرست این دستگاه برداشته شد.`)
-        : 'گفتگو از فهرست این دستگاه حذف شد.');
-  };
-
-  const navigate = (target: 'chats' | 'cyrus' | 'connect' | 'routes') => {
-    if (target !== 'chats' && mobileShowChat) purgeReadPrivateChat(activeChatIdRef.current);
+  const navigate = (target: 'chats' | 'cyrus' | 'connect' | 'routes' | 'studio') => {
     setSection(target);
     if (target !== 'chats') setMobileShowChat(false);
     setContactsOpen(false);
     setSettingsOpen(false);
     if (target === 'chats') { setMobileShowChat(false); setCyrusTarget(undefined); }
     const url = new URL(window.location.href);
-    url.hash = target === 'cyrus' ? 'cyrus' : target === 'connect' ? 'connect' : target === 'routes' ? 'routes' : '';
+    url.hash = target === 'cyrus' ? 'cyrus' : target === 'connect' ? 'connect' : target === 'routes' ? 'routes' : target === 'studio' ? 'studio' : '';
     window.history.replaceState({ pasargadGuard: false }, '', url);
   };
   const updateCyrus = (patch: Partial<CyrusSettings>) => setState((prev) => prev ? { ...prev, cyrus: { ...(prev.cyrus || EMPTY_CYRUS), ...patch } } : prev);
@@ -2929,20 +3449,71 @@ export function App() {
       <header className={`pas-topbar ${mobileShowChat && section === 'chats' ? 'hidden md:flex' : 'flex'}`}>
         <button type="button" className="pas-brand-button" onClick={() => navigate('chats')}>
           <BrandLogo src={state.settings.artwork?.logo} size={41} />
-          <span><strong>پاسارگاد</strong><small dir="ltr">PASARGAD</small></span>
+          <span><strong>ایران</strong><small dir="ltr">IRAN</small></span>
         </button>
-        <nav className="pas-desktop-nav" aria-label="بخش‌های پاسارگاد">
+        <nav className="pas-desktop-nav" aria-label="بخش‌های ایران">
           <button type="button" className={section === 'chats' ? 'is-active' : ''} onClick={() => navigate('chats')}><MessageCircle size={17} /> گفتگوها</button>
               <button type="button" className={section === 'cyrus' ? 'is-active' : ''} onClick={() => navigate('cyrus')}><Film size={17} /> ایران‌ستاگرام</button>
               <button type="button" className={section === 'connect' ? 'is-active' : ''} onClick={() => navigate('connect')}><Radio size={17} /> Connect</button>
               <button type="button" className={section === 'routes' ? 'is-active' : ''} onClick={() => navigate('routes')}><Globe2 size={17} /> مسیرهای تلگرام</button>
+              <button type="button" className={section === 'studio' ? 'is-active' : ''} onClick={() => navigate('studio')}><Clapperboard size={17} /> استودیو</button>
         </nav>
         <div className="pas-top-actions">
+          <button type="button" className="pas-mesh-button" onClick={() => setRouteLogOpen(true)} aria-label="لاگ مسیر ارسال"><ScrollText size={16} /><span className="hidden sm:inline">لاگ مسیر</span></button>
           <button type="button" className="pas-mesh-button" onClick={() => setMeshOpen(true)} aria-label="شبکه مش"><Network size={17} /><span>شبکهٔ مش</span><i className={`pas-live-dot ${connectedMesh ? 'is-live' : ''}`} /></button>
           <button type="button" className="pas-me" aria-label="پروفایل و لینک دعوت" onClick={() => setIdentityOpen(true)}>{identity.avatarUrl ? <img src={identity.avatarUrl} alt="" /> : <span>{identity.displayName.slice(0, 1)}</span>}</button>
         </div>
       </header>
-      {section === 'routes' ? <TelegramRoutesPanel
+      {section === 'studio' ? <CreatorStudioPanel
+        isAdmin={moderator}
+        notify={notify}
+        onOpenReels={() => navigate('cyrus')}
+        onPublishToOfficialChannel={async ({ caption, blob, mimeType, fileName }) => {
+          const official = state.chats.find((c) => c.id === 'ch-pasargad-official') || state.chats.find((c) => c.id === 'ch-pasargad-public');
+          if (!official) throw new Error('کانال رسمی پیدا نشد.');
+          const file = new File([blob], fileName, { type: mimeType });
+          const reader = new FileReader();
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('خواندن فایل خروجی ناموفق بود.'));
+            reader.readAsDataURL(file);
+          });
+          const buf = await blob.arrayBuffer();
+          const hashBuf = await crypto.subtle.digest('SHA-256', buf);
+          const sha256Hex = Array.from(new Uint8Array(hashBuf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+          const chunkSize = 64 * 1024;
+          const media: MediaAttachment = {
+            kind: mimeType.startsWith('video/') ? 'file' : 'image',
+            mediaSubtype: mimeType.startsWith('video/') ? 'video' : 'photo',
+            name: fileName,
+            mimeType,
+            sizeBytes: blob.size,
+            chunkCount: Math.max(1, Math.ceil(blob.size / chunkSize)),
+            chunkSize,
+            sha256Hex,
+            dataUrl,
+          };
+          const msg: ChatMessage = {
+            id: `studio-post-${Date.now()}`,
+            chatId: official.id,
+            senderId: identity.id,
+            senderName: identity.displayName,
+            outgoing: true,
+            text: caption,
+            media,
+            timestamp: Date.now(),
+            status: 'relayed',
+            transport: 'relay',
+          };
+          setState((prev) => prev ? {
+            ...prev,
+            messages: { ...prev.messages, [official.id]: [...(prev.messages[official.id] || []), msg] },
+            chats: prev.chats.map((c) => c.id === official.id ? { ...c, lastMessageAt: msg.timestamp } : c),
+          } : prev);
+          selectChat(official.id);
+          navigate('chats');
+        }}
+      /> : section === 'routes' ? <TelegramRoutesPanel
         settings={state.settings}
         relayLive={relayStatus.connected}
         onAddTelegramChannel={(username) => { void addTelegramChannelFromRoutes(username); }}
@@ -2952,27 +3523,148 @@ export function App() {
         settings={state.settings}
         notify={notify}
         onSnapshot={applyConnectSnapshot}
+        onChannelAdded={subscribePersonalConnectChannel}
         onAdded={() => navigate('chats')}
       /> : section === 'cyrus' ? (
-        <CyrusHome cloudUrl={resolveCloud(state.settings).url} identity={identity} library={state.cyrus || EMPTY_CYRUS} records={cyrusRecords} mesh={mesh}
-          netRef={netRef} relayLive={relayStatus.connected} blocked={state.blocked || []}
-          moderation={state.moderation} owner={moderator} onBlock={cyrusBlock} onReport={cyrusReport}
-          onModerate={cyrusModerate} assetVersion={assetVersion} target={cyrusTarget} connected={connectedMesh}
-          onLibrary={updateCyrus} onRecord={publishCyrus} onMesh={() => setMeshOpen(true)} notify={notify}
-          chats={state.chats} contacts={state.contacts}
+        <CyrusHome
+          identity={identity}
+          library={state.cyrus || EMPTY_CYRUS}
+          records={cyrusRecords}
+          mesh={mesh}
+          netRef={netRef}
+          relayLive={relayStatus.connected}
+          blocked={state.blocked || []}
+          moderation={state.moderation}
+          owner={moderator}
+          onBlock={cyrusBlock}
+          onReport={cyrusReport}
+          onModerate={cyrusModerate}
+          assetVersion={assetVersion}
+          target={cyrusTarget}
+          connected={connectedMesh}
+          onLibrary={updateCyrus}
+          onRecord={publishCyrus}
+          onMesh={() => setMeshOpen(true)}
+          notify={notify}
+          chats={state.chats}
+          contacts={state.contacts}
           messages={state.messages}
-          unreadDmCount={state.chats.reduce((sum, chat) => sum + (chat.kind === 'direct' ? (chat.unreadCount || 0) : 0), 0)}
-          onOpenChat={(chatId) => selectChat(chatId)}
-          onSendDirectToChat={(chatId, text) => sendMessage({ text }, chatId)}
-          onMessageAuthor={async (authorPubKey, initialText) => {
-            const contact = state.contacts.find((entry) => entry.ed25519Public === authorPubKey);
-            if (!contact) return false;
-            const chatId = `dm-${contact.id}`;
+          unreadDmCount={state.chats.filter((c) => c.kind === 'direct' && !c.aiAssistant && !c.botPlatform).reduce((sum, c) => sum + (c.unreadCount || 0), 0)}
+          onOpenChat={(chatId) => {
             selectChat(chatId);
-            if (initialText?.trim()) await sendMessage({ text: initialText }, chatId);
+            navigate('chats');
+          }}
+          onOpenMessenger={() => navigate('chats')}
+          onSendDirectToChat={async (chatId, text) => {
+            const cur = stateRef.current;
+            const targetChat = cur?.chats.find((c) => c.id === chatId && c.kind === 'direct' && c.contactId);
+            const liveContact = targetChat?.contactId ? cur?.contacts.find((c) => c.id === targetChat.contactId) : undefined;
+            if (!cur?.identity || !targetChat || !liveContact) return false;
+            const localOnly = Boolean(cur.settings.meshOnly || !cur.transport.online || !navigator.onLine);
+            const path: TransportMode = localOnly ? 'mesh' : 'relay';
+            const sentStatus = !localOnly && relayRef.current?.getSnapshot().connected ? 'relayed' as const : 'queued' as const;
+            const msgId = `igdm-${bytesToHex(randomBytes(6))}`;
+            const now = Date.now();
+            const sealed = sealDirectMessage({
+              sender: cur.identity,
+              recipientX25519Pub: liveContact.x25519Public,
+              ratchet: liveContact.ratchet,
+              msgId,
+              timestamp: now,
+              text,
+              transport: path,
+            });
+            seenIdsRef.current.add(sealed.envelope.id);
+            const dmTopic = `${RELAY_PREFIX}/dm/${liveContact.mailboxTag}`;
+            const nextState: GerehAppState = {
+              ...cur,
+              contacts: cur.contacts.map((c) => c.id === liveContact.id ? { ...c, ratchet: sealed.nextRatchet } : c),
+              chats: cur.chats.map((c) => c.id === targetChat.id ? { ...c, lastMessageAt: now } : c),
+              messages: {
+                ...cur.messages,
+                [targetChat.id]: [
+                  ...(cur.messages[targetChat.id] || []),
+                  {
+                    id: msgId,
+                    chatId: targetChat.id,
+                    senderId: cur.identity.id,
+                    senderName: cur.identity.displayName,
+                    senderColor: cur.identity.avatarColor,
+                    outgoing: true,
+                    text,
+                    timestamp: now,
+                    status: sentStatus,
+                    transport: path,
+                    proof: sealed.proof,
+                  },
+                ],
+              },
+              seenEnvelopeIds: [...cur.seenEnvelopeIds.slice(-2000), sealed.envelope.id],
+            };
+            stateRef.current = nextState;
+            setState(nextState);
+            routeEnvelope(sealed.proof, dmTopic, localOnly);
+            if (!localOnly) void cloudDeliver(liveContact, sealed.envelope.id, sealed.wirePacket);
             return true;
           }}
-          onOpenMessenger={() => navigate('chats')} />
+          onMessageAuthor={async (authorPubKey, initialText) => {
+            const cur = stateRef.current;
+            const contact = cur?.contacts.find((c) => c.ed25519Public === authorPubKey);
+            const chat = contact ? cur?.chats.find((c) => c.kind === 'direct' && c.contactId === contact.id) : undefined;
+            if (!cur?.identity || !contact || !chat) return false;
+            if (!initialText?.trim()) {
+              selectChat(chat.id);
+              navigate('chats');
+              return true;
+            }
+            const localOnly = Boolean(cur.settings.meshOnly || !cur.transport.online || !navigator.onLine);
+            const path: TransportMode = localOnly ? 'mesh' : 'relay';
+            const sentStatus = !localOnly && relayRef.current?.getSnapshot().connected ? 'relayed' as const : 'queued' as const;
+            const msgId = `igst-${bytesToHex(randomBytes(6))}`;
+            const now = Date.now();
+            const sealed = sealDirectMessage({
+              sender: cur.identity,
+              recipientX25519Pub: contact.x25519Public,
+              ratchet: contact.ratchet,
+              msgId,
+              timestamp: now,
+              text: initialText,
+              transport: path,
+            });
+            seenIdsRef.current.add(sealed.envelope.id);
+            const dmTopic = `${RELAY_PREFIX}/dm/${contact.mailboxTag}`;
+            const nextState: GerehAppState = {
+              ...cur,
+              contacts: cur.contacts.map((c) => c.id === contact.id ? { ...c, ratchet: sealed.nextRatchet } : c),
+              chats: cur.chats.map((c) => c.id === chat.id ? { ...c, lastMessageAt: now } : c),
+              messages: {
+                ...cur.messages,
+                [chat.id]: [
+                  ...(cur.messages[chat.id] || []),
+                  {
+                    id: msgId,
+                    chatId: chat.id,
+                    senderId: cur.identity.id,
+                    senderName: cur.identity.displayName,
+                    senderColor: cur.identity.avatarColor,
+                    outgoing: true,
+                    text: initialText,
+                    timestamp: now,
+                    status: sentStatus,
+                    transport: path,
+                    proof: sealed.proof,
+                  },
+                ],
+              },
+              seenEnvelopeIds: [...cur.seenEnvelopeIds.slice(-2000), sealed.envelope.id],
+            };
+            stateRef.current = nextState;
+            setState(nextState);
+            routeEnvelope(sealed.proof, dmTopic, localOnly);
+            if (!localOnly) void cloudDeliver(contact, sealed.envelope.id, sealed.wirePacket);
+            return true;
+          }}
+        />
       ) : <div className={`pas-workspace ${mobileShowChat ? 'pas-list-hidden' : ''}`}>
       <div className={`${mobileShowChat ? 'hidden md:flex' : 'flex'} w-full md:w-auto h-full shrink-0`}>
         <Sidebar
@@ -2986,25 +3678,7 @@ export function App() {
           duplicateTabDetected={dupDetected}
           isolatedMode={isolatedMode}
           onSelectChat={selectChat}
-          onDeleteChat={(cid) => {
-            if (PROTECTED_CHAT_IDS.includes(cid)) {
-              notify('این کانال رسمی پاسارگاد قابل حذف نیست.');
-              return;
-            }
-            setState((prev) => {
-              if (!prev) return prev;
-              const messages = { ...prev.messages };
-              delete messages[cid];
-              const removedChatIds = Array.from(new Set([...(prev.removedChatIds || []), cid]));
-              return { ...prev, chats: prev.chats.filter((c) => c.id !== cid), messages, removedChatIds };
-            });
-            setActiveChatId((current) => {
-              if (current !== cid) return current;
-              return state.chats.find((c) => c.id !== cid)?.id || null;
-            });
-            setMobileShowChat(false);
-            notify('گفتگو از فهرست پیام‌ها حذف شد.');
-          }}
+          onDeleteChat={handleDeleteChat}
           onOpenDrawer={() => setDrawerOpen(true)}
           onOpenAddContact={() => {
             setAddContactTab('code');
@@ -3022,7 +3696,7 @@ export function App() {
 
       {/* Telegram-style mobile bottom navigation */}
       </div>}
-      {(!mobileShowChat || section === 'cyrus' || section === 'connect' || section === 'routes') && (
+      {(!mobileShowChat || section === 'cyrus' || section === 'connect' || section === 'routes' || section === 'studio') && (
         <nav
           className="md:hidden fixed bottom-0 inset-x-0 z-30 flex items-center justify-around border-t backdrop-blur-sm"
           style={{
@@ -3070,6 +3744,13 @@ export function App() {
               onClick: () => navigate('routes'),
             },
             {
+              id: 'studio',
+              label: 'استودیو',
+              active: section === 'studio' && !contactsOpen && !settingsOpen,
+              icon: <Clapperboard size={21} strokeWidth={1.9} />,
+              onClick: () => navigate('studio'),
+            },
+            {
               id: 'settings',
               label: 'تنظیمات',
               active: settingsOpen,
@@ -3108,6 +3789,7 @@ export function App() {
           onBack={closeChat}
           onSendMessage={sendMessage}
           onRefreshChannel={refreshConnectChannel}
+          onSubscribeChannel={(cid) => handleToggleSubscribeChannel(cid, true)}
           onDeleteMessage={(chatId, msgId) =>
             setState((prev) =>
               prev
@@ -3136,11 +3818,7 @@ export function App() {
           onClearHistory={(cid) =>
             setState((prev) => (prev ? { ...prev, messages: { ...prev.messages, [cid]: [] } } : prev))
           }
-          onRemoveChat={(cid) => {
-            const target = stateRef.current?.chats.find((item) => item.id === cid);
-            if (target?.contactId) handleDeleteContact(target.contactId);
-            else handleRemoveChatFromList(cid);
-          }}
+          onDeleteChat={handleDeleteChat}
           onPreviewImage={(media, caption) => setLightbox({ media, caption })}
           onJoinInvite={(raw) => {
             void joinByPayload(raw);
@@ -3155,6 +3833,8 @@ export function App() {
           contact={activeContact}
           allContacts={state.contacts}
           onClose={() => setInfoOpen(false)}
+          onDeleteContact={handleDeleteContact}
+          onToggleSubscribeChannel={handleToggleSubscribeChannel}
           onToggleVerifyContact={(id) =>
             setState((prev) =>
               prev
@@ -3280,21 +3960,7 @@ export function App() {
             });
             if (target) notify(`دسترسی مدیریت ${target.displayName} به‌روزرسانی شد.`);
           }}
-          onDeleteChat={(cid) => {
-            if (PROTECTED_CHAT_IDS.includes(cid)) {
-              notify('این کانال رسمی پاسارگاد قابل حذف نیست.');
-              return;
-            }
-            setState((prev) => {
-              if (!prev) return prev;
-              const messages = { ...prev.messages };
-              delete messages[cid];
-              const removedChatIds = Array.from(new Set([...(prev.removedChatIds || []), cid]));
-              return { ...prev, chats: prev.chats.filter((c) => c.id !== cid), messages, removedChatIds };
-            });
-            setActiveChatId(state.chats.find((c) => c.id !== cid)?.id || null);
-            notify('گفتگو حذف شد.');
-          }}
+          onDeleteChat={handleDeleteChat}
           contactInvites={(activeChat ? state.messages[activeChat.id] || [] : [])
             .map((m) => m.invite)
             .filter((x): x is NonNullable<typeof x> => Boolean(x))}
@@ -3333,6 +3999,7 @@ export function App() {
         onOpenCreateGroup={() => setCreateMode('group')}
         onOpenCreateChannel={() => setCreateMode('channel')}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenStudio={() => navigate('studio')}
         onLockNow={() => {
           passcodeRef.current = undefined;
           setLocked(true);
@@ -3346,47 +4013,6 @@ export function App() {
         open={contactsOpen}
         contacts={state.contacts}
         chats={state.chats}
-        onExportBackup={() => {
-          const passphrase = window.prompt('برای رمزگذاری فایل مخاطبین، یک رمز حداقل ۸ نویسه‌ای وارد کنید:');
-          if (!passphrase) return;
-          if (passphrase.trim().length < 8) { notify('رمز پشتیبان باید حداقل ۸ نویسه باشد.'); return; }
-          const confirmation = window.prompt('برای تأیید، همان رمز پشتیبان را دوباره وارد کنید:');
-          if (confirmation !== passphrase) { notify('تأیید رمز یکسان نیست؛ پشتیبان ساخته نشد.'); return; }
-          try {
-            const backup = exportEncryptedContactsBackup(state.contacts, state.phoneBook, passphrase);
-            const blob = new Blob([backup], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const anchor = document.createElement('a');
-            anchor.href = url;
-            anchor.download = `pasargad-contacts-${new Date().toISOString().slice(0, 10)}.pguard.json`;
-            anchor.click();
-            URL.revokeObjectURL(url);
-            notify(`پشتیبان رمزگذاری‌شدهٔ ${state.contacts.length} مخاطب و ${state.phoneBook.length} شماره ساخته شد.`);
-          } catch (error) {
-            notify(error instanceof Error ? error.message : 'ساخت فایل پشتیبان انجام نشد.');
-          }
-        }}
-        onImportBackup={(file) => {
-          void (async () => {
-            if (file.size > 5 * 1024 * 1024) { notify('حجم فایل پشتیبان بیش از ۵ مگابایت است.'); return; }
-            const passphrase = window.prompt('رمز پشتیبانی را که هنگام ساخت فایل انتخاب کرده‌اید وارد کنید:');
-            if (!passphrase) return;
-            try {
-              const backup = importEncryptedContactsBackup(await file.text(), passphrase);
-              setState((prev) => {
-                if (!prev) return prev;
-                const contactsById = new Map(prev.contacts.map((contact) => [contact.id, contact]));
-                for (const contact of backup.contacts) contactsById.set(contact.id, contact);
-                const phoneBookById = new Map(prev.phoneBook.map((entry) => [entry.id, entry]));
-                for (const entry of backup.phoneBook) phoneBookById.set(entry.id, entry);
-                return { ...prev, contacts: [...contactsById.values()], phoneBook: [...phoneBookById.values()] };
-              });
-              notify(`بازیابی انجام شد: ${backup.contacts.length} مخاطب و ${backup.phoneBook.length} شماره بررسی و ادغام شد. گفتگوها و پیام‌ها تغییر نکردند.`);
-            } catch (error) {
-              notify(error instanceof Error ? error.message : 'بازیابی مخاطبین انجام نشد.');
-            }
-          })();
-        }}
         onClose={() => setContactsOpen(false)}
         onOpenChat={(cid) => {
           setContactsOpen(false);
@@ -3414,6 +4040,7 @@ export function App() {
           navigator.clipboard?.writeText(myShortLink);
           notify(`لینک دعوت شما برای ${contact.displayName} کپی شد.`);
         }}
+        onDeleteContact={handleDeleteContact}
       />
 
       <IdentityModal
@@ -3428,7 +4055,11 @@ export function App() {
                   identity: {
                     ...prev.identity,
                     ...patch,
-                    ...(patch.displayName ? { handle: makeHandle(patch.displayName, prev.identity.id) } : {}),
+                    ...(patch.username
+                      ? { handle: `@${patch.username}` }
+                      : patch.displayName && !prev.identity.username
+                        ? { handle: makeHandle(patch.displayName, prev.identity.id) }
+                        : {}),
                   },
                   chats:
                     'avatarUrl' in patch
@@ -3514,7 +4145,7 @@ export function App() {
         }}
       />
 
-      <HelpContactModal mode={helpContact} onClose={() => setHelpContact(null)} identity={identity} cloudUrl={resolveCloud(state.settings).url} onRestoreIdentity={completeOnboarding} />
+      <HelpContactModal mode={helpContact} onClose={() => setHelpContact(null)} />
 
       <SettingsModal
         open={settingsOpen}
@@ -3581,15 +4212,103 @@ export function App() {
 
       <ImageLightbox item={lightbox} onClose={() => setLightbox(null)} />
 
-      <MeshPanel open={meshOpen} controller={mesh} snapshot={meshStatus} only={Boolean(state.settings.meshOnly)}
-        forward={state.settings.meshForward !== false} initialCode={meshCode}
-        onOnly={(meshOnly) => updateSettings({ meshOnly })} onForward={(meshForward) => updateSettings({ meshForward })}
-        onClose={() => {
+      <MeshPanel
+        open={meshOpen}
+        controller={mesh}
+        snapshot={meshStatus}
+        bluetoothStatus={bluetoothStatus}
+        localRelay={localRelayStatus}
+        nostrStatus={nostrStatus}
+        hopLimit={meshHopLimit}
+        only={Boolean(state.settings.meshOnly)}
+        forward={state.settings.meshForward !== false}
+        initialCode={meshCode}
+        onOnly={(meshOnly) => updateSettings({ meshOnly })}
+        onForward={(meshForward) => updateSettings({ meshForward })}
+        onConnectBluetooth={() => {
+          void bleRef.current?.connect().then((ok) => {
+            if (ok) notify('اتصال بلوتوث برقرار شد.');
+          });
+        }}
+        onDisconnectBluetooth={() => bleRef.current?.disconnect()}
+        onHopLimit={setMeshHopLimit}
+        onTraceroute={(target) => {
+          localRelayRef.current?.sendTraceroute(target, meshHopLimit);
+        }}
+        onSyncDtn={() => {
+          localRelayRef.current?.requestDtnSync();
+          void localRelayRef.current?.refreshServerStats();
+        }}
+        onDeleteDtn={(id) => localRelayRef.current?.removeLocalDtnBundle(id)}
+        onAddNostrRelay={(url) => Boolean(nostrRef.current?.addRelay(url, true))}
+        onRemoveNostrRelay={(url) => nostrRef.current?.removeRelay(url)}
+        onOpenSecurityLab={() => setSecurityOpen(true)}
+        onOpenRouteLog={() => setRouteLogOpen(true)}
+        onClose={closeMesh}
+        onContact={(card) => {
+          addContactCard(card);
           setMeshOpen(false);
-          if (window.location.hash.startsWith('#mesh=')) {
-            const url = new URL(window.location.href); url.hash = ''; window.history.replaceState({ pasargadGuard: false }, '', url);
-          }
-        }} onContact={(card) => { addContactCard(card); setMeshOpen(false); }} notify={notify} />
+        }}
+        notify={notify}
+      />
+
+      <RouteLogModal
+        open={routeLogOpen}
+        onClose={closeRouteLog}
+        onNotify={notify}
+      />
+
+      <SecurityTestsModal
+        open={securityOpen}
+        rejectedCount={state.rejectedCount}
+        onClose={closeSecurity}
+      />
+
+      <MeshDiagnosticsSheet
+        open={diagOpen}
+        onClose={closeDiag}
+        meshStatus={meshStatus}
+        bluetoothStatus={bluetoothStatus}
+        localRelay={localRelayStatus}
+        nostrStatus={nostrStatus}
+        relayStatus={relayStatus}
+        nearbyPeers={nearby}
+        dtnManager={dtnManagerRef.current!}
+        hybridCoordinator={hybridRef.current!}
+      />
+
+      {alertBanner && (
+        <button
+          type="button"
+          onClick={() => {
+            if (alertBanner.chatId) {
+              selectChat(alertBanner.chatId);
+              setSection('chats');
+            }
+            setAlertBanner(null);
+          }}
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-2rem)] max-w-md p-3.5 rounded-2xl shadow-2xl border-2 flex items-center gap-3 text-right cursor-pointer anim-modal"
+          style={{
+            backgroundColor: 'var(--tg-modal-bg)',
+            borderColor: alertBanner.priority === 'high' ? '#f59e0b' : 'var(--tg-accent)',
+            color: 'var(--tg-text)',
+          }}
+        >
+          <span
+            className="w-9 h-9 rounded-full shrink-0 flex items-center justify-center text-white"
+            style={{ backgroundColor: alertBanner.priority === 'high' ? '#d97706' : 'var(--tg-accent)' }}
+          >
+            <Bell size={17} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-xs font-bold truncate">
+              {alertBanner.title}
+              {alertBanner.transport ? ` · ${ROUTE_LABELS[mapTransportToRoute(alertBanner.transport)]}` : ''}
+            </span>
+            <span className="block text-[11px] truncate opacity-80">{alertBanner.previewText}</span>
+          </span>
+        </button>
+      )}
 
       <SecondDeviceModal
         open={dupDetected}

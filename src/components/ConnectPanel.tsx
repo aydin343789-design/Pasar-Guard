@@ -20,6 +20,7 @@ interface ConnectPanelProps {
   settings: AppSettings;
   notify: (message: string) => void;
   onSnapshot: (channels: ConnectChannel[], posts: ConnectPostsByChannel) => void;
+  onChannelAdded?: (channelId: string) => void;
   onAdded: () => void;
 }
 
@@ -33,7 +34,7 @@ const ROUTE_LABELS: Record<string, string> = {
   'telegram-public-fallback': 'آینهٔ چندمسیره LML-VPN',
 };
 
-export function ConnectPanel({ identity, settings, notify, onSnapshot, onAdded }: ConnectPanelProps) {
+export function ConnectPanel({ identity, settings, notify, onSnapshot, onChannelAdded, onAdded }: ConnectPanelProps) {
   const cloud = resolveCloud(settings).url;
   const [status, setStatus] = useState<ConnectStatus | null>(null);
   const [workerOutdated, setWorkerOutdated] = useState(false);
@@ -90,10 +91,12 @@ export function ConnectPanel({ identity, settings, notify, onSnapshot, onAdded }
     setBusy(true);
     setError('');
     try {
-      await connectAddChannel(cloud, identity, value);
+      const added = await connectAddChannel(cloud, identity, value);
+      const addedId = added?.channel?.id || `tg_${value.toLowerCase()}`;
+      onChannelAdded?.(addedId);
       setUsername('');
       await refresh();
-      notify(`کانال @${value} به پاسارگاد اضافه شد و در صفحهٔ گفتگوها قرار گرفت.`);
+      notify(`کانال @${value} فقط برای شما به ایران اضافه شد و در صفحهٔ گفتگوها قرار گرفت.`);
       onAdded();
     } catch (e) {
       setError((e as Error).message || 'افزودن کانال انجام نشد.');
@@ -121,7 +124,7 @@ export function ConnectPanel({ identity, settings, notify, onSnapshot, onAdded }
     <main className="connect-page" dir="rtl">
       <header className="connect-hero">
         <div>
-          <span className="connect-eyebrow"><Radio size={15} /> PASARGAD CONNECT · LML-VPN MULTI-ROUTE</span>
+          <span className="connect-eyebrow"><Radio size={15} /> IRAN CONNECT · MULTI-ROUTE</span>
           <h1>افزودن کانال عمومی تلگرام</h1>
           <p>شناسهٔ کانال را وارد کنید. دریافت پست‌ها، عکس‌ها، آلبوم‌ها، ویدئوها و مشخصات فایل بدون نیاز به فیلترشکن از مسیرهای Google Translate Fronting و رله انجام می‌شود و کانال مستقیم در صفحهٔ «گفتگوها» باز می‌شود.</p>
         </div>
@@ -160,7 +163,7 @@ export function ConnectPanel({ identity, settings, notify, onSnapshot, onAdded }
           />
         </div>
         <button className="pas-btn pas-btn-primary" type="submit" disabled={busy || !cloud}>
-          {busy ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />} افزودن به پاسارگاد
+          {busy ? <LoaderCircle className="spin" size={16} /> : <Plus size={16} />} افزودن به ایران
         </button>
       </form>
 

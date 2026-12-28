@@ -41,6 +41,8 @@ export const PUBLIC_RELAY_BROKERS = ENV_BROKERS.length > 0
       'wss://broker.emqx.io:8084/mqtt',
       'wss://broker.hivemq.com:8884/mqtt',
       'wss://test.mosquitto.org:8081/mqtt',
+      'wss://broker-cn.emqx.io:8084/mqtt',
+      'wss://public.mqtthq.com:8084/mqtt',
     ];
 
 const encoder = new TextEncoder();
@@ -201,7 +203,7 @@ class SingleMqttConnection {
   private sendRaw(bytes: Uint8Array): boolean {
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       try {
-        this.socket.send(bytes);
+        this.socket.send(new Uint8Array(bytes));
         return true;
       } catch {
         return false;
@@ -430,13 +432,22 @@ export class PublicMqttRelay {
 
   setSubscriptions(topics: string[]) {
     const next = new Set(topics.filter(Boolean));
+    let changed = next.size !== this.baseSubscriptions.size;
+    if (!changed) {
+      for (const topic of next) {
+        if (!this.baseSubscriptions.has(topic)) {
+          changed = true;
+          break;
+        }
+      }
+    }
     this.baseSubscriptions = next;
     for (const topic of next) {
       for (const conn of this.connections) {
         conn.subscribe(topic);
       }
     }
-    this.emitStatus();
+    if (changed) this.emitStatus();
   }
 
   addSubscription(topic: string) {
@@ -472,11 +483,11 @@ export class PublicMqttRelay {
     return false;
   }
 
-  close() {
+  close(silent = false) {
     for (const conn of this.connections) {
       conn.close();
     }
-    this.emitStatus();
+    if (!silent) this.emitStatus();
   }
 
   retry() {

@@ -48,14 +48,14 @@ export interface IgConversation {
   messages?: { data?: IgConversationMessage[] };
 }
 
-export function proxyIgMediaUrl(rawUrl: string | undefined, baseUrl: string): string {
-  if (!rawUrl || !baseUrl) return '';
-  return `${baseUrl.replace(/\/+$/, '')}/api/v1/instagram/media?url=${encodeURIComponent(rawUrl)}`;
+export function proxyIgMediaUrl(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  return `/api/v1/instagram/media?url=${encodeURIComponent(rawUrl)}`;
 }
 
-async function igFetch<T>(baseUrl: string, path: string, token: string, init?: RequestInit): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+async function igFetch<T>(path: string, token: string, init?: RequestInit): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}${path}`, {
+    const res = await fetch(path, {
       ...init,
       headers: {
         ...(init?.headers || {}),
@@ -73,24 +73,24 @@ async function igFetch<T>(baseUrl: string, path: string, token: string, init?: R
   }
 }
 
-export async function igLoadProfile(baseUrl: string, token: string) {
-  return igFetch<{ profile: IgProfile }>(baseUrl, '/api/v1/instagram/profile', token);
+export async function igLoadProfile(token: string) {
+  return igFetch<{ profile: IgProfile }>('/api/v1/instagram/profile', token);
 }
 
-export async function igLoadFeed(baseUrl: string, token: string, limit = 20) {
-  return igFetch<{ items: IgMediaItem[] }>(baseUrl, `/api/v1/instagram/media-feed?limit=${limit}`, token);
+export async function igLoadFeed(token: string, limit = 20) {
+  return igFetch<{ items: IgMediaItem[] }>(`/api/v1/instagram/media-feed?limit=${limit}`, token);
 }
 
-export async function igLoadStories(baseUrl: string, token: string, userId: string) {
-  return igFetch<{ items: IgStoryItem[] }>(baseUrl, `/api/v1/instagram/stories?userId=${encodeURIComponent(userId)}`, token);
+export async function igLoadStories(token: string, userId: string) {
+  return igFetch<{ items: IgStoryItem[] }>(`/api/v1/instagram/stories?userId=${encodeURIComponent(userId)}`, token);
 }
 
-export async function igLoadConversations(baseUrl: string, token: string) {
-  return igFetch<{ conversations: IgConversation[] }>(baseUrl, '/api/v1/instagram/conversations', token);
+export async function igLoadConversations(token: string) {
+  return igFetch<{ conversations: IgConversation[] }>('/api/v1/instagram/conversations', token);
 }
 
-export async function igSendMessage(baseUrl: string, token: string, recipientId: string, text: string) {
-  return igFetch<{ ok: true }>(baseUrl, '/api/v1/instagram/messages/send', token, {
+export async function igSendMessage(token: string, recipientId: string, text: string) {
+  return igFetch<{ ok: true }>('/api/v1/instagram/messages/send', token, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ recipientId, text }),
@@ -108,10 +108,10 @@ function isInstagramCdnUrl(rawUrl: string): boolean {
   }
 }
 
-export function resolveBridgeMediaUrl(rawUrl: string | undefined, baseUrl: string, source: 'meta' | 'rss' | 'telegram' = 'meta'): string {
+export function resolveBridgeMediaUrl(rawUrl?: string, source: 'meta' | 'rss' | 'telegram' = 'meta'): string {
   if (!rawUrl) return '';
   if (rawUrl.startsWith('/api/')) return rawUrl;
-  if (source === 'meta' || isInstagramCdnUrl(rawUrl)) return proxyIgMediaUrl(rawUrl, baseUrl);
+  if (source === 'meta' || isInstagramCdnUrl(rawUrl)) return proxyIgMediaUrl(rawUrl);
   if (source === 'telegram') return `/api/v1/connect/media?url=${encodeURIComponent(rawUrl)}`;
   try {
     const u = new URL(rawUrl);
@@ -133,11 +133,10 @@ export function sanitizeExternalLink(rawUrl?: string): string {
 }
 
 export async function igLoadRssFeed(
-  feedUrl: string,
-  baseUrl: string
+  feedUrl: string
 ): Promise<{ ok: true; title: string; items: IgMediaItem[] } | { ok: false; error: string }> {
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/v1/instagram/rss-feed?url=${encodeURIComponent(feedUrl.trim())}`, {
+    const res = await fetch(`/api/v1/instagram/rss-feed?url=${encodeURIComponent(feedUrl.trim())}`, {
       cache: 'no-store',
     });
     const json = (await res.json().catch(() => ({}))) as {
@@ -161,8 +160,7 @@ export async function igLoadRssFeed(
 }
 
 export async function igLoadTelegramMirrorFeed(
-  rawUsername: string,
-  baseUrl: string
+  rawUsername: string
 ): Promise<{ ok: true; title: string; username: string; items: IgMediaItem[] } | { ok: false; error: string }> {
   const username = rawUsername
     .trim()
@@ -173,7 +171,7 @@ export async function igLoadTelegramMirrorFeed(
     return { ok: false, error: 'شناسه کانال عمومی تلگرام معتبر نیست (مثال: @my_channel).' };
   }
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/v1/connect/mirror?username=${encodeURIComponent(username)}`, {
+    const res = await fetch(`/api/v1/connect/mirror?username=${encodeURIComponent(username)}`, {
       cache: 'no-store',
     });
     const json = (await res.json().catch(() => ({}))) as {

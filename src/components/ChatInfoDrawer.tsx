@@ -24,6 +24,7 @@ import {
   encodeGroupInvite,
 } from '../core/crypto';
 import { toFaDigits } from '../core/encoding';
+import { isProtectedChat } from '../core/seed';
 import { buildCompactWebLink, makeShortCode } from '../core/shortLinks';
 import type {
   ChannelSettings,
@@ -51,6 +52,8 @@ interface ChatInfoDrawerProps {
   onUpdateChannelSettings: (chatId: string, patch: Partial<ChannelSettings>) => void;
   onToggleChannelAdmin: (chatId: string, contactId: string) => void;
   onDeleteChat: (chatId: string) => void;
+  onDeleteContact?: (contactId: string) => void;
+  onToggleSubscribeChannel?: (chatId: string, subscribe: boolean) => void;
   onShareInvite: (chatId: string) => void;
   onPublishShortLink: (code: string, payload: string) => void;
   contactInvites?: ChatInviteCard[];
@@ -74,6 +77,8 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
   onUpdateChannelSettings,
   onToggleChannelAdmin,
   onDeleteChat,
+  onDeleteContact,
+  onToggleSubscribeChannel,
   onShareInvite,
   onPublishShortLink,
   contactInvites,
@@ -147,11 +152,13 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
     return null;
   }, [chat]);
 
+  const inviteCode = inviteMeta?.code || '';
+  const invitePayload = inviteMeta?.payload || '';
   useEffect(() => {
-    if (open && inviteMeta) {
-      onPublishShortLink(inviteMeta.code, inviteMeta.payload);
+    if (open && inviteCode && invitePayload) {
+      onPublishShortLink(inviteCode, invitePayload);
     }
-  }, [open, inviteMeta, onPublishShortLink]);
+  }, [open, inviteCode, invitePayload, onPublishShortLink]);
 
   if (!open || !chat) return null;
 
@@ -397,6 +404,100 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
           </div>
         )}
 
+        {/* Direct chat: Delete contact & conversation */}
+        {chat.kind === 'direct' && contact && onDeleteContact && (
+          <div
+            className="p-3 rounded-2xl border text-[11px]"
+            style={{ borderColor: 'var(--tg-danger-soft)', backgroundColor: 'var(--tg-danger-soft)' }}
+          >
+            {!confirmDelete ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="w-full py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{ backgroundColor: 'var(--tg-danger)', color: '#fff' }}
+              >
+                <Trash2 size={13} />
+                حذف مخاطب و گفتگو
+              </button>
+            ) : (
+              <div className="space-y-2">
+                <div className="font-bold" style={{ color: 'var(--tg-danger)' }}>
+                  مخاطب «{contact.displayName}» از فهرست و چت‌ها حذف شود؟
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteContact(contact.id);
+                      onClose();
+                    }}
+                    className="flex-1 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
+                    style={{ backgroundColor: 'var(--tg-danger)' }}
+                  >
+                    تأیید حذف
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                    style={{ backgroundColor: 'var(--tg-bg)', color: 'var(--tg-text)' }}
+                  >
+                    انصراف
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Direct chat without a linked contact record (excluding protected tools like AI & bots) */}
+        {chat.kind === 'direct' && (!contact || !onDeleteContact) && !isProtectedChat(chat) && (
+          <div
+            className="p-3 rounded-2xl border text-[11px]"
+            style={{ borderColor: 'var(--tg-danger-soft)', backgroundColor: 'var(--tg-danger-soft)' }}
+          >
+            {!confirmDelete ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                className="w-full py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                style={{ backgroundColor: 'var(--tg-danger)', color: '#fff' }}
+              >
+                <Trash2 size={13} />
+                حذف گفتگو
+              </button>
+            ) : (
+              <div className="space-y-2">
+                <div className="font-bold" style={{ color: 'var(--tg-danger)' }}>
+                  این گفتگو از فهرست پیام‌ها حذف شود؟
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteChat(chat.id);
+                      onClose();
+                    }}
+                    className="flex-1 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
+                    style={{ backgroundColor: 'var(--tg-danger)' }}
+                  >
+                    تأیید حذف
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                    style={{ backgroundColor: 'var(--tg-bg)', color: 'var(--tg-text)' }}
+                  >
+                    انصراف
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Short Invite Link Card (Group & Channel) */}
         {inviteMeta && (
           <div
@@ -533,6 +634,50 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
                   )}
                 </div>
               ))}
+            </div>
+
+            <div
+              className="p-3 rounded-2xl border text-[11px]"
+              style={{ borderColor: 'var(--tg-danger-soft)', backgroundColor: 'var(--tg-danger-soft)' }}
+            >
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="w-full py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  style={{ backgroundColor: 'var(--tg-danger)', color: '#fff' }}
+                >
+                  {chat.isOwner ? <Trash2 size={13} /> : <LogOut size={13} />}
+                  {chat.isOwner ? 'حذف گروه' : 'خارج شدن از گروه'}
+                </button>
+              ) : (
+                <div className="space-y-2">
+                  <div className="font-bold" style={{ color: 'var(--tg-danger)' }}>
+                    {chat.isOwner ? 'این گروه برای همیشه حذف شود؟' : 'از گروه خارج و از فهرست چت حذف شود؟'}
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteChat(chat.id);
+                        onClose();
+                      }}
+                      className="flex-1 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
+                      style={{ backgroundColor: 'var(--tg-danger)' }}
+                    >
+                      تأیید
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                      style={{ backgroundColor: 'var(--tg-bg)', color: 'var(--tg-text)' }}
+                    >
+                      انصراف
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -761,51 +906,83 @@ export const ChatInfoDrawer: React.FC<ChatInfoDrawerProps> = ({
               </div>
             )}
 
-            {/* Delete / Leave */}
-            <div
-              className="p-3 rounded-2xl border text-[11px]"
-              style={{ borderColor: 'var(--tg-danger-soft)', backgroundColor: 'var(--tg-danger-soft)' }}
-            >
-              {!confirmDelete ? (
+            {/* Subscribe button for non-owner unsubscribed channels (and unsubscribe on protected official channels) */}
+            {!chat.isOwner && !chat.connectChannelId && onToggleSubscribeChannel && (
+              chat.isSubscribed === false ? (
                 <button
                   type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  className="w-full py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  style={{ backgroundColor: 'var(--tg-danger)', color: '#fff' }}
+                  onClick={() => onToggleSubscribeChannel(chat.id, true)}
+                  className="w-full py-2.5 rounded-2xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer border"
+                  style={{
+                    backgroundColor: 'var(--tg-accent)',
+                    borderColor: 'var(--tg-accent)',
+                    color: '#fff',
+                  }}
                 >
-                  {chat.isOwner ? <Trash2 size={13} /> : <LogOut size={13} />}
-                  {chat.isOwner ? 'حذف کانال' : 'ترک کانال'}
+                  مشترک شدن در کانال
                 </button>
-              ) : (
-                <div className="space-y-2">
-                  <div className="font-bold" style={{ color: 'var(--tg-danger)' }}>
-                    {chat.isOwner ? 'کانال حذف شود؟' : 'از این کانال خارج می‌شوید؟'}
+              ) : (chat.id === 'ch-pasargad-public' || chat.id === 'ch-pasargad-official') ? (
+                <button
+                  type="button"
+                  onClick={() => onToggleSubscribeChannel(chat.id, false)}
+                  className="w-full py-2.5 rounded-2xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer border"
+                  style={{
+                    backgroundColor: 'var(--tg-code-bg)',
+                    borderColor: 'var(--tg-border)',
+                    color: 'var(--tg-text-secondary)',
+                  }}
+                >
+                  لغو اشتراک
+                </button>
+              ) : null
+            )}
+
+            {/* Delete / Leave (protected official channels cannot be deleted) */}
+            {!isProtectedChat(chat) && (
+              <div
+                className="p-3 rounded-2xl border text-[11px]"
+                style={{ borderColor: 'var(--tg-danger-soft)', backgroundColor: 'var(--tg-danger-soft)' }}
+              >
+                {!confirmDelete ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(true)}
+                    className="w-full py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    style={{ backgroundColor: 'var(--tg-danger)', color: '#fff' }}
+                  >
+                    {chat.isOwner ? <Trash2 size={13} /> : <LogOut size={13} />}
+                    {chat.isOwner ? 'حذف کانال' : 'خارج شدن از کانال'}
+                  </button>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="font-bold" style={{ color: 'var(--tg-danger)' }}>
+                      {chat.isOwner ? 'کانال حذف شود؟' : 'از این کانال خارج شده و از صفحه چت حذف شود؟'}
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onDeleteChat(chat.id);
+                          onClose();
+                        }}
+                        className="flex-1 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
+                        style={{ backgroundColor: 'var(--tg-danger)' }}
+                      >
+                        تأیید
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(false)}
+                        className="px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                        style={{ backgroundColor: 'var(--tg-bg)', color: 'var(--tg-text)' }}
+                      >
+                        انصراف
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onDeleteChat(chat.id);
-                        onClose();
-                        onNotify(chat.isOwner ? 'کانال حذف شد.' : 'از کانال خارج شدید.');
-                      }}
-                      className="flex-1 py-2 rounded-xl text-xs font-bold text-white cursor-pointer"
-                      style={{ backgroundColor: 'var(--tg-danger)' }}
-                    >
-                      تأیید
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(false)}
-                      className="px-3 py-2 rounded-xl text-xs font-semibold cursor-pointer"
-                      style={{ backgroundColor: 'var(--tg-bg)', color: 'var(--tg-text)' }}
-                    >
-                      انصراف
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </div>

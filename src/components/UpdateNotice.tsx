@@ -17,7 +17,7 @@ export function UpdateNotice({ update, onClose }: { update: AppUpdateInfo; onClo
       <div className="w-full max-w-sm rounded-3xl border p-5 shadow-2xl" style={{ backgroundColor: 'var(--tg-bg)', borderColor: 'var(--tg-border)' }} dir="rtl">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <div className="mb-1 text-[11px] font-bold" style={{ color: 'var(--tg-accent)' }}>پیام بروزرسانی پاسارگاد</div>
+            <div className="mb-1 text-[11px] font-bold" style={{ color: 'var(--tg-accent)' }}>پیام بروزرسانی ایران</div>
             <h2 id="app-update-title" className="text-base font-extrabold" style={{ color: 'var(--tg-text)' }}>نسخهٔ جدید آماده است</h2>
           </div>
           <button type="button" onClick={onClose} aria-label="بعداً" className="rounded-full p-1.5" style={{ color: 'var(--tg-text-secondary)' }}><X size={17} /></button>

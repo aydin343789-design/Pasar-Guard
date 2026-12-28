@@ -2,7 +2,9 @@
  * Bridge to the Pasargad Android plugin (plugins/pasargad-native).
  * Everything degrades gracefully in a normal browser.
  */
-import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+interface PluginListenerHandle {
+  remove: () => Promise<void>;
+}
 
 export interface NativeRequestOptions {
   url: string;
@@ -23,21 +25,99 @@ export interface NativeResponse {
   data: string;
 }
 
-export type NativeEventName = 'backButton' | 'tick' | 'appState' | 'notificationTap' | 'downloadProgress';
-export interface NativeEventData { active?: boolean; chatId?: string; id?: string; percent?: number }
+export type NativeEventName =
+  | 'backButton'
+  | 'tick'
+  | 'appState'
+  | 'notificationTap'
+  | 'downloadProgress'
+  | 'meshPeer'
+  | 'meshPacket'
+  | 'wifiDirectGroup'
+  | 'transferProgress'
+  | 'meshError';
+
+export interface NativeEventData {
+  active?: boolean;
+  chatId?: string;
+  id?: string;
+  percent?: number;
+  medium?: 'ble-gatt' | 'wifi-direct';
+  /** Opaque rotating RAM-only peer handle (never a MAC address, device name, or IP). */
+  peerToken?: string;
+  /** Opaque sender peer handle for incoming mesh packets. */
+  fromToken?: string;
+  connected?: boolean;
+  dataB64?: string;
+  formed?: boolean;
+  isOwner?: boolean;
+  /** Opaque Wi-Fi Direct group owner handle (never a raw IP address). */
+  ownerToken?: string | null;
+  received?: number;
+  total?: number;
+  code?: string;
+  message?: string;
+}
+
+export interface NativeProtocolInfo {
+  protocolVersion: number;
+  headerBytes: number;
+  maxPacketBytes: number;
+  maxBlePacketBytes: number;
+  maxHopLimit: number;
+  ephemeralRotationMs: number;
+  replayWindowMs: number;
+  ephemeralId: string;
+  authenticatedAck: string;
+  storageEncryption: string;
+  macAndRssiExposure: boolean;
+}
+
 export interface NativeDownloadSource { url: string; method?: string; headers?: Record<string, string>; body?: string }
 export interface NativeSavedFile { path: string; uri?: string; mimeType?: string }
 
 interface PasargadNativeApi {
   authenticateOwnerAction(): Promise<{ authenticated: boolean }>;
-  getFcmToken(): Promise<{ token: string }>;
   getInfo(): Promise<{ versionCode: number; versionName: string; packageName: string; sdk: number }>;
+  getProtocolInfo(): Promise<NativeProtocolInfo>;
+  rotateEphemeralId(): Promise<{ ephemeralId: string }>;
   checkNotificationPermission(): Promise<{ granted: boolean }>;
   requestNotificationPermission(): Promise<{ granted: boolean }>;
-  showNotification(options: { title: string; body: string; chatId?: string }): Promise<{ shown: boolean }>;
+  showNotification(options: {
+    title: string;
+    body: string;
+    chatId?: string;
+    route?: string;
+    priority?: 'normal' | 'high';
+    eventId?: string;
+  }): Promise<{ shown: boolean }>;
   clearNotifications(options: { chatId: string }): Promise<void>;
+  getOfflineStatus(): Promise<{
+    pendingOutbox: number;
+    dtnBundles: number;
+    missedAlerts: number;
+    notificationsGranted: boolean;
+    ephemeralId: string;
+  }>;
+  flushOutbox(): Promise<void>;
   startKeepAlive(options?: { title?: string; body?: string }): Promise<{ running: boolean }>;
   stopKeepAlive(): Promise<{ running: boolean }>;
+  startMeshService(options?: { sessionSeed?: string }): Promise<{ running: boolean }>;
+  stopMeshService(): Promise<{ running: boolean }>;
+  sendBleEncrypted(options: {
+    peerToken: string;
+    msgId: number;
+    dataB64: string;
+    resumeFromSeq?: number;
+  }): Promise<{ ok: boolean; sentLive?: boolean; queued?: boolean }>;
+  sendWifiDirectFile(options: {
+    peerToken: string;
+    transferId: string;
+    dataB64: string;
+    resumeOffset?: number;
+  }): Promise<{ ok: boolean; sentLive?: boolean; queued?: boolean }>;
+  sealPrivateKey(options: { plaintextBase64: string }): Promise<{ sealedBase64: string }>;
+  unsealPrivateKey(options: { sealedBase64: string }): Promise<{ plaintextBase64: string }>;
   requestBatteryExemption(): Promise<{ ignoring: boolean }>;
   moveToBackground(): Promise<void>;
   request(options: NativeRequestOptions): Promise<NativeResponse>;
@@ -47,12 +127,51 @@ interface PasargadNativeApi {
   addListener(eventName: NativeEventName, listener: (data: NativeEventData) => void): Promise<PluginListenerHandle>;
 }
 
-const plugin = registerPlugin<PasargadNativeApi>('PasargadNative');
+type CapacitorGlobal = {
+  isNativePlatform?: () => boolean;
+  Plugins?: {
+    IranMesh?: PasargadNativeApi;
+    PasargadNative?: PasargadNativeApi;
+  };
+};
 
-export const isNativeApp = () => typeof window !== 'undefined' && Capacitor.isNativePlatform();
+function getCapacitor(): CapacitorGlobal | null {
+  if (typeof window === 'undefined') return null;
+  const cap = (window as unknown as { Capacitor?: CapacitorGlobal }).Capacitor;
+  return cap || null;
+}
+
+export const isNativeApp = (): boolean => {
+  const cap = getCapacitor();
+  if (!cap) return false;
+  if (typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) return true;
+  return Boolean(cap.Plugins?.IranMesh || cap.Plugins?.PasargadNative);
+};
 
 export function nativeBridge(): PasargadNativeApi | null {
-  return isNativeApp() && Capacitor.isPluginAvailable('PasargadNative') ? plugin : null;
+  const cap = getCapacitor();
+  if (!cap?.Plugins) return null;
+  return cap.Plugins.IranMesh || cap.Plugins.PasargadNative || null;
+}
+
+/** Honest capability summary for UI diagnostics (never fabricates native hardware). */
+export function getMeshPlatformCapabilities() {
+  const hasWebBle = typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+  const hasWebRtc = typeof RTCPeerConnection !== 'undefined';
+  const hasBroadcast = typeof BroadcastChannel !== 'undefined';
+  const hasIdb = typeof indexedDB !== 'undefined';
+  const hasBatteryApi = typeof navigator !== 'undefined' && 'getBattery' in navigator;
+  return {
+    runtime: isNativeApp() ? 'android-native' : 'web-browser',
+    nativeBle: isNativeApp(),
+    nativeWifiDirect: isNativeApp(),
+    nativeKeystore: isNativeApp(),
+    webBluetooth: hasWebBle,
+    webrtcLan: hasWebRtc,
+    broadcastBus: hasBroadcast,
+    persistentIndexedDb: hasIdb,
+    batteryApi: hasBatteryApi,
+  };
 }
 
 export function onNative(eventName: NativeEventName, listener: (data: NativeEventData) => void): () => void {
@@ -116,7 +235,7 @@ let downloadsPatched = false;
 
 /** Android WebView ignores <a download>; save blob:/data: downloads into Downloads/Pasargad instead. */
 export function enableNativeDownloads() {
-  const bridge = nativeFilesBridge();
+  const bridge = nativeBridge();
   if (!bridge || downloadsPatched) return;
   downloadsPatched = true;
   const save = (href: string, name: string) => {
@@ -138,15 +257,4 @@ export function enableNativeDownloads() {
       save(link.href, link.download);
     }
   }, true);
-}
-
-
-export interface PasargadFilesApi {
-  saveFile(options: { fileName: string; mimeType: string; base64: string; open?: boolean }): Promise<NativeSavedFile>;
-  downloadFile(options: { id: string; requests: NativeDownloadSource[]; fileName: string; mimeType?: string }): Promise<NativeSavedFile>;
-  openFile(options: { uri: string; mimeType?: string }): Promise<void>;
-}
-const filesPlugin = registerPlugin<PasargadFilesApi>('PasargadFiles');
-export function nativeFilesBridge(): PasargadFilesApi | null {
-  return isNativeApp() && Capacitor.isPluginAvailable('PasargadFiles') ? filesPlugin : null;
 }

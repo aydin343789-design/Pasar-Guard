@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, FlaskConical, Play, ShieldAlert, X, XCircle } from 'lucide-react';
 import { toFaDigits } from '../core/encoding';
 import { runAllSecurityTests } from '../core/tests';
@@ -17,20 +17,38 @@ export const SecurityTestsModal: React.FC<SecurityTestsModalProps> = ({
 }) => {
   const [results, setResults] = useState<SecurityTestResult[]>([]);
   const [running, setRunning] = useState(false);
+  const autoRanRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
 
   const execute = () => {
+    if (timerRef.current) window.clearTimeout(timerRef.current);
     setRunning(true);
-    setTimeout(() => {
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
       setResults(runAllSecurityTests());
       setRunning(false);
     }, 90);
   };
 
   useEffect(() => {
-    if (open && results.length === 0) {
+    if (!open) {
+      if (timerRef.current) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      return;
+    }
+    if (!autoRanRef.current) {
+      autoRanRef.current = true;
       execute();
     }
-  }, [open, results.length]);
+    return () => {
+      if (timerRef.current) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [open]);
 
   if (!open) return null;
 

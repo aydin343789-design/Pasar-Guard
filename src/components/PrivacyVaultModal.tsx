@@ -151,8 +151,13 @@ export const PrivacyVaultModal: React.FC<PrivacyVaultModalProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
-                  با فعال کردن رمز عبور، کلید خام از حافظه دستگاه حذف می‌شود و انبار پیام‌ها فقط با کلید مشتق از رمز شما (۶۰٬۰۰۰ دور PBKDF2) باز می‌شود.
+                  با فعال کردن رمز عبور، کلید خام از حافظه دستگاه حذف می‌شود و انبار پیام‌ها فقط با کلید مشتق از رمز شما (۲۱۰٬۰۰۰ دور PBKDF2-SHA256) باز می‌شود.
                 </p>
+                {!passcodeEnabled && (
+                  <p className="text-[11px] leading-relaxed font-medium px-3 py-2 rounded-xl" style={{ backgroundColor: 'rgba(245, 158, 11, 0.12)', color: '#b45309' }}>
+                    هشدار صادقانه حریم خصوصی: در مرورگر بدون رمز عبور، کلید رمزنگاری کنار دادهٔ رمزشده روی همین دستگاه نگهداری می‌شود. برای امنیت واقعی محلی، همین‌جا رمز عبور تنظیم کنید.
+                  </p>
+                )}
 
                 {passcodeEnabled ? (
                   <button

@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { Check, Copy, Share2, ShieldCheck, User, X } from 'lucide-react';
 import { encodeContactCard, identityToCard } from '../core/crypto';
 import { buildCompactWebLink, buildShortWebLink, makeShortCode } from '../core/shortLinks';
+import { checkUsernameAvailability, claimUsernameRemote, normalizeUsername, validateUsernameFormat } from '../core/usernameRegistry';
 import type { LocalIdentity } from '../core/types';
 import { AvatarPicker } from './AvatarPicker';
 
@@ -10,7 +11,7 @@ interface IdentityModalProps {
   open: boolean;
   identity: LocalIdentity;
   onClose: () => void;
-  onUpdateIdentity: (patch: { displayName?: string; avatarUrl?: string }) => void;
+  onUpdateIdentity: (patch: { displayName?: string; avatarUrl?: string; username?: string }) => void;
   onPublishShortLink: (code: string, payload: string) => void;
   onNotify: (msg: string) => void;
 }
@@ -25,6 +26,8 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
 }) => {
   const [qrUrl, setQrUrl] = useState<string>('');
   const [editingName, setEditingName] = useState(identity.displayName);
+  const [usernameInput, setUsernameInput] = useState(identity.username || '');
+  const [usernameStatus, setUsernameStatus] = useState<{ kind: 'idle' | 'checking' | 'available' | 'taken' | 'error' | 'saved'; text?: string }>({ kind: 'idle' });
   const [copied, setCopied] = useState<'link' | 'code' | null>(null);
 
   // Self-contained compact binary card (~58 chars for derived keys)
@@ -52,7 +55,9 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
 
   useEffect(() => {
     setEditingName(identity.displayName);
-  }, [identity.displayName, open]);
+    setUsernameInput(identity.username || '');
+    setUsernameStatus({ kind: 'idle' });
+  }, [identity.displayName, identity.username, open]);
 
   // Also register the 8-char alias in the background for anyone typing it manually
   useEffect(() => {
@@ -92,8 +97,8 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
     if (navigator.share && /^https?:\/\//i.test(inviteWebLink)) {
       try {
         await navigator.share({
-          title: `افزودن ${identity.displayName} در پاسارگاد`,
-          text: 'با این لینک در پاسارگاد به من پیام بدهید.',
+          title: `افزودن ${identity.displayName} در ایران`,
+          text: 'با این لینک در ایران به من پیام بدهید.',
           url: inviteWebLink,
         });
         return;
@@ -110,6 +115,43 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
       onUpdateIdentity({ displayName: clean });
       onNotify('نام نمایشی به‌روزرسانی شد.');
     }
+  };
+
+  const handleCheckUsername = async () => {
+    const check = validateUsernameFormat(usernameInput);
+    if (!check.ok) {
+      setUsernameStatus({ kind: 'error', text: check.error });
+      return;
+    }
+    setUsernameStatus({ kind: 'checking', text: 'در حال بررسی یکتایی…' });
+    const res = await checkUsernameAvailability(check.username, identity.ed25519Public);
+    if (!res.ok) {
+      setUsernameStatus({ kind: 'error', text: res.error });
+    } else if (res.ownedByMe) {
+      setUsernameStatus({ kind: 'saved', text: 'این شناسه متعلق به شماست.' });
+    } else if (res.available) {
+      setUsernameStatus({ kind: 'available', text: `@${res.username} آزاد است و می‌توانید ثبت کنید.` });
+    } else {
+      setUsernameStatus({ kind: 'taken', text: 'این شناسه قبلاً توسط شخص دیگری ثبت شده است.' });
+    }
+  };
+
+  const handleClaimUsername = async () => {
+    const clean = normalizeUsername(usernameInput);
+    const fmt = validateUsernameFormat(clean);
+    if (!fmt.ok) {
+      setUsernameStatus({ kind: 'error', text: fmt.error });
+      return;
+    }
+    setUsernameStatus({ kind: 'checking', text: 'در حال ثبت امضاشده…' });
+    const res = await claimUsernameRemote(identity, fmt.username);
+    if (!res.ok) {
+      setUsernameStatus({ kind: res.taken ? 'taken' : 'error', text: res.error });
+      return;
+    }
+    onUpdateIdentity({ username: res.username });
+    setUsernameStatus({ kind: 'saved', text: `شناسه یکتای @${res.username} به نام شما ثبت شد.` });
+    onNotify(`شناسه یکتای @${res.username} ثبت شد.`);
   };
 
   return (
@@ -164,7 +206,7 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
                 style={{ color: 'var(--tg-text)' }}
               />
               <div className="text-xs font-mono-ltr mt-0.5" style={{ color: 'var(--tg-accent)' }}>
-                {identity.handle}
+                {identity.username ? `@${identity.username}` : identity.handle}
               </div>
               <div
                 className="text-[11px] inline-flex items-center gap-1 mt-1"
@@ -174,6 +216,75 @@ export const IdentityModal: React.FC<IdentityModalProps> = ({
                 حساب امن و بدون شماره تلفن
               </div>
             </div>
+          </div>
+
+          {/* Globally Unique Username (like Instagram) */}
+          <div
+            className="rounded-2xl p-3.5 border space-y-2"
+            style={{ backgroundColor: 'var(--tg-code-bg)', borderColor: 'var(--tg-border)' }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold">شناسه کاربری یکتا (اختیاری)</span>
+              {identity.username && (
+                <span className="text-[10px] font-mono-ltr font-bold" style={{ color: 'var(--tg-green)' }}>
+                  @{identity.username}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="text"
+                dir="ltr"
+                value={usernameInput}
+                onChange={(e) => {
+                  setUsernameInput(e.target.value.toLowerCase().replace(/^@+/, ''));
+                  if (usernameStatus.kind !== 'idle') setUsernameStatus({ kind: 'idle' });
+                }}
+                placeholder="example.name"
+                maxLength={24}
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl border text-xs font-mono-ltr outline-none"
+                style={{ backgroundColor: 'var(--tg-bg)', borderColor: 'var(--tg-border)', color: 'var(--tg-text)' }}
+              />
+              <button
+                type="button"
+                onClick={() => { void handleCheckUsername(); }}
+                disabled={usernameStatus.kind === 'checking'}
+                className="px-2.5 py-2 rounded-xl border text-[11px] font-bold cursor-pointer shrink-0 disabled:opacity-50"
+                style={{ borderColor: 'var(--tg-border)', backgroundColor: 'var(--tg-bg)', color: 'var(--tg-text)' }}
+              >
+                بررسی
+              </button>
+              <button
+                type="button"
+                onClick={() => { void handleClaimUsername(); }}
+                disabled={usernameStatus.kind === 'checking'}
+                className="px-3 py-2 rounded-xl text-[11px] font-bold text-white cursor-pointer shrink-0 disabled:opacity-50"
+                style={{ backgroundColor: 'var(--tg-accent)' }}
+              >
+                ثبت
+              </button>
+            </div>
+            {usernameStatus.text ? (
+              <div
+                className="text-[10.5px] font-semibold"
+                style={{
+                  color: usernameStatus.kind === 'available' || usernameStatus.kind === 'saved'
+                    ? 'var(--tg-green)'
+                    : usernameStatus.kind === 'taken' || usernameStatus.kind === 'error'
+                      ? 'var(--tg-danger)'
+                      : 'var(--tg-text-secondary)',
+                }}
+              >
+                {usernameStatus.text}
+              </div>
+            ) : (
+              <p className="text-[10px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
+                هر شناسه فقط برای یک نفر ثبت می‌شود (حروف انگلیسی کوچک، عدد، نقطه و زیرخط). بدون نیاز به شماره تلفن.
+              </p>
+            )}
           </div>
 
           {/* QR Code */}
