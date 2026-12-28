@@ -320,7 +320,7 @@ export const ContactsModal: React.FC<ContactsModalProps> = ({
               <EmptyState icon={<Megaphone size={26} />} title="کانالی نیست" hint="کانال بسازید و لینک اشتراک را برای مخاطبان بفرستید." />
             ) : (
               filteredChannels.map((chat) => (
-                <ChatRow key={chat.id} chat={chat} onOpen={() => onOpenChat(chat.id)} />
+                <ChatRow key={chat.id} chat={chat} onOpen={() => onOpenChat(chat.id)} onDelete={onDeleteChat ? () => setConfirmDeleteChatId(chat.id) : undefined} confirming={confirmDeleteChatId === chat.id} onConfirmDelete={() => { onDeleteChat?.(chat.id); setConfirmDeleteChatId(null); }} onCancelDelete={() => setConfirmDeleteChatId(null)} />
               ))
             )}
           </>
