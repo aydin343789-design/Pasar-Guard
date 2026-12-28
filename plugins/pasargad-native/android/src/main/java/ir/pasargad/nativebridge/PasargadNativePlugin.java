@@ -124,8 +124,8 @@ public class PasargadNativePlugin extends Plugin {
                 @Override public void onConnectionInitiated(@NonNull String endpointId, ConnectionInfo info) {
                     nativeMeshClient.acceptConnection(endpointId, nativeMeshPayloadCallback);
                 }
-                @Override public void onConnectionResult(@NonNull String endpointId, com.google.android.gms.common.api.Status status) {
-                    if (status.getStatusCode() == ConnectionsStatusCodes.STATUS_OK) {
+                @Override public void onConnectionResult(@NonNull String endpointId, ConnectionResolution resolution) {
+                    if (resolution.getStatus().getStatusCode() == ConnectionsStatusCodes.STATUS_OK) {
                         nativeMeshConnecting.remove(endpointId);
                         nativeMeshEndpoints.add(endpointId);
                         JSObject event = new JSObject();
