@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BadgeCheck, Bookmark, Camera, Film, Heart, Home, MessageCircle, Network, Play, Plus, PlusSquare,
+  BadgeCheck, Bookmark, Camera, Film, Heart, Home, Link2, MessageCircle, Network, Play, Plus, PlusSquare,
   Search, Send, ShieldBan, ShieldCheck, UserRound,
 } from 'lucide-react';
 import {
@@ -22,6 +22,7 @@ import {
   type CyrusCommentEntry, type CyrusSocial, type CyrusViewPost, type NetRef, type PlaybackActions,
 } from './CyrusPlayback';
 import { InstagramDirectSheet } from './InstagramDirectSheet';
+import { InstagramBridgeSheet } from './InstagramBridgeSheet';
 import '../cyrus.css';
 import { useBackLayer } from '../core/backStack';
 
@@ -73,6 +74,7 @@ export function CyrusHome({
   onRecord,
   onMesh,
   notify,
+  cloudUrl,
   chats = [],
   contacts = [],
   messages = {},
@@ -101,6 +103,7 @@ export function CyrusHome({
   onRecord: (item: MeshItem) => Promise<void>;
   onMesh: () => void;
   notify: (message: string) => void;
+  cloudUrl: string;
   chats?: Chat[];
   contacts?: Contact[];
   messages?: Record<string, ChatMessage[]>;
@@ -118,6 +121,7 @@ export function CyrusHome({
   const [viewer, setViewer] = useState<{ list: CyrusViewPost[]; index: number } | null>(null);
   const [commentsFor, setCommentsFor] = useState<CyrusViewPost | null>(null);
   const [dmOpen, setDmOpen] = useState(false);
+  const [igBridgeOpen, setIgBridgeOpen] = useState(false);
   const [sharePost, setSharePost] = useState<CyrusViewPost | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [seenStories, setSeenStories] = useState<Set<string>>(loadSeenStories);
@@ -131,6 +135,7 @@ export function CyrusHome({
   useBackLayer(Boolean(viewer), () => setViewer(null));
   useBackLayer(Boolean(commentsFor), () => setCommentsFor(null));
   useBackLayer(dmOpen, () => setDmOpen(false));
+  useBackLayer(igBridgeOpen, () => setIgBridgeOpen(false));
   useBackLayer(Boolean(sharePost), () => setSharePost(null));
   useBackLayer(createMenu, () => setCreateMenu(false));
   useBackLayer(Boolean(author), () => setAuthor(null));
@@ -572,6 +577,10 @@ export function CyrusHome({
             </button>
           </nav>
 
+          <button type="button" className="ig-rail-status" onClick={() => setIgBridgeOpen(true)}>
+            <Link2 size={17} />
+            <span>پل اینستاگرام</span>
+          </button>
           <button type="button" className={`ig-rail-status ${relayLive ? 'is-live' : ''}`} onClick={onMesh}>
             <Network size={17} />
             <span>{connected ? `${toFaDigits(connected)} همتا محلی` : relayLive ? 'رلهٔ زنده' : 'اتصال محلی'}</span>
@@ -585,6 +594,9 @@ export function CyrusHome({
             <span>ایران‌ستاگرام</span>
           </button>
           <div className="ig-mobile-top-actions">
+            <button type="button" className="ig-icon-btn" aria-label="پل واقعی اینستاگرام" title="پل واقعی اینستاگرام" onClick={() => setIgBridgeOpen(true)}>
+              <Link2 size={21} />
+            </button>
             <button type="button" className="ig-icon-btn" aria-label="ایجاد ریلز یا استوری" onClick={() => setCreateMenu((v) => !v)}>
               <PlusSquare size={23} />
             </button>
@@ -1072,6 +1084,8 @@ export function CyrusHome({
           notify={notify}
         />
       )}
+
+      {igBridgeOpen && <InstagramBridgeSheet baseUrl={cloudUrl} onClose={() => setIgBridgeOpen(false)} notify={notify} />}
     </main>
   );
 }
