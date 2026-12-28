@@ -3451,9 +3451,9 @@ export function App() {
       <header className={`pas-topbar ${mobileShowChat && section === 'chats' ? 'hidden md:flex' : 'flex'}`}>
         <button type="button" className="pas-brand-button" onClick={() => navigate('chats')}>
           <BrandLogo src={state.settings.artwork?.logo} size={41} />
-          <span><strong>ایران</strong><small dir="ltr">IRAN</small></span>
+          <span><strong>پاسارگاد</strong><small dir="ltr">PASARGAD</small></span>
         </button>
-        <nav className="pas-desktop-nav" aria-label="بخش‌های ایران">
+        <nav className="pas-desktop-nav" aria-label="بخش‌های پاسارگاد">
           <button type="button" className={section === 'chats' ? 'is-active' : ''} onClick={() => navigate('chats')}><MessageCircle size={17} /> گفتگوها</button>
               <button type="button" className={section === 'cyrus' ? 'is-active' : ''} onClick={() => navigate('cyrus')}><Film size={17} /> ایران‌ستاگرام</button>
               <button type="button" className={section === 'connect' ? 'is-active' : ''} onClick={() => navigate('connect')}><Radio size={17} /> Connect</button>
