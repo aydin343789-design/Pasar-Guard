@@ -3136,6 +3136,11 @@ export function App() {
           onClearHistory={(cid) =>
             setState((prev) => (prev ? { ...prev, messages: { ...prev.messages, [cid]: [] } } : prev))
           }
+          onRemoveChat={(cid) => {
+            const target = stateRef.current?.chats.find((item) => item.id === cid);
+            if (target?.contactId) handleDeleteContact(target.contactId);
+            else handleRemoveChatFromList(cid);
+          }}
           onPreviewImage={(media, caption) => setLightbox({ media, caption })}
           onJoinInvite={(raw) => {
             void joinByPayload(raw);
