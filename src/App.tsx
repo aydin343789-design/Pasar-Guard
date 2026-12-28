@@ -129,6 +129,7 @@ import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
 import { ConnectPanel } from './components/ConnectPanel';
 import { TelegramRoutesPanel } from './components/TelegramRoutesPanel';
 import { HelpContactModal } from './components/HelpContactModal';
+import { OwnerRecoveryDialog } from './components/OwnerRecoveryDialog';
 import { avatarToDataUrl, connectAddChannel, connectListSnapshot, connectRefreshChannel, detectConnectWorkerVersion, resolveChannelAvatars, type ConnectChannel, type ConnectPostsByChannel } from './core/connect';
 import {
   channelsFromState,
@@ -426,6 +427,7 @@ export function App() {
   const [createMode, setCreateMode] = useState<'group' | 'channel' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpContact, setHelpContact] = useState<'help' | 'contact' | null>(null);
+  const [ownerRecoveryOpen, setOwnerRecoveryOpen] = useState(false);
   const [contactsOpen, setContactsOpen] = useState(false);
   const [shareInviteChatId, setShareInviteChatId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ media: MediaAttachment; caption: string } | null>(null);
@@ -4145,7 +4147,19 @@ export function App() {
         }}
       />
 
-      <HelpContactModal mode={helpContact} onClose={() => setHelpContact(null)} />
+      <HelpContactModal
+        mode={helpContact}
+        onClose={() => setHelpContact(null)}
+        onOwnerRecovery={() => setOwnerRecoveryOpen(true)}
+      />
+
+      <OwnerRecoveryDialog
+        open={ownerRecoveryOpen}
+        identity={identity}
+        cloudUrl={resolveCloud(state.settings).url}
+        onClose={() => setOwnerRecoveryOpen(false)}
+        onRestore={(recovered) => setState((prev) => (prev ? { ...prev, identity: recovered } : prev))}
+      />
 
       <SettingsModal
         open={settingsOpen}
