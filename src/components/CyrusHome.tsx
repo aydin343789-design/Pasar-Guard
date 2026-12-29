@@ -230,7 +230,10 @@ export function CyrusHome({
     return map;
   }, [stories]);
 
-  const latestStories = [...storiesByPage.entries()].map(([key, list]) => ({ key, list }));
+  const myStories = storiesByPage.get(myKey) || [];
+  const latestStories = [...storiesByPage.entries()]
+    .filter(([key]) => key !== myKey)
+    .map(([key, list]) => ({ key, list }));
   const activeAuthor = author || myKey;
   const profile = profiles.get(activeAuthor)?.profile;
   const pageReels = realReels.filter((post) => post.author === activeAuthor);
@@ -564,10 +567,10 @@ export function CyrusHome({
     <main className={`cyrus-page ig-app ${tab === 'reels' ? 'has-reels' : ''}`} ref={sectionRef} aria-labelledby="cyrus-title">
       <div className="ig-shell" inert={anyModalOpen}>
         {/* Desktop left/start Instagram navigation rail */}
-        <aside className="ig-rail" aria-label="منوی ایران‌ستاگرام">
+        <aside className="ig-rail" aria-label="منوی ایرانیستاگرام">
           <button type="button" className="ig-rail-brand" onClick={() => browse('home')}>
             <Camera size={22} strokeWidth={2.2} />
-            <span id="cyrus-title">ایران‌ستاگرام</span>
+          <span id="cyrus-title">ایرانیستاگرام</span>
           </button>
 
           <nav className="ig-rail-nav">
@@ -615,7 +618,7 @@ export function CyrusHome({
         <header className="ig-mobile-top">
           <button type="button" className="ig-mobile-logo" onClick={() => browse('home')}>
             <Camera size={20} strokeWidth={2.2} />
-            <span>ایران‌ستاگرام</span>
+            <span>ایرانیستاگرام</span>
           </button>
           <div className="ig-mobile-top-actions">
             <button type="button" className="ig-icon-btn" aria-label="پل واقعی اینستاگرام" title="پل واقعی اینستاگرام" onClick={() => setIgBridgeOpen(true)}>
@@ -648,9 +651,9 @@ export function CyrusHome({
                 {/* Authentic Instagram Stories Tray */}
                 <section className="ig-stories-tray" aria-label="استوری‌ها">
                   <div className="story-line no-scrollbar">
-                    <button type="button" className="story-control is-own" onClick={() => start('story')}>
+                    <button type="button" className={`story-control is-own ${myStories.length ? 'has-story' : ''}`} onClick={() => myStories.length ? openViewer(myStories, 0) : start('story')}>
                       <span className="story-ring ig-story-ring is-own">
-                        {myProfile.avatar ? <img src={myProfile.avatar} alt="" /> : <UserRound size={26} strokeWidth={1.6} />}
+                        {myStories[0]?.cover ? <img src={myStories[0].cover} alt="" /> : myProfile.avatar ? <img src={myProfile.avatar} alt="" /> : <UserRound size={26} strokeWidth={1.6} />}
                         <b><Plus size={13} strokeWidth={2.8} /></b>
                       </span>
                       <strong>استوری شما</strong>
@@ -702,7 +705,7 @@ export function CyrusHome({
                 </div>
 
                 {/* Instagram Feed Posts */}
-                <section className="ig-feed-stream" aria-label="فید ایران‌ستاگرام">
+                <section className="ig-feed-stream" aria-label="فید ایرانیستاگرام">
                   {feedPosts.length ? feedPosts.map((post, index) => (
                     <InstagramFeedCard
                       key={viewKey(post)}
@@ -733,7 +736,7 @@ export function CyrusHome({
                     <Avatar name={myProfile.name} color={pickAvatarColor(myKey)} src={myProfile.avatar} size="md" />
                     <div>
                       <strong>{myProfile.name} {owner && <BadgeCheck size={14} className="ig-verified-badge" />}</strong>
-                      <small dir={library.profile ? 'ltr' : 'rtl'}>{library.profile ? `@${myProfile.username}` : 'ساخت پیج ایران‌ستاگرام'}</small>
+                      <small dir={library.profile ? 'ltr' : 'rtl'}>{library.profile ? `@${myProfile.username}` : 'ساخت پیج ایرانیستاگرام'}</small>
                     </div>
                   </button>
                   <button type="button" className="ig-text-link" onClick={() => library.profile ? browse('profile') : setEditor('profile')}>
@@ -792,7 +795,7 @@ export function CyrusHome({
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="جستجوی ریلز، کپشن یا پیج…"
                   dir="auto"
-                  aria-label="جستجو در ایران‌ستاگرام"
+                  aria-label="جستجو در ایرانیستاگرام"
                 />
               </div>
 
@@ -984,14 +987,14 @@ export function CyrusHome({
             <section className="cyrus-empty">
               <UserRound size={32} strokeWidth={1.5} />
               <h2>پیج خودت را بساز</h2>
-              <p>عکس، نام و معرفی کوتاه پیج ایران‌ستاگرام خود را تنظیم کنید.</p>
+              <p>عکس، نام و معرفی کوتاه پیج ایرانیستاگرام خود را تنظیم کنید.</p>
               <button type="button" className="ig-primary-btn" onClick={() => { setResume(null); setEditor('profile'); }}>ساخت پیج</button>
             </section>
           ))}
         </div>
 
         {/* Mobile bottom Instagram icon bar */}
-        <nav className="ig-mobile-bottom" aria-label="ناوبری پایین ایران‌ستاگرام">
+        <nav className="ig-mobile-bottom" aria-label="ناوبری پایین ایرانیستاگرام">
           <button type="button" className={tab === 'home' ? 'is-active' : ''} aria-label="خانه" onClick={() => browse('home')}>
             <Home size={24} strokeWidth={tab === 'home' ? 2.5 : 1.9} />
           </button>

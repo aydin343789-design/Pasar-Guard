@@ -1288,7 +1288,7 @@ export function App() {
         notify(`کامنت جدید از ${name} روی ریلز شما`);
         if (document.hidden && cur.settings.systemNotifications !== false) {
           // The event was claimed above before the in-app toast. Do not claim it again.
-          void showSystemNotification('کامنت جدید در ایران‌ستاگرام', `${name}: ${comment.text.slice(0, 80)}`, { tag: eventId });
+          void showSystemNotification('کامنت جدید در ایرانیستاگرام', `${name}: ${comment.text.slice(0, 80)}`, { tag: eventId });
         }
       },
       loadAsset: async (id) => meshRef.current?.storage.get(id),
@@ -3046,7 +3046,7 @@ export function App() {
         </button>
         <nav className="pas-desktop-nav" aria-label="بخش‌های پاسارگاد">
           <button type="button" className={section === 'chats' ? 'is-active' : ''} onClick={() => navigate('chats')}><MessageCircle size={17} /> گفتگوها</button>
-              <button type="button" className={section === 'cyrus' ? 'is-active' : ''} onClick={() => navigate('cyrus')}><Film size={17} /> ایران‌ستاگرام</button>
+              <button type="button" className={section === 'cyrus' ? 'is-active' : ''} onClick={() => navigate('cyrus')}><Film size={17} /> ایرانیستاگرام</button>
               <button type="button" className={section === 'connect' ? 'is-active' : ''} onClick={() => navigate('connect')}><Radio size={17} /> Connect</button>
               <button type="button" className={section === 'routes' ? 'is-active' : ''} onClick={() => navigate('routes')}><Globe2 size={17} /> مسیرهای تلگرام</button>
         </nav>
@@ -3163,7 +3163,7 @@ export function App() {
             },
             {
               id: 'cyrus',
-              label: 'ایران‌ستاگرام',
+              label: 'ایرانیستاگرام',
               active: section === 'cyrus' && !contactsOpen && !settingsOpen,
               icon: <Film size={21} strokeWidth={1.9} />,
               onClick: () => navigate('cyrus'),

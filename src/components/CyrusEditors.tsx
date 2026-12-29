@@ -56,8 +56,8 @@ export function CyrusProfileEditor({ initial, name, onSave, onClose }: {
 
   return (
     <div className="pas-overlay" onClick={() => !busy && onClose()}>
-      <section className="pas-dialog cyrus-dialog anim-modal" role="dialog" aria-modal="true" aria-label="پیج ایران‌ستاگرام" onClick={(e) => e.stopPropagation()}>
-        <header className="pas-dialog-head"><div className="pas-icon-title"><UserRound size={20} /><div><h2>{initial ? 'ویرایش پیج' : 'پیج تازه'}</h2><p>پروفایل مستقل شما در ایران‌ستاگرام</p></div></div><button type="button" className="pas-icon" disabled={busy} onClick={onClose} aria-label="بستن"><X size={19} /></button></header>
+      <section className="pas-dialog cyrus-dialog anim-modal" role="dialog" aria-modal="true" aria-label="پیج ایرانیستاگرام" onClick={(e) => e.stopPropagation()}>
+        <header className="pas-dialog-head"><div className="pas-icon-title"><UserRound size={20} /><div><h2>{initial ? 'ویرایش پیج' : 'پیج تازه'}</h2><p>پروفایل مستقل شما در ایرانیستاگرام</p></div></div><button type="button" className="pas-icon" disabled={busy} onClick={onClose} aria-label="بستن"><X size={19} /></button></header>
         <form className="pas-dialog-body cyrus-form" onSubmit={submit}>
           <div className="cyrus-photo-editor">
             <input type="file" ref={picker} accept={CYRUS_IMAGE_ACCEPT} hidden aria-label="بارگذاری عکس پروفایل پیج" onChange={(e) => {
@@ -176,8 +176,8 @@ export function CyrusPostEditor({ initial, onPublish, onClose }: {
 
   return (
     <div className="pas-overlay" onClick={close}>
-      <section className="pas-dialog cyrus-dialog anim-modal" role="dialog" aria-modal="true" aria-label="انتشار در ایران‌ستاگرام" onClick={(e) => e.stopPropagation()}>
-        <header className="pas-dialog-head"><div className="pas-icon-title"><Clapperboard size={22} /><div><h2>انتشار جدید</h2><p>در پیج ایران‌ستاگرام</p></div></div><button type="button" className="pas-icon" disabled={stage === 'posting'} onClick={close} aria-label="بستن انتشار"><X size={19} /></button></header>
+      <section className="pas-dialog cyrus-dialog anim-modal" role="dialog" aria-modal="true" aria-label="انتشار در ایرانیستاگرام" onClick={(e) => e.stopPropagation()}>
+        <header className="pas-dialog-head"><div className="pas-icon-title"><Clapperboard size={22} /><div><h2>انتشار جدید</h2><p>در پیج ایرانیستاگرام</p></div></div><button type="button" className="pas-icon" disabled={stage === 'posting'} onClick={close} aria-label="بستن انتشار"><X size={19} /></button></header>
         <form className="pas-dialog-body cyrus-form" onSubmit={submit}>
           <div className="post-types">{(['reel', 'story'] as const).map((kind) => <button type="button" key={kind} disabled={busy} aria-pressed={format === kind} onClick={() => { if (kind !== format) { setFormat(kind); setPreview(null); setError(''); } }}>{kind === 'reel' ? <Film size={16} /> : <ImagePlus size={16} />}{kind === 'reel' ? 'ریلز' : 'استوری'}</button>)}</div>
           <input type="file" ref={input} hidden aria-label="فایل انتشار" accept={format === 'reel' ? CYRUS_VIDEO_ACCEPT : `${CYRUS_VIDEO_ACCEPT},${CYRUS_IMAGE_ACCEPT}`} onChange={(e) => {

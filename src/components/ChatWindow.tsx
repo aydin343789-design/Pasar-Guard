@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   BadgeCheck,
@@ -23,6 +24,7 @@ import {
   Reply,
   Search,
   SendHorizontal,
+  Share2,
   ShieldCheck,
   Smile,
   Trash2,
@@ -1268,7 +1270,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     </div>
 
                     {/* Floating action bar on right-click or hover */}
-                    {actionsVisible && (
+                    {actionsVisible && typeof document !== 'undefined' && createPortal((
                       <div
                         onClick={(e) => e.stopPropagation()}
                         className="fixed z-50 rounded-2xl shadow-xl border p-1.5 anim-modal"
@@ -1279,6 +1281,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                           top: actionMenuPosition?.y ?? 0,
                           transform: 'translate(-50%, 12px)',
                           maxWidth: 'calc(100vw - 16px)',
+                          maxHeight: 'calc(100vh - 24px)',
+                          overflowY: 'auto',
                         }}
                       >
                         <div className="flex items-center gap-0.5 px-1 pb-1.5 mb-1 border-b" style={{ borderColor: 'var(--tg-border)' }}>
@@ -1289,11 +1293,27 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                               onClick={() => {
                                 onToggleReaction(chat.id, msg.id, em);
                                 setActiveActionMsgId(null);
+                                setActionMenuPosition(null);
                               }}
                               className="w-7 h-7 rounded-full hover:bg-[var(--tg-bg-hover)] flex items-center justify-center text-sm cursor-pointer transition-transform hover:scale-125"
                             >
                               {em}
                             </button>
+                          ))}
+                        </div>
+                        <div className="grid grid-cols-6 gap-0.5 px-1 pb-1.5 mb-1 border-b" style={{ borderColor: 'var(--tg-border)' }}>
+                          {EMOJI_GRID.map((em) => (
+                            <button
+                              key={`grid-${em}`}
+                              type="button"
+                              onClick={() => {
+                                onToggleReaction(chat.id, msg.id, em);
+                                setActiveActionMsgId(null);
+                                setActionMenuPosition(null);
+                              }}
+                              className="w-7 h-7 rounded-lg hover:bg-[var(--tg-bg-hover)] flex items-center justify-center text-sm cursor-pointer"
+                              aria-label={`واکنش ${em}`}
+                            >{em}</button>
                           ))}
                         </div>
                         <div className="flex flex-col min-w-[168px]">
@@ -1313,6 +1333,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                                         : msg.media?.name || ''),
                                 });
                                 setActiveActionMsgId(null);
+                                setActionMenuPosition(null);
                                 textareaRef.current?.focus();
                               }}
                               className="px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--tg-bg-hover)] cursor-pointer"
@@ -1336,6 +1357,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                                 void navigator.clipboard?.writeText(textToCopy);
                                 onNotify(selectedText ? 'بخش انتخاب‌شده کپی شد.' : 'متن پیام کپی شد.');
                                 setActiveActionMsgId(null);
+                                setActionMenuPosition(null);
                               }}
                               className="px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--tg-bg-hover)] cursor-pointer"
                               style={{ color: 'var(--tg-text)' }}
@@ -1346,8 +1368,23 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                           <button
                             type="button"
                             onClick={() => {
+                              const shareText = msg.text || msg.media?.name || 'رسانه';
+                              if (navigator.share) void navigator.share({ title: 'پیام پاسارگاد', text: shareText }).catch(() => {});
+                              else void navigator.clipboard?.writeText(shareText);
+                              setActiveActionMsgId(null);
+                              setActionMenuPosition(null);
+                            }}
+                            className="px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--tg-bg-hover)] cursor-pointer"
+                            style={{ color: 'var(--tg-text)' }}
+                          >
+                            <Share2 size={14} /> اشتراک‌گذاری
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
                               onDeleteMessage(chat.id, msg.id);
                               setActiveActionMsgId(null);
+                              setActionMenuPosition(null);
                             }}
                             className="px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center gap-2 hover:bg-[var(--tg-bg-hover)] cursor-pointer"
                             style={{ color: 'var(--tg-danger)' }}
@@ -1356,7 +1393,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                           </button>
                         </div>
                       </div>
-                    )}
+                    ), document.body)}
                   </div>
 
                   {/* Subtle hover actions beside bubble; reactions stay inside the operations menu. */}

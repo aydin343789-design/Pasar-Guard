@@ -115,6 +115,17 @@ export const TelegramVideo: React.FC<{
 
   const src = resolvedSrc || candidates[idx];
   const isRound = media.mediaSubtype === 'roundvideo';
+  const resolveAndDownload = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (media.transfer && onResolveTransfer) {
+      const url = await onResolveTransfer(media);
+      if (url) {
+        setResolvedSrc(url);
+        setFailed(false);
+      }
+    }
+    await startDownload(media);
+  };
 
   if (failed || (!src && !media.transfer) || src?.startsWith('https://t.me/')) {
     return (
@@ -130,7 +141,11 @@ export const TelegramVideo: React.FC<{
         <PlayCircle size={36} className="relative z-10 opacity-95" />
         <div className="relative z-10 text-center text-[11px] font-medium">
           {media.durationLabel ? <span className="px-2 py-0.5 rounded-full bg-black/60 mr-1" dir="ltr">{media.durationLabel}</span> : null}
-          <DownloadButton media={media} label={media.transfer ? 'دریافت و پخش ویدئو' : 'دانلود ویدئو'} dark />
+          {media.transfer ? (
+            <button type="button" onClick={(event) => { void resolveAndDownload(event); }} className="relative z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/70 text-white text-[11px] font-bold cursor-pointer">
+              <Download size={13} /> دریافت، ذخیره و پخش ویدئو
+            </button>
+          ) : <DownloadButton media={media} label="دانلود ویدئو" dark />}
         </div>
       </div>
     );

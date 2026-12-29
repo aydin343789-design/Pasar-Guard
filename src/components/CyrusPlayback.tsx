@@ -170,7 +170,7 @@ export function CyrusModerationSheet({ post, own, social, onClose, startWith }: 
           : <button type="button" className="is-danger" onClick={() => setMode('block')}><ShieldBan size={16} /> مسدود کردن پیج</button>)}
         {social.owner && !own && !post.sample && <>
           <span className="cyrus-mod-label">اقدامات مالک برنامه (برای همهٔ کاربران)</span>
-          <button type="button" className="is-danger" onClick={() => setMode('takedown')}><ShieldOff size={16} /> حذف این انتشار از ایران‌ستاگرام</button>
+          <button type="button" className="is-danger" onClick={() => setMode('takedown')}><ShieldOff size={16} /> حذف این انتشار از ایرانیستاگرام</button>
           {isBanned
             ? <button type="button" onClick={() => void run(() => social.onModerate('unban', { author: post.author, reason: 'رفع مسدودی توسط مالک' }), 'مسدودی این کاربر برداشته شد.')}><ShieldCheck size={16} /> رفع مسدودی کاربر</button>
             : <button type="button" className="is-danger" onClick={() => setMode('ban')}><ShieldBan size={16} /> مسدودسازی کل پیج کاربر</button>}
@@ -195,7 +195,7 @@ export function CyrusModerationSheet({ post, own, social, onClose, startWith }: 
       {(mode === 'block' || mode === 'ban') && <div className="cyrus-mod-form">
         <p>{mode === 'block'
           ? 'ریلزها، استوری‌ها، کامنت‌ها و پیام‌های مستقیم این کاربر روی دستگاه شما پنهان می‌شود. او متوجه نمی‌شود.'
-          : 'این کاربر برای همهٔ کاربران ایران مسدود می‌شود و محتوایش در ایران‌ستاگرام نمایش داده نمی‌شود. این اقدام امضای مالک برنامه را دارد.'}</p>
+          : 'این کاربر برای همهٔ کاربران ایران مسدود می‌شود و محتوایش در ایرانیستاگرام نمایش داده نمی‌شود. این اقدام امضای مالک برنامه را دارد.'}</p>
         <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="دلیل (اختیاری، برای فهرست مدیریت)" dir="auto" />
         <div className="cyrus-mod-buttons">
           <button type="button" onClick={() => setMode(null)}>انصراف</button>
@@ -206,7 +206,7 @@ export function CyrusModerationSheet({ post, own, social, onClose, startWith }: 
         </div>
       </div>}
       {mode === 'takedown' && <div className="cyrus-mod-form">
-        <p>این ریلز از فید ایران‌ستاگرام همهٔ کاربران حذف می‌شود. برای اعمال تغییر در برنامه‌های نصب‌شده، کلید عمومی مالک باید در تنظیمات برنامه ثبت شده باشد.</p>
+        <p>این ریلز از فید ایرانیستاگرام همهٔ کاربران حذف می‌شود. برای اعمال تغییر در برنامه‌های نصب‌شده، کلید عمومی مالک باید در تنظیمات برنامه ثبت شده باشد.</p>
         <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={120} placeholder="دلیل (اختیاری)" dir="auto" />
         <div className="cyrus-mod-buttons">
           <button type="button" onClick={() => setMode(null)}>انصراف</button>
