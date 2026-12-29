@@ -17,7 +17,8 @@ import type {
 
 const QUERY = '?_x_tr_sl=auto&_x_tr_tl=en&_x_tr_hl=en&_x_tr_pto=wapp';
 const MIRROR_HOST = 't-me.translate.goog';
-const CHANNELS_KEY = 'pasargad_native_channels_v1';
+const CHANNELS_KEY = 'pasargad_native_channels_v2';
+const channelsKey = (identityId?: string) => (identityId ? `${CHANNELS_KEY}:${identityId}` : CHANNELS_KEY);
 const BEST_ROUTE_KEY = 'pasargad_native_best_route_v1';
 const STAGGER_MS = 2500;
 
@@ -133,18 +134,25 @@ function toConnectPosts(posts: PublicTelegramPost[], username: string, cloudUrl:
   }));
 }
 
-function savedChannels(): ConnectChannel[] {
+function savedChannels(identityId?: string): ConnectChannel[] {
   try {
-    const value = JSON.parse(localStorage.getItem(CHANNELS_KEY) || '[]') as ConnectChannel[];
+    const value = JSON.parse(localStorage.getItem(channelsKey(identityId)) || '[]') as ConnectChannel[];
     return Array.isArray(value) ? value : [];
   } catch {
     return [];
   }
 }
 
-function saveChannel(channel: ConnectChannel) {
-  const list = savedChannels().filter((c) => c.id !== channel.id);
-  localStorage.setItem(CHANNELS_KEY, JSON.stringify([channel, ...list].slice(0, 80)));
+function saveChannel(channel: ConnectChannel, identityId?: string) {
+  const list = savedChannels(identityId).filter((c) => c.id !== channel.id);
+  localStorage.setItem(channelsKey(identityId), JSON.stringify([channel, ...list].slice(0, 80)));
+}
+
+export function nativeConnectForgetChannel(channelId: string, identityId?: string) {
+  try {
+    const list = savedChannels(identityId).filter((c) => c.id !== channelId);
+    localStorage.setItem(channelsKey(identityId), JSON.stringify(list));
+  } catch { /* ignore */ }
 }
 
 function channelFrom(username: string, data: PublicMirrorResult, cloudUrl: string, previous?: ConnectChannel): ConnectChannel {
@@ -167,11 +175,11 @@ function channelFrom(username: string, data: PublicMirrorResult, cloudUrl: strin
   };
 }
 
-export async function nativeConnectRefresh(cloudUrl: string, channelId: string) {
+export async function nativeConnectRefresh(cloudUrl: string, channelId: string, identityId?: string) {
   const username = normalizeUsername(channelId.replace(/^tg_/i, ''));
   const data = await raceRoutes(username, cloudUrl);
-  const channel = channelFrom(username, data, cloudUrl, savedChannels().find((c) => c.id === `tg_${username}`));
-  saveChannel(channel);
+  const channel = channelFrom(username, data, cloudUrl, savedChannels(identityId).find((c) => c.id === `tg_${username}`));
+  saveChannel(channel, identityId);
   return {
     posts: toConnectPosts(data.posts, username, cloudUrl),
     subscribers: channel.subscribers,
@@ -181,34 +189,30 @@ export async function nativeConnectRefresh(cloudUrl: string, channelId: string) 
   };
 }
 
-export async function nativeConnectAdd(cloudUrl: string, rawUsername: string): Promise<ConnectChannel> {
+export async function nativeConnectAdd(
+  cloudUrl: string,
+  rawUsername: string,
+  identityId?: string,
+): Promise<{ channel: ConnectChannel; posts: ConnectPost[] }> {
   const username = normalizeUsername(rawUsername);
   const data = await raceRoutes(username, cloudUrl).catch((error) => {
     const detail = String((error as Error)?.message || error || 'خطای نامشخص');
     throw new Error(`دریافت کانال ناموفق بود. جزئیات مسیرها: ${detail}`);
   });
   const channel = channelFrom(username, data, cloudUrl);
-  saveChannel(channel);
-  return channel;
+  saveChannel(channel, identityId);
+  return { channel, posts: toConnectPosts(data.posts, username, cloudUrl) };
 }
 
-async function relayChannels(cloudUrl: string): Promise<ConnectChannel[]> {
-  const bridge = nativeBridge();
-  if (!bridge || !cloudUrl) return [];
-  try {
-    const response = await bridge.request({ url: `${cloudUrl}/api/v1/connect/channels`, timeoutMs: 6000 });
-    const data = JSON.parse(response.data) as { channels?: ConnectChannel[] };
-    return Array.isArray(data.channels) ? data.channels : [];
-  } catch {
-    return [];
-  }
-}
-
-export async function nativeConnectSnapshot(cloudUrl: string): Promise<ConnectSnapshot> {
+export async function nativeConnectSnapshot(
+  cloudUrl: string,
+  identityId?: string,
+  ownedChannels: ConnectChannel[] = [],
+): Promise<ConnectSnapshot> {
   const byId = new Map<string, ConnectChannel>();
-  for (const channel of await relayChannels(cloudUrl)) byId.set(channel.id, channel);
-  for (const channel of readConnectSnapshot()?.channels || []) byId.set(channel.id, { ...byId.get(channel.id), ...channel });
-  for (const channel of savedChannels()) byId.set(channel.id, { ...byId.get(channel.id), ...channel });
+  for (const channel of ownedChannels) byId.set(channel.id, channel);
+  for (const channel of readConnectSnapshot(identityId)?.channels || []) byId.set(channel.id, { ...byId.get(channel.id), ...channel });
+  for (const channel of savedChannels(identityId)) byId.set(channel.id, { ...byId.get(channel.id), ...channel });
 
   const channels = [...byId.values()];
   const posts: Record<string, ConnectPost[]> = {};
@@ -219,7 +223,7 @@ export async function nativeConnectSnapshot(cloudUrl: string): Promise<ConnectSn
       index += 1;
       const channel = channels[position];
       try {
-        const refreshed = await nativeConnectRefresh(cloudUrl, channel.id);
+        const refreshed = await nativeConnectRefresh(cloudUrl, channel.id, identityId);
         posts[channel.id] = refreshed.posts;
         channels[position] = {
           ...channel,
@@ -233,7 +237,7 @@ export async function nativeConnectSnapshot(cloudUrl: string): Promise<ConnectSn
         const detail = String((error as Error)?.message || error || 'خطای نامشخص').slice(0, 500);
         const failed = { ...channel, status: 'error' as const, lastError: detail };
         channels[position] = failed;
-        saveChannel(failed);
+        saveChannel(failed, identityId);
       }
     }
   };

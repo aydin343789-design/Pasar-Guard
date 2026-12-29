@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   ArrowRight,
   BadgeCheck,
@@ -54,6 +53,7 @@ import type {
   MessageReplyRef,
   TransportConfig,
 } from '../core/types';
+import { MessageMenu } from './MessageMenu';
 import { Avatar } from './Avatar';
 import { VoicePlayer } from './VoicePlayer';
 import {
@@ -201,6 +201,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
+  const [moreReactions, setMoreReactions] = useState(false);
   const [actionMenuPosition, setActionMenuPosition] = useState<{ x: number; y: number } | null>(null);
   // Android back closes these one at a time before leaving the chat.
   useBackLayer(showAttachMenu, () => setShowAttachMenu(false));
@@ -283,6 +284,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   };
 
   const openMessageActions = (msgId: string, x: number, y: number) => {
+    setMoreReactions(false);
     setActiveActionMsgId(msgId);
     setActionMenuPosition({ x, y });
   };
@@ -1270,23 +1272,10 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     </div>
 
                     {/* Floating action bar on right-click or hover */}
-                    {actionsVisible && typeof document !== 'undefined' && createPortal((
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className="fixed z-50 rounded-2xl shadow-xl border p-1.5 anim-modal"
-                        style={{
-                          backgroundColor: 'var(--tg-modal-bg)',
-                          borderColor: 'var(--tg-border)',
-                          left: actionMenuPosition?.x ?? 0,
-                          top: actionMenuPosition?.y ?? 0,
-                          transform: 'translate(-50%, 12px)',
-                          maxWidth: 'calc(100vw - 16px)',
-                          maxHeight: 'calc(100vh - 24px)',
-                          overflowY: 'auto',
-                        }}
-                      >
-                        <div className="flex items-center gap-0.5 px-1 pb-1.5 mb-1 border-b" style={{ borderColor: 'var(--tg-border)' }}>
-                          {QUICK_REACTIONS.map((em) => (
+                    {actionsVisible && actionMenuPosition && (
+                      <MessageMenu x={actionMenuPosition.x} y={actionMenuPosition.y} onClose={() => { setActiveActionMsgId(null); setActionMenuPosition(null); }}>
+                        <div className="msg-menu-reactions">
+                          {(moreReactions ? [...new Set([...QUICK_REACTIONS, ...EMOJI_GRID])] : QUICK_REACTIONS.slice(0, 5)).map((em) => (
                             <button
                               key={em}
                               type="button"
@@ -1300,23 +1289,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                               {em}
                             </button>
                           ))}
+                          {!moreReactions && <button type="button" aria-label="واکنش‌های بیشتر" onClick={() => setMoreReactions(true)}>＋</button>}
                         </div>
-                        <div className="grid grid-cols-6 gap-0.5 px-1 pb-1.5 mb-1 border-b" style={{ borderColor: 'var(--tg-border)' }}>
-                          {EMOJI_GRID.map((em) => (
-                            <button
-                              key={`grid-${em}`}
-                              type="button"
-                              onClick={() => {
-                                onToggleReaction(chat.id, msg.id, em);
-                                setActiveActionMsgId(null);
-                                setActionMenuPosition(null);
-                              }}
-                              className="w-7 h-7 rounded-lg hover:bg-[var(--tg-bg-hover)] flex items-center justify-center text-sm cursor-pointer"
-                              aria-label={`واکنش ${em}`}
-                            >{em}</button>
-                          ))}
-                        </div>
-                        <div className="flex flex-col min-w-[168px]">
+                        <div className="msg-menu-list">
                           {canWrite && (
                             <button
                               type="button"
@@ -1392,8 +1367,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                             <Trash2 size={14} /> حذف از دستگاه
                           </button>
                         </div>
-                      </div>
-                    ), document.body)}
+                      </MessageMenu>
+                    )}
                   </div>
 
                   {/* Subtle hover actions beside bubble; reactions stay inside the operations menu. */}

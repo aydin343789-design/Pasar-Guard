@@ -1,5 +1,5 @@
 import { ed25519 } from '@noble/curves/ed25519.js';
-import { bytesToBase64Url, base64UrlToBytes, concatBytes, randomBytes, utf8ToBytes } from './encoding';
+import { bytesToBase64Url, base64UrlToBytes, randomBytes, utf8ToBytes } from './encoding';
 
 /** Contract-only protocol. It does not open radios or register a native transport. */
 export const NATIVE_MESH_PROTOCOL = 'pasargad-native-mesh-v1';

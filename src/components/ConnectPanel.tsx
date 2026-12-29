@@ -18,6 +18,7 @@ import type { AppSettings, LocalIdentity } from '../core/types';
 interface ConnectPanelProps {
   identity: LocalIdentity;
   settings: AppSettings;
+  ownedChannels: ConnectChannel[];
   notify: (message: string) => void;
   onSnapshot: (channels: ConnectChannel[], posts: ConnectPostsByChannel) => void;
   onAdded: () => void;
@@ -33,7 +34,7 @@ const ROUTE_LABELS: Record<string, string> = {
   'telegram-public-fallback': 'آینهٔ چندمسیره LML-VPN',
 };
 
-export function ConnectPanel({ identity, settings, notify, onSnapshot, onAdded }: ConnectPanelProps) {
+export function ConnectPanel({ identity, settings, ownedChannels, notify, onSnapshot, onAdded }: ConnectPanelProps) {
   const cloud = resolveCloud(settings).url;
   const [status, setStatus] = useState<ConnectStatus | null>(null);
   const [workerOutdated, setWorkerOutdated] = useState(false);
@@ -51,17 +52,19 @@ export function ConnectPanel({ identity, settings, notify, onSnapshot, onAdded }
     setLoading(true);
     setError('');
     try {
-      const snapshot = await connectListSnapshot(cloud);
+      const snapshot = await connectListSnapshot(cloud, ownedChannels, identity.id);
       setStatus(snapshot.status);
       setWorkerOutdated(Boolean(snapshot.workerOutdated));
       setWorkerVersion(snapshot.workerVersion || '');
-      onSnapshot(snapshot.channels, snapshot.posts);
+      if (snapshot.channels.length) {
+        onSnapshot(snapshot.channels, snapshot.posts);
+      }
     } catch (e) {
       setError((e as Error).message || 'اتصال به Connect ممکن نشد.');
     } finally {
       setLoading(false);
     }
-  }, [cloud, onSnapshot]);
+  }, [cloud, identity.id, onSnapshot, ownedChannels]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -90,9 +93,10 @@ export function ConnectPanel({ identity, settings, notify, onSnapshot, onAdded }
     setBusy(true);
     setError('');
     try {
-      await connectAddChannel(cloud, identity, value);
+      const added = await connectAddChannel(cloud, identity, value);
       setUsername('');
-      await refresh();
+      const merged = [added.channel, ...ownedChannels.filter((c) => c.id !== added.channel.id)];
+      onSnapshot(merged, { [added.channel.id]: added.posts });
       notify(`کانال @${value} به پاسارگاد اضافه شد و در صفحهٔ گفتگوها قرار گرفت.`);
       onAdded();
     } catch (e) {

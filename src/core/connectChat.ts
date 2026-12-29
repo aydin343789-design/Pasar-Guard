@@ -7,7 +7,9 @@ import type { Chat, ChatMessage, GerehAppState, MediaAttachment } from './types'
 
 export type { ConnectPostsByChannel } from './connect';
 
-export const CONNECT_SNAPSHOT_KEY = 'pasargad_connect_snapshot_v1';
+export const CONNECT_SNAPSHOT_KEY = 'pasargad_connect_snapshot_v2';
+export const connectSnapshotKey = (identityId?: string) =>
+  identityId ? `${CONNECT_SNAPSHOT_KEY}:${identityId}` : CONNECT_SNAPSHOT_KEY;
 /** Imported channels and bot chats keep only the most recent messages to bound storage. */
 export const MESSAGE_CAP = KEEP_MESSAGES;
 export const connectChatId = (channelId: string) => `connect-${channelId}`;
@@ -198,8 +200,9 @@ export function mergeConnectSnapshot(
   const activeConnectIds = new Set(channels.map((channel) => channel.id));
   const messages: GerehAppState['messages'] = { ...state.messages };
 
+  void activeConnectIds;
   const chats = state.chats
-    .filter((chat) => !chat.connectChannelId || activeConnectIds.has(chat.connectChannelId))
+    .filter((chat) => !chat.connectChannelId || !removed.has(chat.id))
     .map((chat) => {
       if (!chat.connectChannelId) return chat;
       const channel = channelById.get(chat.connectChannelId);
@@ -275,15 +278,10 @@ export function channelsFromState(state: GerehAppState): ConnectChannel[] {
     }));
 }
 
-export function readConnectSnapshot(): { channels: ConnectChannel[]; posts: ConnectPostsByChannel } | null {
+export function readConnectSnapshot(identityId?: string): { channels: ConnectChannel[]; posts: ConnectPostsByChannel } | null {
   try {
-    const raw = localStorage.getItem(CONNECT_SNAPSHOT_KEY);
-    if (!raw) {
-      const legacy = localStorage.getItem('pasargad_connect_channels_v1');
-      if (!legacy) return null;
-      const channels = JSON.parse(legacy) as ConnectChannel[];
-      return Array.isArray(channels) ? { channels, posts: {} } : null;
-    }
+    const raw = localStorage.getItem(connectSnapshotKey(identityId));
+    if (!raw) return null;
     const value = JSON.parse(raw) as { channels?: ConnectChannel[]; posts?: ConnectPostsByChannel };
     if (!Array.isArray(value.channels)) return null;
     return { channels: value.channels, posts: value.posts || {} };
@@ -292,11 +290,11 @@ export function readConnectSnapshot(): { channels: ConnectChannel[]; posts: Conn
   }
 }
 
-export function writeConnectSnapshot(channels: ConnectChannel[], posts: ConnectPostsByChannel) {
+export function writeConnectSnapshot(channels: ConnectChannel[], posts: ConnectPostsByChannel, identityId?: string) {
   try {
     // Posts already live in the encrypted vault; caching them twice filled the storage.
     void posts;
-    localStorage.setItem(CONNECT_SNAPSHOT_KEY, JSON.stringify({ channels, posts: {} }));
+    localStorage.setItem(connectSnapshotKey(identityId), JSON.stringify({ channels, posts: {} }));
   } catch {
     // Storage full: the vault remains the source of truth.
   }

@@ -1,7 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
-import { Film, Globe2, MessageCircle, Network, Radio, Settings, Users } from 'lucide-react';
+import { Clapperboard, Film, Globe2, MessageCircle, Server, Network, Radio, Settings, Users } from 'lucide-react';
 import {
   createChannelKeyPair,
   createSenderKey,
@@ -128,6 +128,9 @@ import { MeshPanel } from './components/MeshPanel';
 import { RouteLogSheet } from './components/RouteLogSheet';
 import { CyrusHome } from './components/CyrusHome';
 import { UpdateNotice, type AppUpdateInfo } from './components/UpdateNotice';
+import { RelayHub } from './components/RelayHub';
+import { CreatorStudioPanel } from './components/CreatorStudioPanel';
+import { NostrRelayPool, type PoolRelayStatus } from './core/nostrRelay';
 import { ConnectPanel } from './components/ConnectPanel';
 import { TelegramRoutesPanel } from './components/TelegramRoutesPanel';
 import { HelpContactModal } from './components/HelpContactModal';
@@ -190,6 +193,21 @@ function encodeNativeMeshPayload(value: string): string {
   let binary = '';
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
+}
+
+const ACK_PREFIX = 'PGACK1:';
+const FRAME_TTL_MS = 72 * 3600_000;
+
+/** Same message -> same bytes, so phones never store or forward it twice within a carry period. */
+function nativeEnvelopeFrame(wire: string, mailboxTag: string, createdAt: number): string {
+  const at = createdAt + Math.max(0, Math.floor((Date.now() - createdAt) / FRAME_TTL_MS)) * FRAME_TTL_MS;
+  return encodeNativeMeshPayload(JSON.stringify({ kind: 'envelope', wire, to: mailboxTag, at }));
+}
+
+function mailboxTags(state: GerehAppState): string[] {
+  if (!state.identity) return [];
+  return [state.identity.mailboxTag, ...state.chats.flatMap((chat) => chat.kind === 'group' ? [deriveMailboxTag(`group:${chat.id}`)]
+    : chat.kind === 'channel' && chat.channelId ? [deriveMailboxTag(`channel:${chat.channelId}`)] : [])];
 }
 
 function decodeNativeMeshPayload(value: string): string {
@@ -381,6 +399,14 @@ export function App() {
   const busRef = useRef<PluggableTransportBus | null>(null);
   const meshRef = useRef<LanMesh | null>(null);
   const dtnRef = useRef<PersistentDtnManager | null>(null);
+  const poolRef = useRef<NostrRelayPool | null>(null);
+  const cloudStoredRef = useRef<Set<string>>(new Set());
+  const ackSentRef = useRef<Map<string, number>>(new Map());
+  const [poolStatus, setPoolStatus] = useState<PoolRelayStatus[]>([]);
+  const [outboxWaiting, setOutboxWaiting] = useState(0);
+  const [relayHubOpen, setRelayHubOpen] = useState(false);
+  const closeRelayHub = useCallback(() => setRelayHubOpen(false), []);
+  useBackLayer(relayHubOpen, closeRelayHub);
   const dismissedDupRef = useRef(false);
   const outboxRef = useRef<Record<string, number>>({});
   const inviteConsumedRef = useRef(false);
@@ -399,7 +425,7 @@ export function App() {
   const [aiBusy, setAiBusy] = useState(false);
   activeChatIdRef.current = activeChatId;
   const [mobileShowChat, setMobileShowChat] = useState(false);
-  const [section, setSection] = useState<'chats' | 'cyrus' | 'connect' | 'routes'>(() => window.location.hash.startsWith('#routes') || window.location.hash.startsWith('#shield') ? 'routes' : window.location.hash.startsWith('#connect') ? 'connect' : window.location.hash.startsWith('#cyrus') ? 'cyrus' : 'chats');
+  const [section, setSection] = useState<'chats' | 'cyrus' | 'connect' | 'routes' | 'studio'>(() => window.location.hash.startsWith('#routes') || window.location.hash.startsWith('#shield') ? 'routes' : window.location.hash.startsWith('#connect') ? 'connect' : window.location.hash.startsWith('#cyrus') ? 'cyrus' : 'chats');
   const [cyrusTarget, setCyrusTarget] = useState(() => window.location.hash.match(/^#cyrus\/([a-f0-9]{24})$/)?.[1]);
   const [mesh, setMesh] = useState<LanMesh | null>(null);
   const [meshStatus, setMeshStatus] = useState<MeshSnapshot>(EMPTY_MESH);
@@ -819,6 +845,7 @@ export function App() {
     if (verifiedMesh) {
       dtnRef.current?.markOutboxAttempt(envelopeId, 'dtn', true);
       dtnRef.current?.removeOutbox(envelopeId);
+      poolRef.current?.forget(envelopeId);
     }
     setState((prev) => {
       if (!prev) return prev;
@@ -838,15 +865,35 @@ export function App() {
   }, []);
 
   const acknowledgeMesh = useCallback(async (identity: LocalIdentity, envelopeId: string, target: string, assetId?: string) => {
+    // Several routes deliver the same message; one receipt per half minute is enough.
+    const now = Date.now();
+    if (now - (ackSentRef.current.get(envelopeId) || 0) < 30_000) return;
     const currentMesh = meshRef.current;
     const bridge = nativeBridge();
-    if (!currentMesh && !bridge) return;
     if (assetId && (!currentMesh || !await currentMesh.storage.get(assetId))) return;
     if (assetId && currentMesh) await currentMesh.storage.pin(assetId);
+    ackSentRef.current.set(envelopeId, now);
+    if (ackSentRef.current.size > 500) ackSentRef.current.delete(ackSentRef.current.keys().next().value as string);
     const receipt = signMeshReceipt(identity, envelopeId, target);
+    const sealed = ACK_PREFIX + JSON.stringify(receipt);
+    if (!stateRef.current?.settings.meshOnly) {
+      relayRef.current?.publish(`${RELAY_PREFIX}/ack/${target}`, sealed);
+      poolRef.current?.publish(`ack:${envelopeId}`, target, sealed);
+    }
     if (currentMesh) await currentMesh.publish(await makeMeshItem('receipt', new Blob([JSON.stringify(receipt)])));
-    if (bridge) void bridge.sendNativeMesh({ payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'receipt', receipt })) }).catch(() => {});
+    if (bridge) void bridge.sendNativeMesh({ payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'receipt', receipt, to: target, at: now })) }).catch(() => {});
   }, []);
+
+  /** Only a receipt signed by the actual recipient removes a message from the offline queue. */
+  const acceptReceipt = useCallback((receipt: ReturnType<typeof signMeshReceipt>) => {
+    const current = stateRef.current;
+    if (!current?.identity || receipt?.to !== current.identity.mailboxTag) return;
+    const target = current.chats.find((chat) => chat.kind === 'direct'
+      && current.messages[chat.id]?.some((message) => message.outgoing && message.proof?.envelopeId === receipt.envelopeId));
+    const mailbox = dtnRef.current?.listOutbox().find((record) => record.id === receipt.envelopeId)?.mailboxTag;
+    const contact = current.contacts.find((item) => target ? item.id === target.contactId : item.mailboxTag === mailbox);
+    if (contact && verifyMeshReceipt(receipt, contact.ed25519Public)) markDelivered(receipt.envelopeId, true);
+  }, [markDelivered]);
 
   const ingest = useCallback(
     (wire: string, transport: TransportMode) => {
@@ -863,6 +910,13 @@ export function App() {
           if (senderMb) {
             relayRef.current?.publish(`${RELAY_PREFIX}/ack/${senderMb}`, env.id);
           }
+        }
+        // The sender retries because our receipt got lost: sign it again.
+        if (env.t === 'dm' && env.mb === current.identity.mailboxTag) {
+          const chat = current.chats.find((item) => item.kind === 'direct'
+            && current.messages[item.id]?.some((message) => !message.outgoing && !message.media?.transfer && message.proof?.envelopeId === env.id));
+          const sender = current.contacts.find((item) => item.id === chat?.contactId);
+          if (sender) void acknowledgeMesh(current.identity, env.id, sender.mailboxTag).catch(() => {});
         }
         return { ok: false, detail: 'تکراری' };
       }
@@ -960,9 +1014,7 @@ export function App() {
         stateRef.current = nextState;
         setState(nextState);
 
-        if (transport === 'mesh' || data.media?.transfer) {
-          void acknowledgeMesh(current.identity, data.envelopeId, data.contact.mailboxTag, data.media?.transfer?.id).catch(() => {});
-        }
+        void acknowledgeMesh(current.identity, data.envelopeId, data.contact.mailboxTag, data.media?.transfer?.id).catch(() => {});
         if (transport !== 'mesh' && !data.media?.transfer) {
           busRef.current?.sendAck(data.envelopeId);
           relayRef.current?.publish(`${RELAY_PREFIX}/ack/${data.contact.mailboxTag}`, data.envelopeId);
@@ -1156,40 +1208,45 @@ export function App() {
     [acknowledgeMesh, notify]
   );
 
+  const ingestLatestRef = useRef(ingest);
+  ingestLatestRef.current = ingest;
+
   const meshIdentityId = locked ? undefined : state?.identity?.id;
   useEffect(() => {
     const bridge = nativeBridge();
     if (!bridge || !meshIdentityId) return;
-    const stopListening = onNative('nativeMeshFrame', (event) => {
-      if (!event.payload) return;
+    const readFrame = (payload: string) => {
       try {
-        const frame = JSON.parse(decodeNativeMeshPayload(event.payload)) as { kind?: string; wire?: string; receipt?: ReturnType<typeof signMeshReceipt> };
+        const frame = JSON.parse(decodeNativeMeshPayload(payload)) as { kind?: string; wire?: string; receipt?: ReturnType<typeof signMeshReceipt> };
         if (frame.kind === 'envelope' && frame.wire) {
           ingest(frame.wire, 'mesh');
           return;
         }
         if (frame.kind !== 'receipt' || !frame.receipt) return;
-        const current = stateRef.current;
-        if (!current?.identity || frame.receipt.to !== current.identity.mailboxTag) return;
-        const target = current.chats.find((chat) => chat.kind === 'direct'
-          && current.messages[chat.id]?.some((message) => message.outgoing && message.proof?.envelopeId === frame.receipt?.envelopeId));
-        const contact = current.contacts.find((item) => item.id === target?.contactId);
-        if (contact && verifyMeshReceipt(frame.receipt, contact.ed25519Public)) markDelivered(frame.receipt.envelopeId, true);
+        acceptReceipt(frame.receipt);
       } catch { /* Ignore malformed or non-Pasargad radio frames. */ }
+    };
+    const stopListening = onNative('nativeMeshFrame', (event) => { if (event.payload) readFrame(event.payload); });
+    let warned = false;
+    const stopErrors = onNative('nativeMeshError', () => {
+      if (warned) return;
+      warned = true;
+      notify('برای پیام آفلاین، بلوتوث، وای‌فای و موقعیت مکانی گوشی را روشن کنید.');
     });
     const stopPeerListening = onNative('nativeMeshPeer', (event) => setNativeMeshPeers(event.connected || 0));
     void bridge.requestNativeMeshPermissions()
-      .then(() => bridge.startNativeMesh({ serviceId: 'ir.pasargad.mesh.v1' }))
-      .then(() => setNativeMeshActive(true))
+      .then(() => bridge.startNativeMesh({ serviceId: 'ir.pasargad.mesh.v1', mailbox: stateRef.current?.identity?.mailboxTag }))
+      .then((result) => { setNativeMeshActive(true); result.frames?.forEach(readFrame); })
       .catch(() => { setNativeMeshActive(false); notify('مجوز اتصال نزدیک یا راه‌اندازی Mesh native انجام نشد.'); });
     return () => {
       stopListening();
+      stopErrors();
       stopPeerListening();
       setNativeMeshActive(false);
       setNativeMeshPeers(0);
       void bridge.stopNativeMesh().catch(() => {});
     };
-  }, [ingest, markDelivered, meshIdentityId, notify]);
+  }, [ingest, acceptReceipt, meshIdentityId, notify]);
 
   useEffect(() => {
     if (!meshIdentityId) {
@@ -1198,8 +1255,10 @@ export function App() {
     }
     const manager = new PersistentDtnManager();
     dtnRef.current = manager;
+    const stopCounting = manager.subscribe(() => setOutboxWaiting(manager.getWaitingOutbox().length));
     void manager.hydrate();
     return () => {
+      stopCounting();
       if (dtnRef.current === manager) dtnRef.current = null;
     };
   }, [meshIdentityId]);
@@ -1353,20 +1412,41 @@ export function App() {
     } catch (error) { logRoute('send', 'worker', 'failed', 'text', { sizeBytes: wire.length, error }); /* worker unavailable: live relay + LAN mesh keep working */ }
   }, []);
 
+  /**
+   * Sends every waiting direct message over each route that is open right now. Only the
+   * recipient's signed receipt ends the retries; time spent without any route is not counted.
+   */
+  const flushOutbox = useCallback((routeOpened = false) => {
+    const cur = stateRef.current;
+    const dtn = dtnRef.current;
+    if (!cur?.identity || !dtn) return;
+    const internet = navigator.onLine && !cur.settings.meshOnly && cur.transport.online && cur.transport.relayEnabled;
+    const bridge = nativeBridge();
+    for (const record of routeOpened ? dtn.getWaitingOutbox() : dtn.getDueOutbox()) {
+      if (bridge) void bridge.sendNativeMesh({ payload: nativeEnvelopeFrame(record.wire, record.mailboxTag, record.createdAt) }).catch(() => {});
+      if (!internet) continue;
+      const mqtt = Boolean(relayRef.current?.getSnapshot().connected && relayRef.current.publish(`${RELAY_PREFIX}/dm/${record.mailboxTag}`, record.wire));
+      poolRef.current?.publish(record.id, record.mailboxTag, record.wire);
+      const pool = Boolean(poolRef.current?.connectedCount());
+      const contact = cur.contacts.find((item) => item.mailboxTag === record.mailboxTag);
+      const { url } = resolveCloud(cur.settings);
+      if (contact && url && !cloudStoredRef.current.has(record.id)) {
+        cloudStoredRef.current.add(record.id);
+        void cloudStoreEnvelope(url, contact.ed25519Public, record.id, record.wire)
+          .then((stored) => { if (!stored) cloudStoredRef.current.delete(record.id); })
+          .catch(() => { cloudStoredRef.current.delete(record.id); });
+      }
+      if (mqtt || pool) {
+        logRoute('retry', mqtt ? 'mqtt' : 'nostr', 'relayed', 'text', { sizeBytes: record.wire.length, retryCount: record.retryCount });
+        dtn.markOutboxAttempt(record.id, mqtt ? 'mqtt' : 'nostr', false, 'awaiting-signed-ack');
+      }
+    }
+  }, []);
+
   const drainInbox = useCallback(async (loud = false) => {
     const cur = stateRef.current;
     const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
     if (!cur?.identity || !url || !navigator.onLine) return 0;
-    const dtn = dtnRef.current;
-    if (dtn && relayRef.current) {
-      for (const record of dtn.getDueOutbox()) {
-        // MQTT publish is only an attempt; the signed receipt is the sole
-        // transition that removes a keep-until-ack record.
-        const sent = relayRef.current.publish(`${RELAY_PREFIX}/dm/${record.mailboxTag}`, record.wire);
-        logRoute('retry', 'mqtt', sent ? 'relayed' : 'failed', 'text', { sizeBytes: record.wire.length, retryCount: record.retryCount, error: sent ? undefined : 'relay-publish-failed' });
-        dtn.markOutboxAttempt(record.id, 'mqtt', false, 'awaiting-signed-ack');
-      }
-    }
     const pending = await cloudDrainInbox(url, cur.identity);
     let count = 0;
     for (const message of pending) if (ingest(message.wire, 'relay').ok) count += 1;
@@ -1461,7 +1541,8 @@ export function App() {
   useEffect(() => onNative('tick', () => {
     botPollRef.current();
     void drainInbox(false);
-  }), [drainInbox]);
+    flushOutbox();
+  }), [drainInbox, flushOutbox]);
   useEffect(() => onNative('notificationTap', ({ chatId }) => {
     if (chatId) window.setTimeout(() => selectChatRef.current(chatId), 300);
   }), []);
@@ -1523,6 +1604,54 @@ export function App() {
     [ingest, notify]
   );
 
+  const internetRelays = Boolean(state?.identity && browserOnline && !locked && !state.settings.meshOnly
+    && state.transport.online && state.transport.relayEnabled && state.transport.internetPermissionGranted);
+  const poolKey = (state?.relays || []).filter((relay) => relay.enabled && (relay.kind === 'nostr-relay' || relay.kind === 'personal-relay'))
+    .map((relay) => `${relay.kind === 'personal-relay' ? 1 : 0}${relay.url}`).join('|');
+  const tagsKey = state ? mailboxTags(state).join('|') : '';
+  const poolLive = poolStatus.filter((relay) => relay.connected).length;
+
+  useEffect(() => {
+    if (!internetRelays) return;
+    const pool = new NostrRelayPool({
+      onStatus: setPoolStatus,
+      onAccepted: (_key, relayUrl) => logRoute('send', 'nostr', 'relayed', 'text', { relayLabel: relayUrl }),
+      onEnvelope: (_tag, payload, relayUrl) => {
+        if (payload.startsWith(ACK_PREFIX)) {
+          try { acceptReceipt(JSON.parse(payload.slice(ACK_PREFIX.length))); } catch { /* malformed receipt */ }
+          return;
+        }
+        if (!payload.startsWith('GEREH1:')) return;
+        logRoute('receive', 'nostr', 'relayed', 'text', { sizeBytes: payload.length, relayLabel: relayUrl });
+        ingestLatestRef.current(payload, 'relay');
+      },
+    });
+    poolRef.current = pool;
+    pool.connect();
+    return () => {
+      pool.close();
+      if (poolRef.current === pool) poolRef.current = null;
+      setPoolStatus([]);
+    };
+  }, [internetRelays, meshIdentityId, acceptReceipt]);
+
+  useEffect(() => {
+    poolRef.current?.subscribeTags(tagsKey ? tagsKey.split('|') : []);
+    poolRef.current?.setRelays(poolKey ? poolKey.split('|').map((item) => ({ url: item.slice(1), personal: item[0] === '1' })) : []);
+  }, [internetRelays, meshIdentityId, acceptReceipt, tagsKey, poolKey]);
+
+  // A route just opened (relay, internet or nearby phone): send everything that waited.
+  useEffect(() => {
+    if (!meshIdentityId) return;
+    const timer = window.setTimeout(() => flushOutbox(true), 700);
+    return () => window.clearTimeout(timer);
+  }, [flushOutbox, meshIdentityId, nativeMeshActive, nativeMeshPeers > 0, relayStatus.connected, poolLive > 0]);
+  useEffect(() => {
+    if (!meshIdentityId) return;
+    const timer = window.setInterval(() => flushOutbox(), 20_000);
+    return () => window.clearInterval(timer);
+  }, [flushOutbox, meshIdentityId]);
+
   const mqttEnabled = Boolean(
     state?.identity && browserOnline &&
       !locked && !state.settings.meshOnly &&
@@ -1539,6 +1668,7 @@ export function App() {
     [state?.relays]
   );
   const brokerKey = brokerUrls.join('|');
+  const brokerKeyRef = useRef('');
   const topicsKey = state ? relayTopics(state, cyrusExtra).join('|') : '';
 
   // Persist the public feed (reels/comments are public content; DMs stay in the encrypted vault)
@@ -1562,6 +1692,11 @@ export function App() {
       setRelayStatus(EMPTY_RELAY);
       return;
     }
+    if (relayRef.current && brokerKeyRef.current !== brokerKey) {
+      relayRef.current.close();
+      relayRef.current = null;
+    }
+    brokerKeyRef.current = brokerKey;
     if (!relayRef.current) {
       relayRef.current = new PublicMqttRelay(
         {
@@ -1597,7 +1732,11 @@ export function App() {
               return;
             }
             // 3. Delivery ACK
-            if (topic.includes('/ack/')) return markDelivered(payload.trim());
+            if (topic.includes('/ack/')) {
+              if (!payload.startsWith(ACK_PREFIX)) return markDelivered(payload.trim());
+              try { acceptReceipt(JSON.parse(payload.slice(ACK_PREFIX.length))); } catch { /* malformed receipt */ }
+              return;
+            }
             // 4. Nearby discovery announcement
             if (payload.startsWith('GEREH-NEARBY:')) {
               try {
@@ -1633,7 +1772,7 @@ export function App() {
     relayRef.current.connect();
     const cur = stateRef.current;
     if (cur) relayRef.current.setSubscriptions(relayTopics(cur, cyrusExtraRef.current));
-  }, [mqttEnabled, brokerKey, locked, markDelivered, ingest]);
+  }, [mqttEnabled, brokerKey, locked, markDelivered, acceptReceipt, ingest]);
 
   useEffect(() => {
     if (relayRef.current && topicsKey) {
@@ -1920,19 +2059,21 @@ export function App() {
 
   const routeEnvelope = (proof: NonNullable<ChatMessage['proof']>, topic: string, localOnly: boolean, asset?: MeshItem) => {
     const payloadKind: RoutePayloadKind = asset ? 'file' : 'text';
+    let createdAt = Date.now();
     if (topic.includes('/dm/')) {
-      dtnRef.current?.enqueueOutbox({
+      const record = dtnRef.current?.enqueueOutbox({
         envelopeId: proof.envelopeId,
         mailboxTag: proof.mailboxTag,
         wire: proof.wirePacket,
         policy: 'keep-until-ack',
       });
+      createdAt = record?.createdAt ?? createdAt;
     }
     const bridge = nativeBridge();
     if (bridge && !asset) {
       void bridge.sendNativeMesh({
-        payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'envelope', wire: proof.wirePacket })),
-      }).then(() => logRoute('send', 'bluetooth', 'relayed', payloadKind, { sizeBytes: proof.wirePacket.length })).catch((error) => logRoute('send', 'bluetooth', 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error }));
+        payload: nativeEnvelopeFrame(proof.wirePacket, proof.mailboxTag, createdAt),
+      }).then(({ peers }) => logRoute('send', 'bluetooth', peers ? 'relayed' : 'queued', payloadKind, { sizeBytes: proof.wirePacket.length })).catch((error) => logRoute('send', 'bluetooth', 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error }));
     }
     const local = meshRef.current;
     if (local) {
@@ -1950,6 +2091,7 @@ export function App() {
       busRef.current?.broadcastEnvelope(proof.envelopeId, proof.mailboxTag, proof.wirePacket, 'nearby');
     }
     if (!localOnly) {
+      poolRef.current?.publish(proof.envelopeId, proof.mailboxTag, proof.wirePacket);
       const attempts = relayRef.current?.publishDetailed(topic, proof.wirePacket) || [];
       if (attempts.length === 0) logRoute('send', 'mqtt', 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error: 'relay-unavailable' });
       for (const attempt of attempts) logRoute('send', 'mqtt', attempt.sent ? 'relayed' : 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error: attempt.error, relayLabel: attempt.relayUrl });
@@ -3026,7 +3168,7 @@ export function App() {
         : 'گفتگو از فهرست این دستگاه حذف شد.');
   };
 
-  const navigate = (target: 'chats' | 'cyrus' | 'connect' | 'routes') => {
+  const navigate = (target: 'chats' | 'cyrus' | 'connect' | 'routes' | 'studio') => {
     if (target !== 'chats' && mobileShowChat) purgeReadPrivateChat(activeChatIdRef.current);
     setSection(target);
     if (target !== 'chats') setMobileShowChat(false);
@@ -3082,13 +3224,15 @@ export function App() {
               <button type="button" className={section === 'cyrus' ? 'is-active' : ''} onClick={() => navigate('cyrus')}><Film size={17} /> ایرانیستاگرام</button>
               <button type="button" className={section === 'connect' ? 'is-active' : ''} onClick={() => navigate('connect')}><Radio size={17} /> Connect</button>
               <button type="button" className={section === 'routes' ? 'is-active' : ''} onClick={() => navigate('routes')}><Globe2 size={17} /> مسیرهای تلگرام</button>
+              <button type="button" className={section === 'studio' ? 'is-active' : ''} onClick={() => navigate('studio')}><Clapperboard size={17} /> استودیو</button>
         </nav>
         <div className="pas-top-actions">
+          <button type="button" className="pas-mesh-button relay-button" onClick={() => setRelayHubOpen(true)} aria-label="رله‌ها"><Server size={16} /><span>رله‌ها</span><i className={`pas-live-dot ${poolLive || relayStatus.connected ? 'is-live' : ''}`} /></button>
           <button type="button" className="pas-mesh-button" onClick={() => setMeshOpen(true)} aria-label="شبکه مش"><Network size={17} /><span>شبکهٔ مش</span><i className={`pas-live-dot ${connectedMesh ? 'is-live' : ''}`} /></button>
           <button type="button" className="pas-me" aria-label="پروفایل و لینک دعوت" onClick={() => setIdentityOpen(true)}>{identity.avatarUrl ? <img src={identity.avatarUrl} alt="" /> : <span>{identity.displayName.slice(0, 1)}</span>}</button>
         </div>
       </header>
-      {section === 'routes' ? <TelegramRoutesPanel
+      {section === 'studio' ? <CreatorStudioPanel notify={notify} onOpenReels={() => navigate('cyrus')} /> : section === 'routes' ? <TelegramRoutesPanel
         settings={state.settings}
         relayLive={relayStatus.connected}
         onAddTelegramChannel={(username) => { void addTelegramChannelFromRoutes(username); }}
@@ -3096,6 +3240,7 @@ export function App() {
       /> : section === 'connect' ? <ConnectPanel
         identity={identity}
         settings={state.settings}
+        ownedChannels={channelsFromState(state)}
         notify={notify}
         onSnapshot={applyConnectSnapshot}
         onAdded={() => navigate('chats')}
@@ -3168,7 +3313,7 @@ export function App() {
 
       {/* Telegram-style mobile bottom navigation */}
       </div>}
-      {(!mobileShowChat || section === 'cyrus' || section === 'connect' || section === 'routes') && (
+      {(!mobileShowChat || section === 'cyrus' || section === 'connect' || section === 'routes' || section === 'studio') && (
         <nav
           className="md:hidden fixed bottom-0 inset-x-0 z-30 flex items-center justify-around border-t backdrop-blur-sm"
           style={{
@@ -3485,6 +3630,8 @@ export function App() {
           setLocked(true);
           setState(null);
         }}
+        onOpenRelays={() => setRelayHubOpen(true)}
+        onOpenStudio={() => navigate('studio')}
         onOpenHelp={() => setHelpContact('help')}
         onOpenContact={() => setHelpContact('contact')}
       />
@@ -3728,7 +3875,7 @@ export function App() {
 
       <ImageLightbox item={lightbox} onClose={() => setLightbox(null)} />
 
-      <MeshPanel open={meshOpen} controller={mesh} snapshot={meshStatus} nativeActive={nativeMeshActive} nativePeers={nativeMeshPeers} only={Boolean(state.settings.meshOnly)}
+      <MeshPanel open={meshOpen} controller={mesh} snapshot={meshStatus} nativeActive={nativeMeshActive} nativePeers={nativeMeshPeers} waiting={outboxWaiting} onOpenRelays={() => { setMeshOpen(false); setRelayHubOpen(true); }} only={Boolean(state.settings.meshOnly)}
         forward={state.settings.meshForward !== false} initialCode={meshCode}
         onOnly={(meshOnly) => updateSettings({ meshOnly })} onForward={(meshForward) => updateSettings({ meshForward })}
         onClose={() => {
@@ -3737,6 +3884,10 @@ export function App() {
             const url = new URL(window.location.href); url.hash = ''; window.history.replaceState({ pasargadGuard: false }, '', url);
           }
         }} onContact={(card) => { addContactCard(card); setMeshOpen(false); }} onOpenRouteLog={() => { setMeshOpen(false); setRouteLogOpen(true); }} notify={notify} />
+
+      <RelayHub open={relayHubOpen} relays={state.relays} pool={poolStatus} brokers={relayStatus.connectedBrokers} waiting={outboxWaiting}
+        meshOnly={Boolean(state.settings.meshOnly)} onChange={(relays) => setState((prev) => (prev ? { ...prev, relays } : prev))}
+        onClose={closeRelayHub} notify={notify} />
 
       <RouteLogSheet open={routeLogOpen} onClose={() => setRouteLogOpen(false)} notify={notify} />
 

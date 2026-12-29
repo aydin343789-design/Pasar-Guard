@@ -1,9 +1,14 @@
-import { ed25519 } from '@noble/curves/ed25519.js';
-import { base64UrlToBytes, bytesToBase64Url, utf8ToBytes } from './encoding';
 import type { LocalIdentity } from './types';
 import { nativeBridge } from './native';
 import { shrinkImageDataUrl } from './storage';
-import { nativeConnectAdd, nativeConnectConfigs, nativeConnectProbe, nativeConnectRefresh, nativeConnectSnapshot } from './connectNative';
+import {
+  nativeConnectAdd,
+  nativeConnectConfigs,
+  nativeConnectForgetChannel,
+  nativeConnectProbe,
+  nativeConnectRefresh,
+  nativeConnectSnapshot,
+} from './connectNative';
 
 export interface ConnectChannel {
   id: string;
@@ -68,11 +73,6 @@ export interface ConnectSnapshot {
   workerOutdated?: boolean;
 }
 
-function auth(identity: LocalIdentity) {
-  const ts = Date.now();
-  const sig = bytesToBase64Url(ed25519.sign(utf8ToBytes(`pasargad-cloud-auth-v1:${ts}`), base64UrlToBytes(identity.ed25519Private)));
-  return { pub: identity.ed25519Public, ts, sig };
-}
 function base(url: string) { return url.replace(/\/+$/, ''); }
 
 /** Same-origin Pasargad server (fetches Telegram via public t.me / Google Translate mirror, never via VPN). */
@@ -188,45 +188,86 @@ export function resolveChannelAvatars(url: string, channel: Pick<ConnectChannel,
 }
 
 export const connectStatus = (url: string) => request<{ ok: true; status: ConnectStatus }>(url, '/api/v1/connect/status');
-export const connectListChannels = (url: string) => request<{ ok: true; channels: ConnectChannel[] }>(url, '/api/v1/connect/channels');
-export const connectListPosts = (url: string, channelId: string, before?: number) => request<{ ok: true; posts: ConnectPost[]; nextBefore?: number; subscribers?: number; route?: string; avatarUrl?: string; title?: string }>(url, `/api/v1/connect/channels/${encodeURIComponent(channelId)}/posts${before ? `?before=${before}` : ''}`);
-export const connectAddChannel = async (url: string, identity: LocalIdentity, username: string): Promise<{ ok: true; channel: ConnectChannel }> => {
-  const post = () => request<{ ok: true; channel: ConnectChannel }>(url, '/api/v1/connect/channels', { method: 'POST', body: JSON.stringify({ ...auth(identity), username }) });
-  if (!nativeBridge()) return post();
-  const channel = await nativeConnectAdd(base(url), username);
-  void post().catch(() => {}); // keep the shared relay list in sync when it is reachable
-  return { ok: true, channel };
+
+/**
+ * Adds a public Telegram channel strictly on THIS user's device using the stateless mirror.
+ * Never pushes the user's channel subscriptions to any shared relay list.
+ */
+export const connectAddChannel = async (
+  url: string,
+  identity: LocalIdentity,
+  username: string,
+): Promise<{ ok: true; channel: ConnectChannel; posts: ConnectPost[] }> => {
+  const clean = username.trim().replace(/^@/, '').toLowerCase();
+  if (nativeBridge()) {
+    const added = await nativeConnectAdd(base(url), clean, identity.id);
+    return { ok: true, channel: added.channel, posts: added.posts };
+  }
+  const resolvedBase = activeConnectBase(url);
+  const [version, mirror] = await Promise.all([
+    detectConnectWorkerVersion(resolvedBase),
+    connectFetchMirror(resolvedBase, clean),
+  ]);
+  const avatars = resolveChannelAvatars(resolvedBase, { username: clean, avatarUrl: mirror.avatarUrl }, version);
+  const posts = (workerSupportsMediaProxy(version)
+    ? mirror.posts.map((post) => withProxiedMedia(resolvedBase, post))
+    : mirror.posts).map((post) => ({
+    ...post,
+    id: String(post.externalId || post.id),
+    externalId: String(post.externalId || post.id),
+    channelId: `tg_${clean}`,
+  }));
+  const channel: ConnectChannel = {
+    id: `tg_${clean}`,
+    username: clean,
+    title: mirror.title && mirror.title !== `@${clean}` ? mirror.title : `@${clean}`,
+    status: 'active',
+    lastSyncAt: Date.now(),
+    postCount: posts.length,
+    avatarUrl: avatars.avatarUrl,
+    fallbackAvatarUrl: avatars.fallbackAvatarUrl,
+    subscribers: mirror.subscribers,
+    route: mirror.route,
+  };
+  return { ok: true, channel, posts };
 };
-export const connectSyncChannel = (url: string, identity: LocalIdentity, channelId: string) => request<{ ok: true; imported: number; route?: string; title?: string; subscribers?: number; avatarUrl?: string; channel?: ConnectChannel }>(url, `/api/v1/connect/channels/${encodeURIComponent(channelId)}/sync`, { method: 'POST', body: JSON.stringify(auth(identity)) });
+
+export const connectForgetLocalChannel = (channelId: string, identityId?: string) => {
+  if (nativeBridge()) nativeConnectForgetChannel(channelId, identityId);
+};
+
 export const connectProbeRoutes = (url: string, username = 'telegram') => nativeBridge() ? nativeConnectProbe(base(url), username).then((routes) => ({ ok: true as const, channel: username, routes })) : request<{ ok: true; channel: string; routes: ConnectRouteProbe[] }>(url, `/api/v1/connect/routes?username=${encodeURIComponent(username)}`);
 export const connectFetchMirror = (url: string, username: string, route?: string) => request<{ ok: true; title: string; subscribers?: number; avatarUrl?: string; route?: string; posts: ConnectPost[] }>(url, `/api/v1/connect/mirror?username=${encodeURIComponent(username)}${route ? `&route=${encodeURIComponent(route)}` : ''}`);
 export const connectFetchConfigs = (url: string, channel: string) => nativeBridge() ? nativeConnectConfigs(base(url), channel) : request<{ ok: true; channel: string; route?: string; links: ConnectDiscoveredLink[] }>(url, `/api/v1/connect/configs?channel=${encodeURIComponent(channel)}`);
 
-/** Run the same ingest path used for the first import, then re-read the cached posts. */
+/** Refresh one locally subscribed Telegram channel via stateless mirror without touching shared channel storage. */
 export async function connectRefreshChannel(
   url: string,
   identity: LocalIdentity,
   channelId: string,
 ): Promise<{ posts: ConnectPost[]; subscribers?: number; route?: string; title?: string; avatarUrl?: string }> {
-  if (nativeBridge()) return nativeConnectRefresh(base(url), channelId);
+  if (nativeBridge()) return nativeConnectRefresh(base(url), channelId, identity.id);
   const username = channelId.replace(/^tg_/i, '');
-  const [version, synced, response, mirror] = await Promise.all([
-    detectConnectWorkerVersion(url),
-    connectSyncChannel(url, identity, channelId).catch(() => null),
-    connectListPosts(url, channelId).catch(() => null),
-    connectFetchMirror(url, username).catch(() => null),
+  const resolvedBase = activeConnectBase(url);
+  const [version, mirror] = await Promise.all([
+    detectConnectWorkerVersion(resolvedBase),
+    connectFetchMirror(resolvedBase, username).catch(() => null),
   ]);
-  if (!response && !mirror) throw new Error('دریافت کانال از تمام مسیرها ممکن نشد.');
-  const exactPosts = mirror?.posts?.length ? mirror.posts : response?.posts || [];
-  const posts = workerSupportsMediaProxy(version)
-    ? exactPosts.map((post) => withProxiedMedia(url, post))
-    : exactPosts;
+  if (!mirror) throw new Error('دریافت کانال از تمام مسیرها ممکن نشد.');
+  const posts = (workerSupportsMediaProxy(version)
+    ? mirror.posts.map((post) => withProxiedMedia(resolvedBase, post))
+    : mirror.posts).map((post) => ({
+    ...post,
+    id: String(post.externalId || post.id),
+    externalId: String(post.externalId || post.id),
+    channelId: `tg_${username}`,
+  }));
   return {
     posts,
-    subscribers: response?.subscribers ?? mirror?.subscribers ?? synced?.subscribers,
-    route: response?.route ?? mirror?.route ?? synced?.route,
-    title: response?.title ?? mirror?.title ?? synced?.title,
-    avatarUrl: response?.avatarUrl ?? mirror?.avatarUrl ?? synced?.avatarUrl,
+    subscribers: mirror.subscribers,
+    route: mirror.route,
+    title: mirror.title,
+    avatarUrl: mirror.avatarUrl,
   };
 }
 
@@ -251,39 +292,54 @@ function withProxiedMedia(relayUrl: string, post: ConnectPost): ConnectPost {
   };
 }
 
-export async function connectListSnapshot(url: string): Promise<ConnectSnapshot> {
-  if (nativeBridge()) return nativeConnectSnapshot(base(url));
+/**
+ * Refreshes ONLY the Telegram channels already subscribed on THIS device.
+ * Never fetches or exposes channels added by other users on the Worker.
+ */
+export async function connectListSnapshot(
+  url: string,
+  ownedChannels: ConnectChannel[] = [],
+  identityId?: string,
+): Promise<ConnectSnapshot> {
+  if (nativeBridge()) return nativeConnectSnapshot(base(url), identityId, ownedChannels);
   const resolvedBase = activeConnectBase(url);
-  const [version, statusResponse, channelResponse] = await Promise.all([
+  const [version, statusResponse] = await Promise.all([
     detectConnectWorkerVersion(resolvedBase),
     connectStatus(resolvedBase),
-    connectListChannels(resolvedBase),
   ]);
+  if (!ownedChannels.length) {
+    return {
+      status: statusResponse.status,
+      channels: [],
+      workerVersion: version || undefined,
+      workerOutdated: Boolean(version && !workerSupportsMediaProxy(version)),
+      posts: {},
+    };
+  }
   const useMediaProxy = workerSupportsMediaProxy(version);
-  const entries = await Promise.all(channelResponse.channels.map(async (channel) => {
-    const postResponse = await connectListPosts(resolvedBase, channel.id);
-    let exactPosts = postResponse.posts;
-    if (!workerSupportsMediaProxy(version)) {
-      const mirror = await connectFetchMirror(resolvedBase, channel.username).catch(() => null);
-      if (mirror?.posts?.length) exactPosts = mirror.posts;
-    }
-    return [channel, { ...postResponse, posts: exactPosts }] as const;
+  const entries = await Promise.all(ownedChannels.map(async (channel) => {
+    const mirror = await connectFetchMirror(resolvedBase, channel.username).catch(() => null);
+    return [channel, mirror] as const;
   }));
-  const channels = entries.map(([channel, response]) => {
+  const channels = entries.map(([channel, mirror]) => {
+    if (!mirror) return channel;
     const avatars = resolveChannelAvatars(resolvedBase, {
       username: channel.username,
-      avatarUrl: response.avatarUrl || channel.avatarUrl,
+      avatarUrl: mirror.avatarUrl || channel.avatarUrl,
     }, version);
-    const displayTitle = response.title && response.title !== `@${channel.username}`
-      ? response.title
+    const displayTitle = mirror.title && mirror.title !== `@${channel.username}`
+      ? mirror.title
       : channel.title;
     return {
       ...channel,
+      status: 'active' as const,
+      lastSyncAt: Date.now(),
+      postCount: mirror.posts.length,
       title: displayTitle,
       avatarUrl: avatars.avatarUrl,
       fallbackAvatarUrl: avatars.fallbackAvatarUrl,
-      subscribers: response.subscribers ?? channel.subscribers,
-      route: response.route ?? channel.route,
+      subscribers: mirror.subscribers ?? channel.subscribers,
+      route: mirror.route ?? channel.route,
     };
   });
   return {
@@ -291,10 +347,22 @@ export async function connectListSnapshot(url: string): Promise<ConnectSnapshot>
     channels,
     workerVersion: version || undefined,
     workerOutdated: Boolean(version && !workerSupportsMediaProxy(version)),
-    posts: Object.fromEntries(entries.map(([channel, response]) => [
-      channel.id,
-      useMediaProxy ? response.posts.map((p) => withProxiedMedia(resolvedBase, p)) : response.posts,
-    ])),
+    posts: Object.fromEntries(
+      entries
+        .filter(([, mirror]) => Boolean(mirror))
+        .map(([channel, mirror]) => {
+          const normalized = (mirror!.posts || []).map((post) => ({
+            ...post,
+            id: String(post.externalId || post.id),
+            externalId: String(post.externalId || post.id),
+            channelId: channel.id,
+          }));
+          return [
+            channel.id,
+            useMediaProxy ? normalized.map((p) => withProxiedMedia(resolvedBase, p)) : normalized,
+          ];
+        }),
+    ),
   };
 }
 

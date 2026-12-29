@@ -33,7 +33,7 @@ export interface RelayPublishAttempt {
   error?: string;
 }
 
-// Override with VITE_RELAY_BROKERS (comma separated ws:// / wss:// URLs) for tests or a self-hosted relay.
+// Override with NEXT_PUBLIC_RELAY_BROKERS (comma separated ws:// / wss:// URLs) for tests or a self-hosted relay.
 const ENV_BROKERS = String(process.env.NEXT_PUBLIC_RELAY_BROKERS || '')
   .split(',')
   .map((url) => url.trim())
@@ -46,7 +46,9 @@ export const PUBLIC_RELAY_BROKERS = ENV_BROKERS.length > 0
   : [
       'wss://broker.emqx.io:8084/mqtt',
       'wss://broker.hivemq.com:8884/mqtt',
-      'wss://test.mosquitto.org:8081/mqtt',
+      'wss://broker-cn.emqx.io:8084/mqtt',
+      'wss://mqtt-dashboard.com:8884/mqtt',
+      'wss://mqttdashboard.com:8884/mqtt',
     ];
 
 const encoder = new TextEncoder();

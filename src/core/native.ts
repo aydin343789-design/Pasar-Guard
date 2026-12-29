@@ -23,8 +23,28 @@ export interface NativeResponse {
   data: string;
 }
 
-export type NativeEventName = 'backButton' | 'tick' | 'appState' | 'notificationTap' | 'downloadProgress' | 'nativeMeshFrame' | 'nativeMeshPeer';
-export interface NativeEventData { active?: boolean; chatId?: string; id?: string; percent?: number; payload?: string; connected?: number }
+export type NativeEventName = 'backButton' | 'tick' | 'appState' | 'notificationTap' | 'downloadProgress' | 'nativeMeshFrame' | 'nativeMeshPeer' | 'nativeMeshError';
+
+export interface NativeMeshStats {
+  running?: boolean;
+  connected?: number;
+  nearbyPeers?: number;
+  blePeers?: number;
+  lanPeers?: number;
+  wifiDirectPeers?: number;
+  storedFrames?: number;
+  ephemeralBeacon?: string;
+}
+
+export interface NativeEventData extends NativeMeshStats {
+  active?: boolean;
+  chatId?: string;
+  id?: string;
+  percent?: number;
+  payload?: string;
+  medium?: string;
+  code?: string;
+}
 export interface NativeDownloadSource { url: string; method?: string; headers?: Record<string, string>; body?: string }
 export interface NativeSavedFile { path: string; uri?: string; mimeType?: string }
 
@@ -45,8 +65,11 @@ interface PasargadNativeApi {
   downloadFile(options: { id: string; requests: NativeDownloadSource[]; fileName: string; mimeType?: string }): Promise<NativeSavedFile>;
   openFile(options: { uri: string; mimeType?: string }): Promise<void>;
   requestNativeMeshPermissions(): Promise<void>;
-  startNativeMesh(options: { serviceId: string }): Promise<{ running: boolean }>;
-  sendNativeMesh(options: { payload: string }): Promise<void>;
+  startNativeMesh(options: { serviceId: string; mailbox?: string }): Promise<NativeMeshStats & { running: boolean; frames?: string[] }>;
+  sendNativeMesh(options: { payload: string }): Promise<NativeMeshStats & { peers: number; stored: number }>;
+  getNativeMeshStats(): Promise<NativeMeshStats>;
+  flushNativeMesh(): Promise<NativeMeshStats>;
+  rotateMeshEphemeralId(): Promise<NativeMeshStats>;
   stopNativeMesh(): Promise<void>;
   addListener(eventName: NativeEventName, listener: (data: NativeEventData) => void): Promise<PluginListenerHandle>;
 }
@@ -57,6 +80,27 @@ export const isNativeApp = () => typeof window !== 'undefined' && Capacitor.isNa
 
 export function nativeBridge(): PasargadNativeApi | null {
   return isNativeApp() && Capacitor.isPluginAvailable('PasargadNative') ? plugin : null;
+}
+
+/** Honest capability summary for UI diagnostics (never fabricates native hardware). */
+export function getMeshPlatformCapabilities() {
+  const hasWebBle = typeof navigator !== 'undefined' && 'bluetooth' in navigator;
+  const hasWebRtc = typeof RTCPeerConnection !== 'undefined';
+  const hasBroadcast = typeof BroadcastChannel !== 'undefined';
+  const hasIdb = typeof indexedDB !== 'undefined';
+  const hasBatteryApi = typeof navigator !== 'undefined' && 'getBattery' in navigator;
+  return {
+    runtime: isNativeApp() ? ('android-native' as const) : ('web-browser' as const),
+    nativeNearby: isNativeApp(),
+    nativeBle: isNativeApp(),
+    nativeLan: isNativeApp(),
+    nativeWifiDirect: isNativeApp(),
+    webBluetooth: hasWebBle,
+    webrtcLan: hasWebRtc,
+    broadcastBus: hasBroadcast,
+    persistentIndexedDb: hasIdb,
+    batteryApi: hasBatteryApi,
+  };
 }
 
 export function onNative(eventName: NativeEventName, listener: (data: NativeEventData) => void): () => void {

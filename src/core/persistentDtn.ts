@@ -71,7 +71,7 @@ const IDB_NAME = 'iran-dtn-persistent-v1';
 const IDB_VERSION = 1;
 export const DEFAULT_MAX_DTN_BYTES = 24 * 1024 * 1024; // 24 MiB local metadata/bundle cap
 export const DEFAULT_MAX_OUTBOX_ITEMS = 400;
-export const DEFAULT_OUTBOX_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+export const DEFAULT_OUTBOX_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 
 function hasIndexedDb(): boolean {
   try {
@@ -192,6 +192,12 @@ export function getTransferProgressPercent(cp: Pick<TransferCheckpoint, 'totalCh
  * Persistent DTN & Outbox store backed by IndexedDB in browsers and usable
  * purely in-memory with snapshot export/import in Node.js test environments.
  */
+/** Older versions marked unacknowledged messages as failed after 12 tries; those are resumed. */
+function isWaiting(r: OutboxRecord, now: number): boolean {
+  if (r.status === 'delivered' || r.status === 'expired') return false;
+  return r.policy === 'keep-until-ack' ? now - r.createdAt < DEFAULT_OUTBOX_TTL_MS : r.status !== 'failed' && r.expiresAt > now;
+}
+
 export class PersistentDtnManager {
   private bundles = new Map<string, WireDtnBundle>();
   private outbox = new Map<string, OutboxRecord>();
@@ -237,7 +243,7 @@ export class PersistentDtnManager {
       }
     }
     for (const rec of oRows) {
-      if (rec.expiresAt > now || rec.policy === 'keep-until-ack') {
+      if (isWaiting(rec, now)) {
         this.outbox.set(rec.id, rec);
       } else {
         void idbDelete('outbox', rec.id);
@@ -385,7 +391,7 @@ export class PersistentDtnManager {
       ? 'delivered'
       : rec.policy === 'ttl-expire' && rec.expiresAt <= now
         ? 'expired'
-        : nextRetryCount >= rec.maxRetries
+        : rec.policy !== 'keep-until-ack' && nextRetryCount >= rec.maxRetries
           ? 'failed'
           : 'retrying';
 
@@ -407,8 +413,13 @@ export class PersistentDtnManager {
 
   getDueOutbox(now = Date.now()): OutboxRecord[] {
     return [...this.outbox.values()]
-      .filter((r) => (r.status === 'queued' || r.status === 'retrying') && r.nextRetryAt <= now)
+      .filter((r) => isWaiting(r, now) && r.nextRetryAt <= now)
       .sort((a, b) => b.priority - a.priority || a.createdAt - b.createdAt);
+  }
+
+  /** Everything still undelivered, ignoring back-off (a new route just opened). */
+  getWaitingOutbox(now = Date.now()): OutboxRecord[] {
+    return [...this.outbox.values()].filter((r) => isWaiting(r, now)).sort((a, b) => a.createdAt - b.createdAt);
   }
 
   listOutbox(): OutboxRecord[] {

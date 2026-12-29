@@ -7,6 +7,9 @@ export type DeliveryStatus = 'queued' | 'relayed' | 'delivered';
 export type MessageMediaKind = 'image' | 'file' | 'voice';
 export type ThemeMode = 'light' | 'dark';
 
+/** Manual relay region preset (zero GPS / IP tracking; latency is measured locally). */
+export type RelayRegion = 'auto' | 'eu' | 'us' | 'asia' | 'me' | 'global';
+
 export interface LocalIdentity {
   id: string; // short hex derived from Ed25519 pubkey
   displayName: string;
@@ -19,6 +22,8 @@ export interface LocalIdentity {
   x25519Public: string; // base64url (32 bytes)
   mailboxTag: string; // opaque tag derived via SHA-256(x25519Public) for blind relays
   createdAt: number;
+  preferredRelayRegion?: RelayRegion; // manual region filter (zero GPS/IP tracking)
+  subscribedConnectChannels?: string[]; // personal per-user Telegram channel IDs (never leaked to others)
 }
 
 export interface ContactCard {
@@ -261,6 +266,7 @@ export interface AppSettings {
   acceptNewChats?: boolean;
   meshOnly?: boolean;
   meshForward?: boolean;
+  preferredRelayRegion?: RelayRegion; // manual region filter (zero GPS/IP tracking)
   cloudUrl?: string; // optional Cloudflare Worker relay (offline inbox + web push + reel cache)
   vapidKey?: string; // VAPID public key of the worker push service
   cloudUploadReels?: boolean; // cache my reels on the worker so they stay available
@@ -283,7 +289,8 @@ export interface BlindRelayNode {
   id: string;
   name: string;
   url: string;
-  kind: 'local-blind-pool' | 'google-apps-script' | 'websocket' | 'mqtt-websocket';
+  kind: 'local-blind-pool' | 'google-apps-script' | 'websocket' | 'mqtt-websocket' | 'nostr-relay' | 'personal-relay';
+  region?: RelayRegion;
   isPublic: boolean;
   enabled: boolean;
   latencyMs: number;

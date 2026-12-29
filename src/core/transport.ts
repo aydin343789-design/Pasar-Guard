@@ -1,3 +1,4 @@
+import { EXTRA_PUBLIC_RELAYS } from './relayList';
 import { capBySize } from './storage';
 import { bytesToHex, randomBytes, utf8ToBytes } from './encoding';
 import type {
@@ -19,6 +20,7 @@ export const DEFAULT_RELAYS: BlindRelayNode[] = [
     name: 'رله عمومی اصلی (EMQX)',
     url: 'wss://broker.emqx.io:8084/mqtt',
     kind: 'mqtt-websocket',
+    region: 'global',
     isPublic: true,
     enabled: true,
     latencyMs: 65,
@@ -30,12 +32,14 @@ export const DEFAULT_RELAYS: BlindRelayNode[] = [
     name: 'رله عمومی همزمان (HiveMQ)',
     url: 'wss://broker.hivemq.com:8884/mqtt',
     kind: 'mqtt-websocket',
+    region: 'eu',
     isPublic: true,
     enabled: true,
     latencyMs: 95,
     storedCount: 0,
     note: 'رله عمومی دوم که همزمان با رله اصلی متصل می‌شود.',
   },
+  ...EXTRA_PUBLIC_RELAYS,
   {
     id: 'relay-local-blind',
     name: 'رله کور محلی (صندوق اشتراکی مرورگر)',
@@ -74,11 +78,12 @@ export const DEFAULT_RELAYS: BlindRelayNode[] = [
     name: 'رله عمومی پشتیبان (Mosquitto)',
     url: 'wss://test.mosquitto.org:8081/mqtt',
     kind: 'mqtt-websocket',
+    region: 'eu',
     isPublic: true,
-    enabled: true,
+    enabled: false,
     latencyMs: 140,
     storedCount: 0,
-    note: 'بروکر پشتیبان سوم همزمان برای سریع‌ترین تحویل و تاب‌آوری بیشتر (اضافه‌شده در نسخهٔ مسیرچندگانه).',
+    note: 'بروکر پشتیبان Eclipse (در برخی شبکه‌ها کند است و به صورت دستی قابل روشن‌کردن است).',
   },
   {
     id: 'relay-volunteer-eu',
@@ -229,6 +234,36 @@ export async function pushToExternalRelay(
   return false;
 }
 
+/** Pulls sealed GEREH1 envelopes waiting in a user-configured Google Apps Script or WebSocket relay. */
+export async function pullFromExternalRelay(
+  relay: BlindRelayNode,
+  mailboxTags: string[],
+): Promise<Array<{ id: string; wire: string }>> {
+  if (!relay.enabled || !mailboxTags.length) return [];
+  if (relay.url.includes('YOUR-RELAY') || relay.url.includes('.invalid')) return [];
+  try {
+    if (relay.kind === 'google-apps-script' && relay.url.startsWith('https://')) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5500);
+      const sep = relay.url.includes('?') ? '&' : '?';
+      const res = await fetch(`${relay.url}${sep}action=get&tags=${encodeURIComponent(mailboxTags.slice(0, 40).join(','))}`, {
+        method: 'GET',
+        credentials: 'omit',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return [];
+      const data = (await res.json().catch(() => ({}))) as { messages?: Array<{ id?: string; wire?: string }> };
+      return (data.messages || []).filter(
+        (m): m is { id: string; wire: string } => typeof m?.id === 'string' && typeof m?.wire === 'string' && m.wire.startsWith('GEREH1:')
+      );
+    }
+  } catch {
+    return [];
+  }
+  return [];
+}
+
 // =====================================================
 // Pluggable Nearby / Mesh Broadcast Bus (Live P2P Tabs)
 // =====================================================
@@ -255,6 +290,11 @@ type BusFrame =
       transport: TransportMode;
     }
   | {
+      kind: 'social';
+      fromTabId: string;
+      payload: string;
+    }
+  | {
       kind: 'ack';
       fromTabId: string;
       envelopeId: string;
@@ -269,6 +309,7 @@ export interface TransportBusHandlers {
     wire: string;
     transport: TransportMode;
   }) => void;
+  onIncomingSocial?: (payload: string) => void;
   onDeliveryAck: (envelopeId: string) => void;
   onPresenceQuery: () => void;
 }
@@ -334,6 +375,14 @@ export class PluggableTransportBus {
     });
   }
 
+  broadcastSocial(payload: string) {
+    this.post({
+      kind: 'social',
+      fromTabId: this.tabId,
+      payload,
+    });
+  }
+
   sendAck(envelopeId: string) {
     this.post({
       kind: 'ack',
@@ -369,6 +418,9 @@ export class PluggableTransportBus {
         wire: frame.wire,
         transport: frame.transport,
       });
+    } else if (frame.kind === 'social') {
+      if (frame.fromTabId === this.tabId) return;
+      this.handlers.onIncomingSocial?.(frame.payload);
     } else if (frame.kind === 'ack') {
       if (frame.fromTabId === this.tabId) return;
       this.handlers.onDeliveryAck(frame.envelopeId);

@@ -278,16 +278,17 @@ export async function cloudListChannelMessages(url: string, channelId: string, l
   } catch { return []; }
 }
 
-/** Load and cryptographically validate public reel records from the D1 index. */
-export async function cloudListReels(url: string, limit = 30): Promise<CyrusRecord[]> {
-  const res = await call(url, `/api/v1/reels?limit=${Math.min(50, Math.max(1, limit))}`, null, 10_000, 'GET');
+/** Load and cryptographically validate public Iranstagram records (reels & stories) from the D1 index. */
+export async function cloudListReels(url: string, limit = 50): Promise<CyrusRecord[]> {
+  const res = await call(url, `/api/v1/reels?limit=${Math.min(100, Math.max(1, limit))}`, null, 10_000, 'GET');
   if (!res?.ok) return [];
   try {
     const data = await res.json() as { reels?: Array<{ id?: string; wire?: string }> };
     const records = await Promise.all((data.reels || []).map(async (row) => {
       if (!row.wire || !row.id) return null;
-      return readCyrusRecord({ id: row.id, kind: 'social', bytes: row.wire.length,
-        expiresAt: Date.now() + CYRUS_MEDIA_PIECE, body: new Blob([row.wire], { type: 'application/json' }) });
+      const raw = row.wire.startsWith('GEREH1:{') ? row.wire.slice('GEREH1:'.length) : row.wire;
+      return readCyrusRecord({ id: row.id, kind: 'social', bytes: raw.length,
+        expiresAt: Date.now() + CYRUS_MEDIA_PIECE, body: new Blob([raw], { type: 'application/json' }) });
     }));
     return records.filter((record): record is CyrusRecord => Boolean(record));
   } catch { return []; }

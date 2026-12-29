@@ -1,6 +1,8 @@
 import React from 'react';
 import {
   BookOpen,
+  Clapperboard,
+  Server,
   Copy,
   KeyRound,
   Lock,
@@ -34,6 +36,8 @@ interface NavDrawerProps {
   onOpenSettings: () => void;
   onLockNow: () => void;
   onOpenHelp: () => void;
+  onOpenRelays: () => void;
+  onOpenStudio: () => void;
   onOpenContact: () => void;
 }
 
@@ -55,6 +59,8 @@ export const NavDrawer: React.FC<NavDrawerProps> = ({
   onOpenSettings,
   onLockNow,
   onOpenHelp,
+  onOpenRelays,
+  onOpenStudio,
   onOpenContact,
 }) => {
   if (!open) return null;
@@ -145,6 +151,8 @@ export const NavDrawer: React.FC<NavDrawerProps> = ({
             label="تنظیمات"
             onClick={() => run(onOpenSettings)}
           />
+          <DrawerRow icon={<Server size={19} />} label="رله‌ها" onClick={() => run(onOpenRelays)} />
+          <DrawerRow icon={<Clapperboard size={19} />} label="استودیوی ساخت ویدئو" onClick={() => run(onOpenStudio)} />
           <DrawerRow
             icon={<BookOpen size={19} />}
             label="آموزش همهٔ بخش‌ها"

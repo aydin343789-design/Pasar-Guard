@@ -442,3 +442,28 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .msg-like[aria-pressed="true"] { color: #e53935; }
 .msg-like:active { transform: scale(1.25); }
 @media (hover: none) { .msg-like { opacity: .85; } }
+
+/* Compact message menu */
+.msg-menu { position: fixed; z-index: 90; width: 172px; max-height: calc(100dvh - 16px); overflow-y: auto; padding: 4px; border: 1px solid var(--tg-border); border-radius: 12px; background: var(--tg-modal-bg); color: var(--tg-text); box-shadow: 0 10px 30px rgb(0 0 0 / .22); }
+.msg-menu-reactions { display: grid; grid-template-columns: repeat(6, 1fr); padding-bottom: 4px; margin-bottom: 4px; border-bottom: 1px solid var(--tg-border); }
+.msg-menu .msg-menu-reactions button { width: auto; height: 27px; display: grid; place-items: center; border-radius: 7px; font-size: 14px; cursor: pointer; }
+.msg-menu-reactions button:hover { background: var(--tg-bg-hover); }
+.msg-menu-list { display: flex; flex-direction: column; }
+.msg-menu .msg-menu-list button { padding: 6px 8px; border-radius: 7px; font-size: 12px; text-align: start; }
+@media (pointer: coarse) { .msg-menu .msg-menu-list button { padding-block: 9px; } .msg-menu .msg-menu-reactions button { height: 32px; } }
+
+/* Relays */
+.relay-body { display: grid; gap: 12px; }
+.relay-body h3 { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 780; }
+.relay-note { font-size: 12px; line-height: 1.9; color: var(--pas-quiet); }
+.relay-note b { color: var(--pas-ink); }
+.relay-add { display: grid; gap: 8px; font-size: 12px; }
+.relay-add label { font-weight: 780; }
+.relay-add input { width: 100%; padding: 9px 10px; border: 1px solid var(--pas-line); border-radius: 9px; background: var(--tg-input-bg); color: var(--pas-ink); }
+.relay-add > div { display: flex; gap: 8px; }
+.relay-row { display: flex; align-items: center; gap: 10px; min-height: 46px; border-bottom: 1px solid var(--pas-line); }
+.relay-row > div { flex: 1; min-width: 0; }
+.relay-row strong, .relay-row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.relay-row small { color: var(--pas-quiet); font-size: 11px; }
+.relay-row input { width: 18px; height: 18px; accent-color: var(--tg-accent); }
+@media (max-width: 767px) { .relay-button span { display: none; } }

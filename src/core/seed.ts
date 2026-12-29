@@ -424,21 +424,26 @@ export function upgradeStateIfNeeded(input: GerehAppState): GerehAppState {
     };
   }
 
-  // Ensure EMQX (fast primary) and HiveMQ (parallel backup) are both present and enabled
+  // Ensure EMQX and HiveMQ are present; the user's own on/off choice is kept
   const existingRelays = (state.relays || []).map((r) =>
     r.url.includes('test.mosquitto.org') ? { ...r, enabled: false } : r
   );
   const emqx = existingRelays.find((r) => r.url.includes('broker.emqx.io')) || { ...DEFAULT_RELAYS[0] };
   const hive = existingRelays.find((r) => r.url.includes('broker.hivemq.com')) || { ...DEFAULT_RELAYS[1] };
   const relays = [
-    { ...emqx, enabled: true, kind: 'mqtt-websocket' as const },
-    { ...hive, enabled: true, kind: 'mqtt-websocket' as const },
+    { ...emqx, kind: 'mqtt-websocket' as const },
+    { ...hive, kind: 'mqtt-websocket' as const },
     ...existingRelays.filter(
       (r) => !r.url.includes('broker.emqx.io') && !r.url.includes('broker.hivemq.com')
     ),
   ];
 
-  // Merge any missing default relays (Google backup slots, etc.)
+  // Backfill region tags and merge any missing default relays
+  const defaultByUrl = new Map(DEFAULT_RELAYS.map((d) => [d.url, d]));
+  for (let i = 0; i < relays.length; i += 1) {
+    const def = defaultByUrl.get(relays[i].url);
+    if (def?.region && !relays[i].region) relays[i] = { ...relays[i], region: def.region };
+  }
   const existingIds = new Set(relays.map((r) => r.id));
   const existingUrls = new Set(relays.map((r) => r.url));
   for (const def of DEFAULT_RELAYS) {
