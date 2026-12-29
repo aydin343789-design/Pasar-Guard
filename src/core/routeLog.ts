@@ -39,6 +39,8 @@ export interface RouteMetricEntry {
   windowStart: number;
   direction: RouteDirection;
   route: RouteChannel;
+  /** Public relay host label only; never a mailbox, peer id, key, or URL path. */
+  relayLabel?: string;
   outcome: RouteOutcome;
   payloadKind: RoutePayloadKind;
   errorCode: RouteErrorCode;
@@ -154,6 +156,7 @@ const ERROR_CODES = new Set<RouteErrorCode>(['none', 'offline', 'timeout', 'netw
 export function recordRouteLog(input: {
   direction: RouteDirection;
   route: RouteChannel;
+  relayLabel?: string;
   outcome: RouteOutcome;
   payloadKind?: RoutePayloadKind;
   errorCode?: RouteErrorCode | string;
@@ -171,6 +174,7 @@ export function recordRouteLog(input: {
     windowStart: Math.floor(ts / WINDOW_MS) * WINDOW_MS,
     direction: input.direction,
     route: input.route,
+    relayLabel: input.relayLabel?.replace(/^wss?:\/\//i, '').split('/')[0].slice(0, 80) || undefined,
     outcome: input.outcome,
     payloadKind: input.payloadKind || 'unknown',
     errorCode,
@@ -185,7 +189,7 @@ export function recordRouteLog(input: {
   if (found) {
     const updated = current.map((entry) => entry === found ? { ...entry, count: entry.count + 1, totalBytes: entry.totalBytes + Math.max(0, Math.floor(input.sizeBytes || 0)) } : entry);
     persist(updated);
-    return updated.find((entry) => entry === found || entry.windowStart === found.windowStart && entry.direction === found.direction && entry.route === found.route && entry.outcome === found.outcome && entry.errorCode === found.errorCode && entry.sizeBucket === found.sizeBucket && entry.latencyBucket === found.latencyBucket && entry.hopBucket === found.hopBucket && entry.retryBucket === found.retryBucket && entry.queueDepthBucket === found.queueDepthBucket) as RouteMetricEntry;
+    return updated.find((entry) => entry === found || entry.windowStart === found.windowStart && entry.direction === found.direction && entry.route === found.route && entry.relayLabel === found.relayLabel && entry.outcome === found.outcome && entry.errorCode === found.errorCode && entry.payloadKind === found.payloadKind && entry.sizeBucket === found.sizeBucket && entry.latencyBucket === found.latencyBucket && entry.hopBucket === found.hopBucket && entry.retryBucket === found.retryBucket && entry.queueDepthBucket === found.queueDepthBucket) as RouteMetricEntry;
   }
   const created: RouteMetricEntry = { ...metric, count: 1, totalBytes: Math.max(0, Math.floor(input.sizeBytes || 0)) };
   persist([...current, created]);

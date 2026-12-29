@@ -247,6 +247,10 @@
   border: 0;
 }
 
+.ig-story-ring.is-own.has-story {
+  background: linear-gradient(135deg, #feda75 0%, #fa7e1e 32%, #d62976 68%, #962fbf 100%);
+}
+
 .ig-story-ring img,
 .ig-story-ring > svg {
   width: 100%;

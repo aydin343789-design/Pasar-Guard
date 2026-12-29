@@ -659,7 +659,7 @@ export function CyrusHome({
                 <section className="ig-stories-tray" aria-label="استوری‌ها">
                   <div className="story-line no-scrollbar">
                     <button type="button" className={`story-control is-own ${myStories.length ? 'has-story' : ''}`} onClick={() => myStories.length ? openViewer(myStories, 0) : start('story')}>
-                      <span className="story-ring ig-story-ring is-own">
+                      <span className={`story-ring ig-story-ring is-own ${myStories.length ? 'has-story' : ''}`}>
                         {myStories[0]?.cover ? <img src={myStories[0].cover} alt="" /> : myProfile.avatar ? <img src={myProfile.avatar} alt="" /> : <UserRound size={26} strokeWidth={1.6} />}
                         <b><Plus size={13} strokeWidth={2.8} /></b>
                       </span>

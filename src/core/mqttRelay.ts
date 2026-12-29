@@ -24,7 +24,13 @@ export interface RelayConnectionSnapshot {
 
 export interface RelayHandlers {
   onStatus: (snapshot: RelayConnectionSnapshot) => void;
-  onMessage: (topic: string, payload: string) => void;
+  onMessage: (topic: string, payload: string, relayUrl?: string) => void;
+}
+
+export interface RelayPublishAttempt {
+  relayUrl: string;
+  sent: boolean;
+  error?: string;
 }
 
 // Override with VITE_RELAY_BROKERS (comma separated ws:// / wss:// URLs) for tests or a self-hosted relay.
@@ -365,7 +371,7 @@ export class PublicMqttRelay {
           onReady: (conn) => this.handleBrokerReady(conn),
           onMessage: (topic, payload) => {
             this.receivedCount += 1;
-            this.handlers.onMessage(topic, payload);
+            this.handlers.onMessage(topic, payload, url);
             this.emitStatus();
           },
         })
@@ -455,21 +461,28 @@ export class PublicMqttRelay {
   }
 
   publish(topic: string, payload: string, retain = false): boolean {
+    return this.publishDetailed(topic, payload, retain).some((attempt) => attempt.sent);
+  }
+
+  publishDetailed(topic: string, payload: string, retain = false): RelayPublishAttempt[] {
+    const attempts: RelayPublishAttempt[] = [];
     let anySent = false;
     for (const conn of this.connections) {
-      if (conn.publish(topic, payload, retain)) {
+      const sent = conn.publish(topic, payload, retain);
+      attempts.push({ relayUrl: conn.url, sent, error: sent ? undefined : conn.lastError || (conn.connected ? 'publish-rejected' : 'not-connected') });
+      if (sent) {
         anySent = true;
       }
     }
     if (anySent) {
       this.publishedCount += 1;
       this.emitStatus();
-      return true;
+      return attempts;
     }
     // Queue while connecting so user sends aren't dropped on startup
     this.pendingQueue.push({ topic, payload, retain, at: Date.now() });
     if (this.pendingQueue.length > 80) this.pendingQueue.shift();
-    return false;
+    return attempts;
   }
 
   close() {

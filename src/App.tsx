@@ -181,8 +181,8 @@ function routeErrorCode(error: unknown): RouteErrorCode {
   return 'unknown';
 }
 
-function logRoute(direction: 'send' | 'receive' | 'retry' | 'forward', transport: string, outcome: 'delivered' | 'relayed' | 'queued' | 'failed' | 'rejected', payloadKind: RoutePayloadKind = 'unknown', details?: { sizeBytes?: number; error?: unknown; retryCount?: number; queueDepth?: number; latencyMs?: number }) {
-  recordRouteLog({ direction, route: mapTransportToRoute(transport), outcome, payloadKind, sizeBytes: details?.sizeBytes, errorCode: outcome === 'failed' || outcome === 'rejected' ? routeErrorCode(details?.error) : 'none', retryCount: details?.retryCount, queueDepth: details?.queueDepth, latencyMs: details?.latencyMs });
+function logRoute(direction: 'send' | 'receive' | 'retry' | 'forward', transport: string, outcome: 'delivered' | 'relayed' | 'queued' | 'failed' | 'rejected', payloadKind: RoutePayloadKind = 'unknown', details?: { sizeBytes?: number; error?: unknown; relayLabel?: string; retryCount?: number; queueDepth?: number; latencyMs?: number }) {
+  recordRouteLog({ direction, route: mapTransportToRoute(transport), relayLabel: details?.relayLabel, outcome, payloadKind, sizeBytes: details?.sizeBytes, errorCode: outcome === 'failed' || outcome === 'rejected' ? routeErrorCode(details?.error) : 'none', retryCount: details?.retryCount, queueDepth: details?.queueDepth, latencyMs: details?.latencyMs });
 }
 
 function encodeNativeMeshPayload(value: string): string {
@@ -1566,7 +1566,8 @@ export function App() {
       relayRef.current = new PublicMqttRelay(
         {
           onStatus: setRelayStatus,
-          onMessage: (topic, payload) => {
+          onMessage: (topic, payload, relayUrl) => {
+            logRoute('receive', 'mqtt', 'relayed', isCyrusNetTopic(topic) ? 'social' : topic.includes('/ack/') ? 'ack' : 'unknown', { sizeBytes: payload.length, relayLabel: relayUrl });
             // 0. Global Cyrus feed (reels, likes, comments, moderation, reel media)
             if (isCyrusNetTopic(topic)) {
               netRef.current?.handleMessage(topic, payload);
@@ -1949,8 +1950,9 @@ export function App() {
       busRef.current?.broadcastEnvelope(proof.envelopeId, proof.mailboxTag, proof.wirePacket, 'nearby');
     }
     if (!localOnly) {
-      const sent = relayRef.current?.publish(topic, proof.wirePacket) === true;
-      logRoute('send', 'mqtt', sent ? 'relayed' : 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error: sent ? undefined : 'relay-unavailable' });
+      const attempts = relayRef.current?.publishDetailed(topic, proof.wirePacket) || [];
+      if (attempts.length === 0) logRoute('send', 'mqtt', 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error: 'relay-unavailable' });
+      for (const attempt of attempts) logRoute('send', 'mqtt', attempt.sent ? 'relayed' : 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error: attempt.error, relayLabel: attempt.relayUrl });
     } else {
       logRoute('send', 'dtn', 'queued', payloadKind, { sizeBytes: proof.wirePacket.length, queueDepth: dtnRef.current?.listOutbox().length });
     }
