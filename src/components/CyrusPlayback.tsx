@@ -240,6 +240,7 @@ function CyrusStage({ post, reaction, actions, social, mesh, assetVersion, own, 
   const { src, status, progress } = useCyrusSource(post, mesh, social.netRef, assetVersion + retry * 1000, true);
   const isVideo = post.mime.startsWith('video/');
   const [playing, setPlaying] = useState(true);
+  const [videoReady, setVideoReady] = useState(false);
   const [holding, setHolding] = useState(false);
   const [failed, setFailed] = useState(false);
   const [deletePrompt, setDeletePrompt] = useState(false);
@@ -258,6 +259,11 @@ function CyrusStage({ post, reaction, actions, social, mesh, assetVersion, own, 
   nextStory.current = story?.onNext;
   const isStory = Boolean(story);
   const effectivePaused = paused || holding || Boolean(sheet) || Boolean(replyReplyFocus());
+
+  useEffect(() => {
+    setVideoReady(false);
+    setFailed(false);
+  }, [post.id, post.asset?.id, post.sampleUrl]);
 
   function replyReplyFocus() {
     return typeof document !== 'undefined' && document.activeElement?.classList.contains('ig-story-reply-input');
@@ -345,22 +351,27 @@ function CyrusStage({ post, reaction, actions, social, mesh, assetVersion, own, 
 
   return (
     <div className={`cyrus-stage ig-stage ${isStory ? 'is-story' : 'is-reel'}`}>
-      {isVideo && src && !failed ? (
-        <video
-          ref={video}
-          playsInline
-          muted={muted}
-          src={src}
-          poster={post.cover}
-          loop={!isStory}
-          preload="auto"
-          onError={() => setFailed(true)}
-          onEnded={() => nextStory.current?.()}
-          onTimeUpdate={(e) => {
-            const { currentTime, duration } = e.currentTarget;
-            if (isStory && duration > 0 && Number.isFinite(duration)) setProgressRatio(currentTime / duration);
-          }}
-        />
+      {isVideo ? (
+        <>
+          <img className="cyrus-stage-cover" src={post.cover} alt="" aria-hidden="true" />
+          {src && !failed && <video
+            ref={video}
+            playsInline
+            muted={muted}
+            src={src}
+            poster={post.cover}
+            loop={!isStory}
+            preload="auto"
+            style={{ opacity: videoReady ? 1 : 0 }}
+            onLoadedData={() => setVideoReady(true)}
+            onError={() => { setVideoReady(false); setFailed(true); }}
+            onEnded={() => nextStory.current?.()}
+            onTimeUpdate={(e) => {
+              const { currentTime, duration } = e.currentTarget;
+              if (isStory && duration > 0 && Number.isFinite(duration)) setProgressRatio(currentTime / duration);
+            }}
+          />}
+        </>
       ) : (
         <img src={src && !isVideo && !failed ? src : post.cover} alt="" onError={() => { if (!isVideo && src) setFailed(true); }} />
       )}

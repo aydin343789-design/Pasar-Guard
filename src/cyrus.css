@@ -1116,6 +1116,17 @@
   object-fit: contain;
 }
 
+.cyrus-stage > .cyrus-stage-cover {
+  z-index: 0;
+  object-fit: cover;
+  background: #182b3b;
+}
+
+.cyrus-stage > video {
+  z-index: 1;
+  transition: opacity 0.18s ease;
+}
+
 .cyrus-stage.is-reel > img {
   object-fit: cover;
 }

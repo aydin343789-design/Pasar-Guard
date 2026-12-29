@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Camera, Clapperboard, Film, ImagePlus, LoaderCircle, Trash2, Upload, UserRound, X } from 'lucide-react';
 import type { CyrusPost, CyrusProfile } from '../core/cyrus';
-import { CYRUS_IMAGE_ACCEPT, CYRUS_VIDEO_ACCEPT, cyrusMediaError, prepareCyrusAvatar, prepareCyrusMedia, type PreparedCyrusMedia } from '../core/cyrusMedia';
+import { CYRUS_IMAGE_ACCEPT, CYRUS_VIDEO_ACCEPT, createCyrusVideoCover, cyrusMediaError, prepareCyrusAvatar, prepareCyrusMedia, type PreparedCyrusMedia } from '../core/cyrusMedia';
 import { formatBytesFa, formatDurationFa, pickAvatarColor, toFaDigits } from '../core/encoding';
 import { Avatar } from './Avatar';
 
@@ -96,9 +96,27 @@ export function CyrusPostEditor({ initial, onPublish, onClose }: {
   const [stage, setStage] = useState<keyof typeof stageLabels | 'posting' | null>(null);
   const [progress, setProgress] = useState<number>();
   const [error, setError] = useState('');
+  const [coverTime, setCoverTime] = useState(0);
+  const [previewUrl, setPreviewUrl] = useState<string>();
   const task = useRef<AbortController | null>(null);
+  const sourcePreview = useRef<PreparedCyrusMedia | null>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => () => task.current?.abort(), []);
+  useEffect(() => {
+    if (!preview?.media) { setPreviewUrl(undefined); return; }
+    const url = URL.createObjectURL(preview.media);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [preview?.media]);
+  useEffect(() => {
+    const base = sourcePreview.current;
+    if (!base || format !== 'reel' || !base.media.type.startsWith('video/')) return;
+    const controller = new AbortController();
+    void createCyrusVideoCover(base.media, coverTime, controller.signal).then((cover) => {
+      if (!controller.signal.aborted) setPreview((current) => current?.media === base.media ? { ...base, cover } : current);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [coverTime, format]);
   const busy = stage !== null;
 
   const select = async (file: File | undefined, field?: HTMLInputElement) => {
@@ -107,6 +125,8 @@ export function CyrusPostEditor({ initial, onPublish, onClose }: {
     const controller = new AbortController();
     task.current = controller;
     setPreview(null);
+    sourcePreview.current = null;
+    setCoverTime(0);
     setError('');
     setStage('copy');
     let last = -1;
@@ -120,7 +140,11 @@ export function CyrusPostEditor({ initial, onPublish, onClose }: {
         setStage(label);
         setProgress(value);
       }, controller.signal);
-      if (!controller.signal.aborted) setPreview(prepared);
+      if (!controller.signal.aborted) {
+        sourcePreview.current = prepared;
+        setPreview(prepared);
+        setCoverTime(0);
+      }
     } catch (error) {
       if (!controller.signal.aborted) setError(cyrusMediaError(error));
     } finally {
@@ -166,6 +190,24 @@ export function CyrusPostEditor({ initial, onPublish, onClose }: {
             <small>{preview ? `${formatDurationFa(preview.duration)} · ${formatBytesFa(preview.media.size)}` : format === 'reel' ? 'ویدیو ۳ ثانیه تا ۳ دقیقه' : 'عکس یا ویدیو تا ۶۰ ثانیه؛ نمایش برای ۲۴ ساعت'}</small>
             {preview && !busy && <span className="cyrus-replace-file">تغییر فایل</span>}
           </button>
+          {preview && format === 'reel' && previewUrl && (
+            <div className="cyrus-video-edit-panel">
+              <video src={previewUrl} controls playsInline preload="metadata" poster={preview.cover} aria-label="پیش‌نمایش ویدئوی ریلز" />
+              <label>
+                تصویر جلد ریلز را انتخاب کنید
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.max(0.1, preview.duration)}
+                  step={0.1}
+                  value={Math.min(coverTime, preview.duration)}
+                  onChange={(e) => setCoverTime(Number(e.currentTarget.value))}
+                  aria-label="زمان تصویر جلد"
+                />
+                <small>{formatDurationFa(coverTime)} از {formatDurationFa(preview.duration)}</small>
+              </label>
+            </div>
+          )}
           {!preview && !busy && <p className="cyrus-upload-hint">ویدیوهای حجیم در صورت پشتیبانی مرورگر، پیش از انتشار روی همین دستگاه فشرده می‌شوند.</p>}
           {preview?.compressed && preview.originalSize > preview.media.size && <p className="cyrus-upload-hint is-ready" role="status">{formatBytesFa(preview.originalSize)} به {formatBytesFa(preview.media.size)} کاهش یافت.</p>}
           {stage && <div className="cyrus-upload-progress" role="status"><span>{stage === 'posting' ? 'در حال ذخیرهٔ انتشار…' : stageLabels[stage]}</span>{progress !== undefined && <span>{toFaDigits(Math.round(progress * 100))}٪</span>}<progress value={progress} max={1} /></div>}

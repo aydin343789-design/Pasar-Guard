@@ -239,6 +239,27 @@ async function inspectVideo(blob: Blob, format: CyrusPost['format'], signal?: Ab
   }
 }
 
+/** Extracts a user-selected video frame as the encrypted post/story cover. */
+export async function createCyrusVideoCover(blob: Blob, time: number, signal?: AbortSignal): Promise<string> {
+  const url = URL.createObjectURL(blob);
+  const element = document.createElement('video');
+  element.preload = 'auto';
+  element.muted = true;
+  element.playsInline = true;
+  try {
+    await waitForMedia(element, ['loadedmetadata'], () => { element.src = url; }, signal);
+    const duration = Number.isFinite(element.duration) ? element.duration : 0;
+    const target = Math.max(0, Math.min(duration || 0, time));
+    await waitForMedia(element, ['seeked', 'loadeddata'], () => { element.currentTime = target; }, signal, 6500);
+    check(signal);
+    return jpeg(element, element.videoWidth, element.videoHeight, COVER_LIMIT, 368);
+  } finally {
+    element.removeAttribute('src');
+    element.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
 async function compressVideo(blob: Blob, format: CyrusPost['format'], notify?: Progress, signal?: AbortSignal) {
   const input = new Input({ source: new BlobSource(blob), formats: INPUT_FORMATS });
   const dispose = () => input.dispose();
