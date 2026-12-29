@@ -8,7 +8,6 @@ import {
   CheckCheck,
   Clock,
   Copy,
-  Heart,
   ExternalLink,
   Eye,
   FileText,
@@ -85,6 +84,7 @@ interface ChatWindowProps {
     asset?: MeshItem;
   }) => boolean | void | Promise<boolean | void>;
   onDownloadLarge: (media: MediaAttachment) => void;
+  onResolveLarge?: (media: MediaAttachment) => Promise<string | null>;
   onInspectMessage?: (msg: ChatMessage) => void;
   onDeleteMessage: (chatId: string, msgId: string) => void;
   onToggleReaction: (chatId: string, msgId: string, emoji: string) => void;
@@ -100,7 +100,7 @@ interface ChatWindowProps {
   onRefreshChannel?: (connectChannelId: string) => Promise<number>;
 }
 
-const QUICK_REACTIONS = ['👍', '❤️', '🔥', '😂', '👏', '🔐'];
+const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '😡', '🔥', '👏', '🎉', '🙏', '💯', '🤔'];
 const EMOJI_GRID = [
   '😊', '😂', '❤️', '🙏', '👍', '👏', '🔥', '✨',
   '😍', '🤝', '🎉', '💯', '🤔', '😎', '🥳', '😌',
@@ -171,6 +171,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onBack,
   onSendMessage,
   onDownloadLarge,
+  onResolveLarge,
   onInspectMessage: _onInspectMessage,
   onDeleteMessage,
   onToggleReaction,
@@ -198,6 +199,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeActionMsgId, setActiveActionMsgId] = useState<string | null>(null);
+  const [actionMenuPosition, setActionMenuPosition] = useState<{ x: number; y: number } | null>(null);
   // Android back closes these one at a time before leaving the chat.
   useBackLayer(showAttachMenu, () => setShowAttachMenu(false));
   useBackLayer(showEmojiPicker, () => setShowEmojiPicker(false));
@@ -225,6 +227,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   const msgNodesRef = useRef<Record<string, HTMLDivElement | null>>({});
   const moreRef = useRef<HTMLDivElement | null>(null);
   const lastChatRef = useRef<string | undefined>(undefined);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressPointRef = useRef<{ x: number; y: number } | null>(null);
 
   // Reset transient UI when switching chats
   useEffect(() => {
@@ -239,6 +243,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     setSearchOpen(false);
     setSearchQuery('');
     setActiveActionMsgId(null);
+    setActionMenuPosition(null);
   }, [chat?.id]);
 
   // Scroll smoothly to latest message
@@ -265,8 +270,20 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     return () => {
       if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
     };
   }, []);
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = null;
+    longPressPointRef.current = null;
+  };
+
+  const openMessageActions = (msgId: string, x: number, y: number) => {
+    setActiveActionMsgId(msgId);
+    setActionMenuPosition({ x, y });
+  };
 
   const safetyEmojis = useMemo(() => {
     if (!contact) return [];
@@ -907,7 +924,6 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
             const isOut = msg.outgoing && (chat.kind !== 'channel' || isOpenPublicChannel);
             const actionsVisible = activeActionMsgId === msg.id;
-            const liked = Boolean(msg.reactions?.[LIKE]?.includes(identity.id));
             // A bot file that is not on the device yet: show a download card only.
             const remoteFile = !isAlbum(msg) && msg.media?.botRef && !msg.media.dataUrl ? msg.media : null;
 
@@ -947,9 +963,33 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     if (selectedText && anchor && e.currentTarget.contains(anchor)) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    setActiveActionMsgId(actionsVisible ? null : msg.id);
+                    if (actionsVisible) {
+                      setActiveActionMsgId(null);
+                      setActionMenuPosition(null);
+                    } else {
+                      openMessageActions(msg.id, e.clientX, e.clientY);
+                    }
                   }}
+                  onPointerDown={(e) => {
+                    if (msg.isSystem || e.pointerType === 'mouse' && e.button !== 0) return;
+                    const target = e.target as Element;
+                    if (target.closest('button, a, img, video, audio, input, textarea, select')) return;
+                    cancelLongPress();
+                    longPressPointRef.current = { x: e.clientX, y: e.clientY };
+                    longPressTimerRef.current = window.setTimeout(() => {
+                      const point = longPressPointRef.current;
+                      if (point) openMessageActions(msg.id, point.x, point.y);
+                      cancelLongPress();
+                    }, 800);
+                  }}
+                  onPointerMove={(e) => {
+                    const point = longPressPointRef.current;
+                    if (!point || Math.hypot(e.clientX - point.x, e.clientY - point.y) > 10) cancelLongPress();
+                  }}
+                  onPointerUp={cancelLongPress}
+                  onPointerCancel={cancelLongPress}
                   onDoubleClick={(e) => {
+                    cancelLongPress();
                     if (msg.isSystem || (e.target as Element).closest('button, a, img, video, audio, input, textarea')) return;
                     window.getSelection()?.removeAllRanges();
                     onToggleReaction(chat.id, msg.id, LIKE);
@@ -1082,6 +1122,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                         caption={msg.text}
                         onPreview={onPreviewImage}
                         onDownload={triggerDownload}
+                        onResolveTransfer={onResolveLarge}
                       />
                     )}
 
@@ -1108,7 +1149,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
 
                     {/* Media payload: Video / Round video imported from Telegram */}
                     {!remoteFile && !isAlbum(msg) && msg.media && isVideoMedia(msg.media) && (
-                      <TelegramVideo media={msg.media} />
+                      <TelegramVideo media={msg.media} onResolveTransfer={onResolveLarge} />
                     )}
 
                     {/* Media payload: Audio / Voice imported from Telegram */}
@@ -1230,12 +1271,14 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     {actionsVisible && (
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className={`absolute bottom-full mb-1.5 z-30 rounded-2xl shadow-xl border p-1.5 anim-modal ${
-                          isOut ? 'right-0' : 'left-0'
-                        }`}
+                        className="fixed z-50 rounded-2xl shadow-xl border p-1.5 anim-modal"
                         style={{
                           backgroundColor: 'var(--tg-modal-bg)',
                           borderColor: 'var(--tg-border)',
+                          left: actionMenuPosition?.x ?? 0,
+                          top: actionMenuPosition?.y ?? 0,
+                          transform: 'translate(-50%, 12px)',
+                          maxWidth: 'calc(100vw - 16px)',
                         }}
                       >
                         <div className="flex items-center gap-0.5 px-1 pb-1.5 mb-1 border-b" style={{ borderColor: 'var(--tg-border)' }}>
@@ -1316,22 +1359,8 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     )}
                   </div>
 
-                  {/* Subtle hover quick triggers beside bubble */}
+                  {/* Subtle hover actions beside bubble; reactions stay inside the operations menu. */}
                   <div className="flex items-center gap-0.5 self-center shrink-0">
-                    {!msg.isSystem && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleReaction(chat.id, msg.id, LIKE);
-                        }}
-                        aria-label="پسندیدن"
-                        aria-pressed={liked}
-                        className="msg-like"
-                      >
-                        <Heart size={14} fill={liked ? 'currentColor' : 'none'} />
-                      </button>
-                    )}
                     <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-0.5">
                     {canWrite && (
                       <button
@@ -1354,10 +1383,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveActionMsgId(actionsVisible ? null : msg.id);
-                      }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (actionsVisible) {
+                            setActiveActionMsgId(null);
+                            setActionMenuPosition(null);
+                          } else {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            openMessageActions(msg.id, rect.left + rect.width / 2, rect.top);
+                          }
+                        }}
                       title="گزینه‌های بیشتر"
                       className="w-7 h-7 rounded-full flex items-center justify-center backdrop-blur-xs cursor-pointer"
                       style={{ backgroundColor: 'var(--tg-system-bg)', color: '#fff' }}

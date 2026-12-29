@@ -243,8 +243,8 @@
 }
 
 .ig-story-ring.is-own {
-  background: transparent;
-  border: 1.5px solid var(--ig-line);
+  background: var(--ig-ring);
+  border: 0;
 }
 
 .ig-story-ring img,

@@ -1949,6 +1949,19 @@ export function App() {
     }
   };
 
+  const resolveLargePreview = async (media: MediaAttachment): Promise<string | null> => {
+    const local = meshRef.current;
+    if (!local || !media.transfer) return null;
+    try {
+      const item = await local.storage.get(media.transfer.id);
+      if (!item) return null;
+      const blob = await openAsset(item, media.transfer, media.mimeType);
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
+    }
+  };
+
   const commit = (next: GerehAppState) => {
     stateRef.current = next;
     setState(next);
@@ -3063,7 +3076,7 @@ export function App() {
           messages={state.messages}
           unreadDmCount={state.chats.reduce((sum, chat) => sum + (chat.kind === 'direct' ? (chat.unreadCount || 0) : 0), 0)}
           onOpenChat={(chatId) => selectChat(chatId)}
-          onSendDirectToChat={(chatId, text) => sendMessage({ text }, chatId)}
+          onSendDirectToChat={(chatId, payload) => sendMessage(payload, chatId)}
           onMessageAuthor={async (authorPubKey, initialText) => {
             const contact = state.contacts.find((entry) => entry.ed25519Public === authorPubKey);
             if (!contact) return false;
@@ -3203,6 +3216,7 @@ export function App() {
           meshConnected={connectedMesh > 0}
           onOpenMesh={() => setMeshOpen(true)}
           onDownloadLarge={(media) => { void downloadLarge(media); }}
+          onResolveLarge={resolveLargePreview}
           textSize={state.settings.textSize}
           isPeerTyping={aiBusy && Boolean(activeChat?.aiAssistant)}
           onBack={closeChat}

@@ -76,6 +76,7 @@ public class PasargadNativePlugin extends Plugin {
     private final ConcurrentHashMap<String, Long> nativeMeshForwarded = new ConcurrentHashMap<>();
     private ConnectionsClient nativeMeshClient;
     private BroadcastReceiver tickReceiver;
+    private volatile boolean appVisible = true;
 
     @Override
     public void load() {
@@ -104,6 +105,35 @@ public class PasargadNativePlugin extends Plugin {
             channel.setVibrationPattern(new long[] { 0, 180, 90, 180 });
             manager.createNotificationChannel(channel);
         }
+    }
+
+    /**
+     * Wakes the user-facing app with a generic notification after an opaque
+     * native-mesh frame arrives. The existing app pipeline still verifies and
+     * decrypts the frame; no message text or peer metadata is copied here.
+     */
+    private void showNativeMeshWakeNotification() {
+        if (appVisible) return;
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(getContext(), Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) return;
+        Intent launch = getContext().getPackageManager().getLaunchIntentForPackage(getContext().getPackageName());
+        if (launch == null) return;
+        launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent pending = PendingIntent.getActivity(
+            getContext(), 7403, launch,
+            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0)
+        );
+        NotificationCompat.Builder notification = new NotificationCompat.Builder(getContext(), MESSAGE_CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("پاسارگاد")
+            .setContentText("پیام جدید دریافت شد")
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_VIBRATE);
+        NotificationManagerCompat.from(getContext()).notify("pasargad:mesh", 7403, notification.build());
     }
 
     @PluginMethod
@@ -178,6 +208,7 @@ public class PasargadNativePlugin extends Plugin {
             long now = System.currentTimeMillis();
             nativeMeshForwarded.entrySet().removeIf(item -> now - item.getValue() > 10 * 60 * 1000L);
             if (nativeMeshForwarded.putIfAbsent(digest, now) != null) return;
+            showNativeMeshWakeNotification();
             JSObject event = new JSObject();
             event.put("payload", Base64.encodeToString(bytes, Base64.NO_WRAP));
             notifyListeners("nativeMeshFrame", event);
@@ -447,6 +478,7 @@ public class PasargadNativePlugin extends Plugin {
     @Override
     protected void handleOnResume() {
         super.handleOnResume();
+        appVisible = true;
         JSObject data = new JSObject(); data.put("active", true);
         notifyListeners("appState", data);
     }
@@ -454,6 +486,7 @@ public class PasargadNativePlugin extends Plugin {
     @Override
     protected void handleOnStop() {
         super.handleOnStop();
+        appVisible = false;
         JSObject data = new JSObject(); data.put("active", false);
         notifyListeners("appState", data);
     }

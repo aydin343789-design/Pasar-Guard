@@ -95,16 +95,28 @@ export const TelegramPhoto: React.FC<{
 export const TelegramVideo: React.FC<{
   media: MediaAttachment;
   compact?: boolean;
-}> = ({ media, compact = false }) => {
+  onResolveTransfer?: (media: MediaAttachment) => Promise<string | null>;
+}> = ({ media, compact = false, onResolveTransfer }) => {
   const candidates = mediaCandidates(media);
   const [idx, setIdx] = useState(0);
   const [failed, setFailed] = useState(false);
+  const [resolvedSrc, setResolvedSrc] = useState<string | null>(null);
   useEffect(() => { setIdx(0); setFailed(false); }, [media.externalUrl, media.fallbackUrl, media.dataUrl]);
+  useEffect(() => {
+    let cancelled = false;
+    setResolvedSrc(null);
+    if (media.transfer && !media.dataUrl && !candidates.length) {
+      void Promise.resolve(onResolveTransfer?.(media)).then((url) => {
+        if (!cancelled && url) setResolvedSrc(url);
+      });
+    }
+    return () => { cancelled = true; };
+  }, [media.transfer?.id, media.dataUrl, onResolveTransfer]);
 
-  const src = candidates[idx];
+  const src = resolvedSrc || candidates[idx];
   const isRound = media.mediaSubtype === 'roundvideo';
 
-  if (failed || !src || src.startsWith('https://t.me/')) {
+  if (failed || (!src && !media.transfer) || src?.startsWith('https://t.me/')) {
     return (
       <div className={`relative rounded-xl overflow-hidden bg-slate-900/90 text-white mb-1.5 ${compact ? 'h-36' : 'min-h-[160px]'} flex flex-col items-center justify-center p-3 gap-2`}>
         {media.posterUrl && (
@@ -118,7 +130,7 @@ export const TelegramVideo: React.FC<{
         <PlayCircle size={36} className="relative z-10 opacity-95" />
         <div className="relative z-10 text-center text-[11px] font-medium">
           {media.durationLabel ? <span className="px-2 py-0.5 rounded-full bg-black/60 mr-1" dir="ltr">{media.durationLabel}</span> : null}
-          <DownloadButton media={media} label="دانلود ویدئو" dark />
+          <DownloadButton media={media} label={media.transfer ? 'دریافت و پخش ویدئو' : 'دانلود ویدئو'} dark />
         </div>
       </div>
     );
@@ -247,7 +259,8 @@ export const TelegramAlbum: React.FC<{
   caption: string;
   onPreview: (media: MediaAttachment, caption: string) => void;
   onDownload: (media: MediaAttachment) => void;
-}> = ({ items, caption, onPreview, onDownload }) => {
+  onResolveTransfer?: (media: MediaAttachment) => Promise<string | null>;
+}> = ({ items, caption, onPreview, onDownload, onResolveTransfer }) => {
   const visuals = items.filter((m) => isVideoMedia(m) || (!isAudioMedia(m) && (m.kind === 'image' || m.mediaSubtype === 'photo' || m.mediaSubtype === 'sticker')));
   const others = items.filter((m) => !visuals.includes(m));
 
@@ -257,7 +270,7 @@ export const TelegramAlbum: React.FC<{
         <div className={`grid gap-1 overflow-hidden rounded-xl -mx-1 -mt-0.5 ${visuals.length === 1 ? 'grid-cols-1' : 'grid-cols-2'}`}>
           {visuals.map((item, i) =>
             isVideoMedia(item) ? (
-              <TelegramVideo key={`vid-${i}`} media={item} compact={visuals.length > 1} />
+              <TelegramVideo key={`vid-${i}`} media={item} compact={visuals.length > 1} onResolveTransfer={onResolveTransfer} />
             ) : (
               <TelegramPhoto key={`img-${i}`} media={item} caption={caption} compact={visuals.length > 1} onPreview={onPreview} />
             ),

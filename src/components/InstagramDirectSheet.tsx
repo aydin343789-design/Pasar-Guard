@@ -16,16 +16,17 @@ function formatShortTime(ts: number) {
 }
 
 function buildSharePayload(post: CyrusViewPost, note: string) {
-  const url = new URL(window.location.href);
-  url.search = '';
-  url.hash = post.sample ? 'cyrus' : `cyrus/${post.id}`;
   const kindLabel = post.format === 'story' ? 'استوری' : 'ریلز';
   const lines = [
     note.trim(),
     `${kindLabel} از ${post.profile.name}${post.caption ? `: «${post.caption}»` : ''}`,
-    post.sample ? '' : url.href,
   ].filter(Boolean);
   return lines.join('\n');
+}
+
+export interface DirectMessagePayload {
+  text: string;
+  post?: CyrusViewPost;
 }
 
 export function InstagramDirectSheet({
@@ -48,7 +49,7 @@ export function InstagramDirectSheet({
   messages: Record<string, ChatMessage[]>;
   onClose: () => void;
   onOpenChat: (chatId: string) => void;
-  onSendDirectToChat: (chatId: string, text: string) => Promise<boolean | void> | boolean | void;
+  onSendDirectToChat: (chatId: string, payload: DirectMessagePayload) => Promise<boolean | void> | boolean | void;
   onOpenMessenger?: () => void;
   onExternalShare?: (post: CyrusViewPost) => void;
   notify: (message: string) => void;
@@ -112,7 +113,7 @@ export function InstagramDirectSheet({
     if (!sharePost || busyId === chatId) return;
     setBusyId(chatId);
     try {
-      const payload = buildSharePayload(sharePost, note);
+      const payload = { text: buildSharePayload(sharePost, note), post: sharePost };
       const ok = await onSendDirectToChat(chatId, payload);
       if (ok === false) {
         notify('ارسال در دایرکت انجام نشد.');
@@ -133,7 +134,7 @@ export function InstagramDirectSheet({
     if (!activeThread || !clean || busyId) return;
     setBusyId(activeThread.id);
     try {
-      const ok = await onSendDirectToChat(activeThread.id, clean);
+      const ok = await onSendDirectToChat(activeThread.id, { text: clean });
       if (ok === false) {
         notify('ارسال پیام انجام نشد.');
         return;

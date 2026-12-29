@@ -438,13 +438,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
               <ToggleRow
                 title="اعلان سیستمی روی گوشی"
-                subtitle="هنگام باز بودن برنامه در پس‌زمینه، پیام‌ها و کامنت‌ها روی صفحهٔ قفل و نوار اعلان نمایش داده می‌شوند"
+                subtitle="پیام‌های آنلاین و آفلاین روی صفحهٔ قفل و نوار اعلان نمایش داده می‌شوند"
                 checked={settings.systemNotifications !== false}
                 onChange={(v) => onUpdateSettings({ systemNotifications: v })}
               />
               <ToggleRow
-                title="دریافت دائمی در پس‌زمینه (اندروید)"
-                subtitle="برنامه بعد از خروج روشن می‌ماند تا پیام‌ها را دریافت و با صدا اعلان کند"
+                title="دریافت دائمی و کم‌مصرف (آنلاین و آفلاین)"
+                subtitle="در آنلاین Push و همگام‌سازی، و در آفلاین Mesh کم‌مصرف پیام را دریافت و سپس به آماده‌باش برمی‌گرداند"
                 checked={settings.keepAliveBackground !== false}
                 onChange={(v) => onUpdateSettings({ keepAliveBackground: v })}
               />

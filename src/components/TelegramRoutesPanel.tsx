@@ -283,7 +283,7 @@ export function TelegramRoutesPanel({ settings, relayLive, onAddTelegramChannel,
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2>بانک {toFaDigits(LML_TELEGRAM_CHANNELS.length)} کانال عمومی</h2>
-                  <p className="shield-sub">کشف لینک کانفیگ بدون فیلترشکن از مسیر آینهٔ Google یا افزودن کانال به «گفتگوها» (دریافت تلگرام بدون فیلترشکن).</p>
+                  <p className="shield-sub">نام کاربری عمومی کانال را جست‌وجو کنید؛ سپس برای نمایش پست‌ها در گفتگوها، «افزودن به چت» را بزنید.</p>
                 </div>
                 <div className="connect-search-box">
                   <Search size={14} />

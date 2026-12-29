@@ -14,14 +14,14 @@ import { bytesToHex, formatDurationFa, pickAvatarColor, randomBytes, toFaDigits 
 import { prepareAsset } from '../core/largeMedia';
 import type { LanMesh } from '../core/lanMesh';
 import type { MeshItem } from '../core/meshStorage';
-import type { Chat, ChatMessage, Contact, LocalIdentity } from '../core/types';
+import type { Chat, ChatMessage, Contact, LocalIdentity, MediaAttachment } from '../core/types';
 import { Avatar } from './Avatar';
 import { CyrusPostEditor, CyrusProfileEditor } from './CyrusEditors';
 import {
   CyrusComments, CyrusReels, CyrusViewer, InstagramFeedCard, viewKey,
   type CyrusCommentEntry, type CyrusSocial, type CyrusViewPost, type NetRef, type PlaybackActions,
 } from './CyrusPlayback';
-import { InstagramDirectSheet } from './InstagramDirectSheet';
+import { InstagramDirectSheet, type DirectMessagePayload } from './InstagramDirectSheet';
 import { InstagramBridgeSheet } from './InstagramBridgeSheet';
 import '../cyrus.css';
 import { useBackLayer } from '../core/backStack';
@@ -109,7 +109,7 @@ export function CyrusHome({
   messages?: Record<string, ChatMessage[]>;
   unreadDmCount?: number;
   onOpenChat?: (chatId: string) => void;
-  onSendDirectToChat?: (chatId: string, text: string) => Promise<boolean | void> | boolean | void;
+  onSendDirectToChat?: (chatId: string, payload: { text: string; media?: MediaAttachment; asset?: MeshItem }) => Promise<boolean | void> | boolean | void;
   onMessageAuthor?: (authorPubKey: string, initialText?: string) => Promise<boolean | void> | boolean | void;
   onOpenMessenger?: () => void;
 }) {
@@ -438,6 +438,36 @@ export function CyrusHome({
     return false;
   };
 
+  const sendDirectPayload = async (chatId: string, payload: DirectMessagePayload) => {
+    if (!onSendDirectToChat) return false;
+    const post = payload.post;
+    if (!post?.asset || post.sample) return onSendDirectToChat(chatId, { text: payload.text });
+    if (!mesh) {
+      notify('رسانهٔ این ریلز هنوز در فضای محلی آماده نیست.');
+      return false;
+    }
+    const item = await mesh.storage.get(post.asset.id);
+    if (!item) {
+      notify('فایل ریلز روی این دستگاه پیدا نشد. ابتدا آن را در فید باز کنید.');
+      return false;
+    }
+    const isVideo = post.mime.startsWith('video/');
+    const media: MediaAttachment = {
+      kind: 'file',
+      name: `${post.format === 'story' ? 'story' : 'reel'}-${post.id}.${isVideo ? 'mp4' : 'jpg'}`,
+      mimeType: post.mime,
+      sizeBytes: post.asset.plainSize,
+      chunkCount: Math.ceil(post.asset.plainSize / (1024 * 1024)),
+      chunkSize: 1024 * 1024,
+      sha256Hex: post.asset.id,
+      dataUrl: '',
+      posterUrl: post.cover,
+      mediaSubtype: isVideo ? 'video' : 'file',
+      transfer: post.asset,
+    };
+    return onSendDirectToChat(chatId, { text: payload.text, media, asset: item });
+  };
+
   const actions: PlaybackActions = {
     onLike: (post) => { void react(post); },
     onComments: setCommentsFor,
@@ -522,12 +552,6 @@ export function CyrusHome({
   );
 
   const anyModalOpen = Boolean(editor || viewer || commentsFor || dmOpen || sharePost);
-
-  const handleSendDirect = async (chatId: string, text: string) => {
-    if (onSendDirectToChat) return onSendDirectToChat(chatId, text);
-    notify('دایرکت رمزنگاری‌شده در دسترس نیست.');
-    return false;
-  };
 
   const handleOpenChat = (chatId: string) => {
     if (onOpenChat) onOpenChat(chatId);
@@ -1062,7 +1086,7 @@ export function CyrusHome({
           messages={messages}
           onClose={() => setDmOpen(false)}
           onOpenChat={handleOpenChat}
-          onSendDirectToChat={handleSendDirect}
+          onSendDirectToChat={(chatId, payload) => sendDirectPayload(chatId, payload)}
           onOpenMessenger={onOpenMessenger}
           notify={notify}
         />
@@ -1078,7 +1102,7 @@ export function CyrusHome({
           messages={messages}
           onClose={() => setSharePost(null)}
           onOpenChat={handleOpenChat}
-          onSendDirectToChat={handleSendDirect}
+          onSendDirectToChat={(chatId, payload) => sendDirectPayload(chatId, payload)}
           onOpenMessenger={onOpenMessenger}
           onExternalShare={(p) => { void externalShare(p); }}
           notify={notify}
