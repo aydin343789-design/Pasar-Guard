@@ -152,6 +152,7 @@ import { PersistentDtnManager } from './core/persistentDtn';
 import { capBySize, shrinkImageDataUrl } from './core/storage';
 import { parseReaction, reactionMsgId, setReaction } from './core/reactions';
 import { configureDownloads } from './core/downloads';
+import { mapTransportToRoute, recordRouteLog, type RouteErrorCode, type RoutePayloadKind } from './core/routeLog';
 import {
   appendBotMessages,
   appendBotOutgoing,
@@ -169,6 +170,20 @@ import {
 const RELAY_PREFIX = 'gereh/v2';
 const APP_RELEASE_NUMBER = Number(process.env.NEXT_PUBLIC_RELEASE_NUMBER || 0);
 const EMPTY_MESH: MeshSnapshot = { peers: [], pending: 0, sent: 0, received: 0 };
+
+function routeErrorCode(error: unknown): RouteErrorCode {
+  const value = String(error instanceof Error ? error.message : error || '').toLowerCase();
+  if (!navigator.onLine || value.includes('offline')) return 'offline';
+  if (value.includes('timeout') || value.includes('timed out')) return 'timeout';
+  if (value.includes('auth') || value.includes('401') || value.includes('403')) return 'auth';
+  if (value.includes('network') || value.includes('fetch') || value.includes('connection')) return 'network';
+  if (value.includes('quota') || value.includes('capacity') || value.includes('storage')) return 'capacity';
+  return 'unknown';
+}
+
+function logRoute(direction: 'send' | 'receive' | 'retry' | 'forward', transport: string, outcome: 'delivered' | 'relayed' | 'queued' | 'failed' | 'rejected', payloadKind: RoutePayloadKind = 'unknown', details?: { sizeBytes?: number; error?: unknown; retryCount?: number; queueDepth?: number; latencyMs?: number }) {
+  recordRouteLog({ direction, route: mapTransportToRoute(transport), outcome, payloadKind, sizeBytes: details?.sizeBytes, errorCode: outcome === 'failed' || outcome === 'rejected' ? routeErrorCode(details?.error) : 'none', retryCount: details?.retryCount, queueDepth: details?.queueDepth, latencyMs: details?.latencyMs });
+}
 
 function encodeNativeMeshPayload(value: string): string {
   const bytes = new TextEncoder().encode(value);
@@ -864,6 +879,7 @@ export function App() {
         });
         if (!res.ok) return { ok: false, detail: res.code };
         const data = res.data;
+        logRoute('receive', transport, 'delivered', data.media?.kind === 'image' ? 'image' : data.media?.kind === 'voice' ? 'file' : data.media ? 'file' : 'text', { sizeBytes: data.media?.sizeBytes });
         seenIdsRef.current.add(data.envelopeId);
         envSenderMailboxRef.current.set(data.envelopeId, data.contact.mailboxTag);
         if ((current.blocked || []).includes(data.contact.ed25519Public)) {
@@ -975,6 +991,7 @@ export function App() {
         });
         if (!res.ok) return { ok: false, detail: res.code };
         const d = res.data;
+        logRoute('receive', transport, 'delivered', d.media?.kind === 'image' ? 'image' : d.media?.kind === 'voice' ? 'file' : d.media ? 'file' : 'text', { sizeBytes: d.media?.sizeBytes });
         seenIdsRef.current.add(d.envelopeId);
         const viewing = activeChatIdRef.current === chat.id;
         const groupReaction = parseReaction(d.msgId, d.text);
@@ -1053,6 +1070,7 @@ export function App() {
         });
         if (!res.ok) return { ok: false, detail: res.code };
         const d = res.data;
+        logRoute('receive', transport, 'delivered', 'text');
         seenIdsRef.current.add(d.envelopeId);
         // A post older than everything kept was already removed by the 10-message limit.
         const kept = current.messages[chat.id] || [];
@@ -1207,6 +1225,7 @@ export function App() {
           const wire = await item.body.text();
           if (meshRef.current === local) ingest(wire, 'mesh');
         } else if (item.kind === 'asset') {
+          logRoute('receive', 'mesh', 'delivered', 'file', { sizeBytes: item.bytes });
           setAssetVersion((n) => n + 1);
           let referenced = false;
           for (const [chatId, list] of Object.entries(current.messages)) {
@@ -1222,6 +1241,7 @@ export function App() {
           }
           if (referenced) await local.storage.pin(item.id);
         } else if (item.kind === 'receipt') {
+          logRoute('receive', 'mesh', 'delivered', 'ack');
           try {
             const receipt = JSON.parse(await item.body.text()) as ReturnType<typeof signMeshReceipt>;
             if (receipt.to !== current.identity.mailboxTag || meshRef.current !== local) return;
@@ -1322,11 +1342,15 @@ export function App() {
   const cloudDeliver = useCallback(async (contact: Pick<Contact, 'ed25519Public'>, envelopeId: string, wire: string) => {
     const cur = stateRef.current;
     const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
-    if (!cur?.identity || !url || !navigator.onLine) return;
+    if (!cur?.identity || !url || !navigator.onLine) {
+      logRoute('send', 'worker', 'queued', 'text', { sizeBytes: wire.length });
+      return;
+    }
     try {
       const stored = await cloudStoreEnvelope(url, contact.ed25519Public, envelopeId, wire);
+      logRoute('send', 'worker', stored ? 'delivered' : 'failed', 'text', { sizeBytes: wire.length, error: stored ? undefined : 'worker-rejected' });
       if (stored) void cloudNotifyPush(url, cur.identity, contact.ed25519Public);
-    } catch { /* worker unavailable: live relay + LAN mesh keep working */ }
+    } catch (error) { logRoute('send', 'worker', 'failed', 'text', { sizeBytes: wire.length, error }); /* worker unavailable: live relay + LAN mesh keep working */ }
   }, []);
 
   const drainInbox = useCallback(async (loud = false) => {
@@ -1338,7 +1362,8 @@ export function App() {
       for (const record of dtn.getDueOutbox()) {
         // MQTT publish is only an attempt; the signed receipt is the sole
         // transition that removes a keep-until-ack record.
-        relayRef.current.publish(`${RELAY_PREFIX}/dm/${record.mailboxTag}`, record.wire);
+        const sent = relayRef.current.publish(`${RELAY_PREFIX}/dm/${record.mailboxTag}`, record.wire);
+        logRoute('retry', 'mqtt', sent ? 'relayed' : 'failed', 'text', { sizeBytes: record.wire.length, retryCount: record.retryCount, error: sent ? undefined : 'relay-publish-failed' });
         dtn.markOutboxAttempt(record.id, 'mqtt', false, 'awaiting-signed-ack');
       }
     }
@@ -1893,6 +1918,7 @@ export function App() {
   };
 
   const routeEnvelope = (proof: NonNullable<ChatMessage['proof']>, topic: string, localOnly: boolean, asset?: MeshItem) => {
+    const payloadKind: RoutePayloadKind = asset ? 'file' : 'text';
     if (topic.includes('/dm/')) {
       dtnRef.current?.enqueueOutbox({
         envelopeId: proof.envelopeId,
@@ -1905,7 +1931,7 @@ export function App() {
     if (bridge && !asset) {
       void bridge.sendNativeMesh({
         payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'envelope', wire: proof.wirePacket })),
-      }).catch(() => {});
+      }).then(() => logRoute('send', 'bluetooth', 'relayed', payloadKind, { sizeBytes: proof.wirePacket.length })).catch((error) => logRoute('send', 'bluetooth', 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error }));
     }
     const local = meshRef.current;
     if (local) {
@@ -1915,14 +1941,19 @@ export function App() {
           await local.publish({ ...asset, expiresAt: Date.now() + MESH_LIFETIME, keep: true, private: false });
           setAssetVersion((n) => n + 1);
         }
-      })().catch(() => notify('ثبت در صف محلی انجام نشد. فضای ذخیره‌سازی را بررسی کنید.'));
+      })().then(() => logRoute('send', 'mesh', 'queued', payloadKind, { sizeBytes: proof.wirePacket.length })).catch((error) => { logRoute('send', 'mesh', 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error }); notify('ثبت در صف محلی انجام نشد. فضای ذخیره‌سازی را بررسی کنید.'); });
     }
     if (!asset) {
       depositToBlindRelay({ id: proof.envelopeId, mailboxTag: proof.mailboxTag,
         relayId: 'relay-local-blind', wire: proof.wirePacket, previewHex: proof.ciphertextPreviewHex });
       busRef.current?.broadcastEnvelope(proof.envelopeId, proof.mailboxTag, proof.wirePacket, 'nearby');
     }
-    if (!localOnly) relayRef.current?.publish(topic, proof.wirePacket);
+    if (!localOnly) {
+      const sent = relayRef.current?.publish(topic, proof.wirePacket) === true;
+      logRoute('send', 'mqtt', sent ? 'relayed' : 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error: sent ? undefined : 'relay-unavailable' });
+    } else {
+      logRoute('send', 'dtn', 'queued', payloadKind, { sizeBytes: proof.wirePacket.length, queueDepth: dtnRef.current?.listOutbox().length });
+    }
   };
 
   const downloadLarge = async (media: MediaAttachment) => {

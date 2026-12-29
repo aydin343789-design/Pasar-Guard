@@ -19,6 +19,7 @@ export type RouteChannel =
 
 export type RouteDirection = 'send' | 'receive' | 'retry' | 'forward';
 export type RouteOutcome = 'delivered' | 'relayed' | 'queued' | 'failed' | 'rejected';
+export type RoutePayloadKind = 'text' | 'image' | 'video' | 'file' | 'social' | 'ack' | 'unknown';
 export type RouteErrorCode =
   | 'none'
   | 'offline'
@@ -39,6 +40,7 @@ export interface RouteMetricEntry {
   direction: RouteDirection;
   route: RouteChannel;
   outcome: RouteOutcome;
+  payloadKind: RoutePayloadKind;
   errorCode: RouteErrorCode;
   sizeBucket: '0' | '1k' | '10k' | '100k' | '1m' | '10m' | 'large';
   latencyBucket: 'unknown' | '100ms' | '1s' | '5s' | '30s' | 'slow';
@@ -153,6 +155,7 @@ export function recordRouteLog(input: {
   direction: RouteDirection;
   route: RouteChannel;
   outcome: RouteOutcome;
+  payloadKind?: RoutePayloadKind;
   errorCode?: RouteErrorCode | string;
   sizeBytes?: number;
   latencyMs?: number;
@@ -169,6 +172,7 @@ export function recordRouteLog(input: {
     direction: input.direction,
     route: input.route,
     outcome: input.outcome,
+    payloadKind: input.payloadKind || 'unknown',
     errorCode,
     sizeBucket: bucketSize(input.sizeBytes ?? 0),
     latencyBucket: bucketLatency(input.latencyMs),

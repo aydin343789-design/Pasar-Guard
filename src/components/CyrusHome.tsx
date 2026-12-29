@@ -25,6 +25,7 @@ import { InstagramDirectSheet, type DirectMessagePayload } from './InstagramDire
 import { InstagramBridgeSheet } from './InstagramBridgeSheet';
 import '../cyrus.css';
 import { useBackLayer } from '../core/backStack';
+import { recordRouteLog } from '../core/routeLog';
 
 const base = '/';
 const SAMPLES: CyrusViewPost[] = [
@@ -349,9 +350,15 @@ export function CyrusHome({
       profile: library.profile, caption, mime: prepared.media.type, duration: prepared.duration, cover: prepared.cover, asset: ref,
     };
     const signed = await signCyrusEvent(identity, event);
-    await mesh.publish({ ...item, keep: format === 'reel' });
-    try { await onRecord(signed); }
-    catch (error) { await mesh.storage.delete(item.id).catch(() => {}); throw error; }
+    try {
+      await mesh.publish({ ...item, keep: format === 'reel' });
+      recordRouteLog({ direction: 'send', route: 'wifi-lan', outcome: 'queued', payloadKind: 'social', sizeBytes: item.bytes });
+      await onRecord(signed);
+      recordRouteLog({ direction: 'send', route: 'mqtt', outcome: 'relayed', payloadKind: 'social', sizeBytes: item.bytes });
+    } catch (error) {
+      recordRouteLog({ direction: 'send', route: 'wifi-lan', outcome: 'failed', payloadKind: 'social', sizeBytes: item.bytes, errorCode: String(error).toLowerCase().includes('network') ? 'network' : 'unknown' });
+      await mesh.storage.delete(item.id).catch(() => {}); throw error;
+    }
     progress(1);
     setEditor(null);
     browse(format === 'story' ? 'home' : 'profile');
