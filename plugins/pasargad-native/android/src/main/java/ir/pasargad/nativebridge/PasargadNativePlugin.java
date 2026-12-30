@@ -323,6 +323,10 @@ public class PasargadNativePlugin extends Plugin {
 
     @PermissionCallback
     private void nativeMeshBluetoothPermissionCallback(PluginCall call) {
+        if (getPermissionState("nearbyBluetooth") != PermissionState.GRANTED) {
+            resolveMeshPermissionCall(call);
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 33 && getPermissionState("nearbyWifi") != PermissionState.GRANTED) {
             requestPermissionForAlias("nearbyWifi", call, "nativeMeshWifiPermissionCallback");
             return;
