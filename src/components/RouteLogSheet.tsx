@@ -21,7 +21,7 @@ const OFFLINE = new Set<RouteChannel>(['wifi-lan', 'bluetooth', 'dtn', 'broadcas
 
 type MeshIndicatorStatus = 'dormant' | 'starting' | 'scanning' | 'peer-found' | 'stopped';
 
-export function RouteLogSheet({ open, onClose, notify, meshStatus, meshPeers, meshDetail }: { open: boolean; onClose: () => void; notify: (text: string) => void; meshStatus: MeshIndicatorStatus; meshPeers: number; meshDetail: string }) {
+export function RouteLogSheet({ open, onClose, notify, meshStatus, meshPeers, meshDetail, onRetryMesh }: { open: boolean; onClose: () => void; notify: (text: string) => void; meshStatus: MeshIndicatorStatus; meshPeers: number; meshDetail: string; onRetryMesh: () => void }) {
   const [entries, setEntries] = useState<RouteLogEntry[]>([]);
   const [meshEntries, setMeshEntries] = useState<MeshDiagnosticEntry[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
@@ -89,6 +89,7 @@ export function RouteLogSheet({ open, onClose, notify, meshStatus, meshPeers, me
           </div>
           <p style={{ margin: '6px 0 0', fontSize: 12, opacity: .8 }}>{meshDetail}</p>
           <small style={{ display: 'block', marginTop: 6, opacity: .75 }}>همتاهای متصل: {toFaDigits(meshPeers)}</small>
+          <button type="button" className="pas-btn pas-btn-small" style={{ marginTop: 8 }} onClick={onRetryMesh}>بررسی مجدد آمادگی Mesh</button>
         </section>
         <section className="route-log-mesh-diagnostics" style={{ border: '1px solid var(--tg-border, rgba(148,163,184,.2))', borderRadius: 12, padding: 10, marginBottom: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}><strong>رویدادهای تشخیصی Mesh</strong><small>{toFaDigits(meshEntries.length)} رکورد تجمیعی</small></div>
