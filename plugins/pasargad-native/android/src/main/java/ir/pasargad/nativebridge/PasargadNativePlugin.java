@@ -17,6 +17,8 @@ import android.bluetooth.BluetoothManager;
 import android.location.LocationManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Base64;
@@ -56,6 +58,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Iterator;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -76,13 +81,56 @@ import java.util.concurrent.Executor;
 public class PasargadNativePlugin extends Plugin {
     private static final String MESSAGE_CHANNEL = "pasargad_messages";
     private static final String NATIVE_MESH_SERVICE = "ir.pasargad.mesh.v1";
+    private static final int MAX_NATIVE_MESH_PEERS = 4;
     private final Set<String> nativeMeshEndpoints = ConcurrentHashMap.newKeySet();
     private final Set<String> nativeMeshConnecting = ConcurrentHashMap.newKeySet();
+    private final Set<String> nativeMeshCandidates = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, Long> nativeMeshConnectionStartedAt = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, PeerQuality> nativeMeshPeerQuality = new ConcurrentHashMap<>();
+    private final Handler nativeMeshHandler = new Handler(Looper.getMainLooper());
+    private ConnectionLifecycleCallback nativeMeshLifecycle;
+    private final Runnable nativeMeshSelectRunnable = this::connectBestNativeMeshCandidates;
     private final ConcurrentHashMap<String, Long> nativeMeshForwarded = new ConcurrentHashMap<>();
     private ConnectionsClient nativeMeshClient;
     private BroadcastReceiver tickReceiver;
     private volatile boolean appVisible = true;
     private volatile boolean nativeMeshRunning = false;
+
+    private static final class PeerQuality {
+        volatile int successes;
+        volatile int failures;
+        volatile long averageConnectMs;
+    }
+
+    private double nativeMeshPeerScore(String endpointId) {
+        PeerQuality quality = nativeMeshPeerQuality.get(endpointId);
+        if (quality == null) return 0.0;
+        return (quality.successes * 10.0) - (quality.failures * 15.0) - (quality.averageConnectMs / 1000.0);
+    }
+
+    private void connectBestNativeMeshCandidates() {
+        if (nativeMeshClient == null || nativeMeshLifecycle == null || !appVisible) return;
+        int available = MAX_NATIVE_MESH_PEERS - nativeMeshEndpoints.size() - nativeMeshConnecting.size();
+        if (available <= 0) return;
+        List<String> candidates = new ArrayList<>(nativeMeshCandidates);
+        candidates.removeAll(nativeMeshEndpoints);
+        candidates.removeAll(nativeMeshConnecting);
+        candidates.sort(Comparator.comparingDouble(this::nativeMeshPeerScore).reversed());
+        for (String endpointId : candidates) {
+            if (available <= 0) break;
+            if (!nativeMeshConnecting.add(endpointId)) continue;
+            available -= 1;
+            nativeMeshConnectionStartedAt.put(endpointId, System.currentTimeMillis());
+            nativeMeshClient.requestConnection("Pasargad", endpointId, nativeMeshLifecycle)
+                .addOnFailureListener(error -> {
+                    nativeMeshConnecting.remove(endpointId);
+                    nativeMeshConnectionStartedAt.remove(endpointId);
+                    PeerQuality quality = nativeMeshPeerQuality.computeIfAbsent(endpointId, key -> new PeerQuality());
+                    quality.failures += 1;
+                    emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
+                });
+        }
+    }
 
     private void emitMeshDiagnostic(String event, String result, String reason, String medium, long bytes) {
         JSObject data = new JSObject();
