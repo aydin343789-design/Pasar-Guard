@@ -12,6 +12,7 @@
     "test:native-notifications": "node --test tests/native-notifications-contract.test.mjs",
     "test:owner-recovery": "node --test tests/owner-recovery-contract.test.mjs",
     "test:contact-backup": "node --test tests/contact-backup-contract.test.mjs",
+    "test:relay-chain": "tsx scripts/test-relay-chain.mts",
     "test:retention": "tsx scripts/test-retention.ts",
     "test:native-mesh-contract": "tsx scripts/test-native-mesh-contract.ts",
     "test:mesh-router": "tsx scripts/test-pasargad-mesh-router.ts",
@@ -19,6 +20,7 @@
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
+    "@capacitor/app": "^7.0.1",
     "@capacitor/core": "^7.6.11",
     "@fontsource-variable/vazirmatn": "^5.3.1",
     "@noble/ciphers": "^2.5.0",
@@ -31,14 +33,14 @@
     "lucide-react": "^1.94.0",
     "mediabunny": "^1.66.8",
     "next": "16.4.6",
+    "pasargad-files": "file:plugins/pasargad-files",
+    "pasargad-native": "file:plugins/pasargad-native",
     "pg": "8.20.0",
     "qrcode": "^1.5.4",
     "react": "19.2.6",
     "react-dom": "19.2.6",
     "tailwind-merge": "^3.7.3",
-    "@capacitor/app": "^7.0.1",
-    "pasargad-files": "file:plugins/pasargad-files",
-    "pasargad-native": "file:plugins/pasargad-native"
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@capacitor/cli": "^7.6.11",
@@ -50,12 +52,14 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^5.1.1",
     "drizzle-kit": "0.31.10",
     "eslint": "9.39.4",
     "eslint-config-next": "16.4.6",
     "postcss": "8.5.23",
     "tailwindcss": "4.1.17",
+    "tsx": "^4.23.18",
     "typescript": "5.9.3",
     "vite": "^7.3.8",
     "vite-plugin-singlefile": "^2.3.0"
