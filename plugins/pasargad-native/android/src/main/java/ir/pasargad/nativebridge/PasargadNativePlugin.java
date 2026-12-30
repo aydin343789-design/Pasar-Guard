@@ -220,60 +220,118 @@ public class PasargadNativePlugin extends Plugin {
 
     @PluginMethod
     public void requestNativeMeshPermissions(PluginCall call) {
+        JSObject readiness = meshReadiness();
+        if (Boolean.TRUE.equals(readiness.getBool("permissionsGranted"))) { call.resolve(readiness); return; }
+        emitMeshDiagnostic("permission_check", "blocked", "permission", "nearby", 0);
         requestPermissionForAlias("nearby", call, "nativeMeshPermissionCallback");
     }
 
     @PermissionCallback
     private void nativeMeshPermissionCallback(PluginCall call) {
-        call.resolve();
+        JSObject readiness = meshReadiness();
+        boolean granted = Boolean.TRUE.equals(readiness.getBool("permissionsGranted"));
+        emitMeshDiagnostic(granted ? "permission_check" : "permission_blocked", granted ? "ok" : "blocked",
+            granted ? "none" : "permission", "nearby", 0);
+        call.resolve(readiness);
+    }
+
+    @PluginMethod
+    public void getNativeMeshReadiness(PluginCall call) {
+        JSObject readiness = meshReadiness();
+        boolean permissions = Boolean.TRUE.equals(readiness.getBool("permissionsGranted"));
+        boolean bluetooth = Boolean.TRUE.equals(readiness.getBool("bluetoothEnabled"));
+        boolean wifi = Boolean.TRUE.equals(readiness.getBool("wifiEnabled"));
+        emitMeshDiagnostic("permission_check", permissions ? "ok" : "blocked", permissions ? "none" : "permission", "nearby", 0);
+        if (!bluetooth && !wifi) emitMeshDiagnostic("radio_blocked", "blocked", "bluetooth_off", "nearby", 0);
+        call.resolve(readiness);
     }
 
     @PluginMethod
     public void startNativeMesh(PluginCall call) {
         try {
+            JSObject readiness = meshReadiness();
+            if (!appVisible) {
+                emitMeshDiagnostic("discovery_failed", "blocked", "app_background", "nearby", 0);
+                call.reject("native_mesh_app_not_visible"); return;
+            }
+            if (!Boolean.TRUE.equals(readiness.getBool("permissionsGranted"))) {
+                emitMeshDiagnostic("discovery_failed", "blocked", "permission", "nearby", 0);
+                call.reject("native_mesh_permission_missing"); return;
+            }
+            if (!Boolean.TRUE.equals(readiness.getBool("ready"))) {
+                String reason = !Boolean.TRUE.equals(readiness.getBool("locationEnabled")) ? "location_off" : "bluetooth_off";
+                emitMeshDiagnostic("radio_blocked", "blocked", reason, "nearby", 0);
+                call.reject("native_mesh_radio_unavailable"); return;
+            }
+            if (nativeMeshRunning) {
+                JSObject current = new JSObject(); current.put("running", true);
+                current.put("connected", nativeMeshEndpoints.size()); call.resolve(current); return;
+            }
             nativeMeshClient = Nearby.getConnectionsClient(getContext());
             ConnectionLifecycleCallback lifecycle = new ConnectionLifecycleCallback() {
                 @Override public void onConnectionInitiated(@NonNull String endpointId, ConnectionInfo info) {
-                    nativeMeshClient.acceptConnection(endpointId, nativeMeshPayloadCallback);
+                    emitMeshDiagnostic("connection_requested", "info", "none", "nearby", 0);
+                    nativeMeshClient.acceptConnection(endpointId, nativeMeshPayloadCallback)
+                        .addOnFailureListener(error -> emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0));
                 }
                 @Override public void onConnectionResult(@NonNull String endpointId, ConnectionResolution resolution) {
                     if (resolution.getStatus().getStatusCode() == ConnectionsStatusCodes.STATUS_OK) {
                         nativeMeshConnecting.remove(endpointId);
                         nativeMeshEndpoints.add(endpointId);
-                        JSObject event = new JSObject();
-                        event.put("connected", nativeMeshEndpoints.size());
-                        notifyListeners("nativeMeshPeer", event);
-                    } else nativeMeshConnecting.remove(endpointId);
+                        emitMeshDiagnostic("connection_connected", "ok", "none", "nearby", 0);
+                    } else {
+                        nativeMeshConnecting.remove(endpointId);
+                        emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
+                    }
+                    JSObject event = new JSObject(); event.put("connected", nativeMeshEndpoints.size());
+                    notifyListeners("nativeMeshPeer", event);
                 }
                 @Override public void onDisconnected(@NonNull String endpointId) {
                     nativeMeshConnecting.remove(endpointId);
-                    nativeMeshEndpoints.remove(endpointId);
-                    JSObject event = new JSObject();
-                    event.put("connected", nativeMeshEndpoints.size());
+                    if (nativeMeshEndpoints.remove(endpointId)) emitMeshDiagnostic("peer_lost", "info", "none", "nearby", 0);
+                    JSObject event = new JSObject(); event.put("connected", nativeMeshEndpoints.size());
                     notifyListeners("nativeMeshPeer", event);
                 }
             };
             String serviceId = call.getString("serviceId", NATIVE_MESH_SERVICE);
-            AdvertisingOptions advertising = new AdvertisingOptions.Builder()
-                .setStrategy(Strategy.P2P_CLUSTER).build();
+            AdvertisingOptions advertising = new AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build();
             DiscoveryOptions discovery = new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build();
-            nativeMeshClient.startAdvertising("Pasargad", serviceId, lifecycle, advertising);
-            nativeMeshClient.startDiscovery(serviceId, new com.google.android.gms.nearby.connection.EndpointDiscoveryCallback() {
-                @Override public void onEndpointFound(@NonNull String endpointId, DiscoveredEndpointInfo info) {
-                    if (nativeMeshConnecting.add(endpointId)) {
-                        nativeMeshClient.requestConnection("Pasargad", endpointId, lifecycle);
+            com.google.android.gms.tasks.Task<Void> advertiseTask =
+                nativeMeshClient.startAdvertising("Pasargad", serviceId, lifecycle, advertising);
+            com.google.android.gms.tasks.Task<Void> discoverTask = nativeMeshClient.startDiscovery(serviceId,
+                new com.google.android.gms.nearby.connection.EndpointDiscoveryCallback() {
+                    @Override public void onEndpointFound(@NonNull String endpointId, DiscoveredEndpointInfo info) {
+                        emitMeshDiagnostic("peer_discovered", "ok", "none", "nearby", 0);
+                        if (nativeMeshConnecting.add(endpointId)) {
+                            emitMeshDiagnostic("connection_requested", "info", "none", "nearby", 0);
+                            nativeMeshClient.requestConnection("Pasargad", endpointId, lifecycle)
+                                .addOnFailureListener(error -> {
+                                    nativeMeshConnecting.remove(endpointId);
+                                    emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
+                                });
+                        }
                     }
-                }
-                @Override public void onEndpointLost(@NonNull String endpointId) {
-                    nativeMeshConnecting.remove(endpointId);
-                    nativeMeshEndpoints.remove(endpointId);
-                }
-            }, discovery);
-            try {
-                ContextCompat.startForegroundService(getContext(), new Intent(getContext(), PasargadKeepAliveService.class));
-            } catch (Exception ignored) { }
-            JSObject result = new JSObject(); result.put("running", true); call.resolve(result);
+                    @Override public void onEndpointLost(@NonNull String endpointId) {
+                        nativeMeshConnecting.remove(endpointId);
+                        if (nativeMeshEndpoints.remove(endpointId)) emitMeshDiagnostic("peer_lost", "info", "none", "nearby", 0);
+                        JSObject event = new JSObject(); event.put("connected", nativeMeshEndpoints.size());
+                        notifyListeners("nativeMeshPeer", event);
+                    }
+                }, discovery);
+            Tasks.whenAll(advertiseTask, discoverTask)
+                .addOnSuccessListener(unused -> {
+                    nativeMeshRunning = true;
+                    emitMeshDiagnostic("discovery_started", "ok", "none", "nearby", 0);
+                    JSObject result = new JSObject(); result.put("running", true);
+                    result.put("connected", nativeMeshEndpoints.size()); call.resolve(result);
+                })
+                .addOnFailureListener(error -> {
+                    stopNativeMeshInternal();
+                    emitMeshDiagnostic("discovery_failed", "failed", "native_error", "nearby", 0);
+                    call.reject("native_mesh_discovery_failed", error);
+                });
         } catch (Exception error) {
+            emitMeshDiagnostic("discovery_failed", "failed", "native_error", "nearby", 0);
             call.reject("native_mesh_start_failed", error);
         }
     }
@@ -319,13 +377,7 @@ public class PasargadNativePlugin extends Plugin {
 
     @PluginMethod
     public void stopNativeMesh(PluginCall call) {
-        if (nativeMeshClient != null) {
-            nativeMeshClient.stopAdvertising();
-            nativeMeshClient.stopDiscovery();
-            nativeMeshClient.stopAllEndpoints();
-            nativeMeshEndpoints.clear();
-            nativeMeshConnecting.clear();
-        }
+        stopNativeMeshInternal();
         call.resolve();
     }
 
