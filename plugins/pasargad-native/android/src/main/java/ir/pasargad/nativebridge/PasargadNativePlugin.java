@@ -382,7 +382,7 @@ public class PasargadNativePlugin extends Plugin {
                 @Override public void onConnectionResult(@NonNull String endpointId, ConnectionResolution resolution) {
                     nativeMeshConnecting.remove(endpointId);
                     Long startedAt = nativeMeshConnectionStartedAt.remove(endpointId);
-                    PeerQuality quality = nativeMeshPeerQuality.computeIfAbsent(endpointId, key -> new PeerQuality());
+                    PeerQuality quality = nativeMeshQualityFor(endpointId);
                     if (resolution.getStatus().getStatusCode() == ConnectionsStatusCodes.STATUS_OK) {
                         nativeMeshEndpoints.add(endpointId);
                         long elapsed = startedAt == null ? 0 : Math.max(0, System.currentTimeMillis() - startedAt);
