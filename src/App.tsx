@@ -1505,8 +1505,10 @@ export function App() {
         notify('این گوشی Google Play Services ندارد یا قدیمی است؛ برای ارتباط آفلاین از هات‌اسپات یا یک وای‌فای مشترک استفاده کن.');
       } else if (message.includes('location_off')) {
         notify('Location گوشی را روشن کن؛ اندروید بدون آن اجازهٔ پیدا کردن دستگاه‌های نزدیک را نمی‌دهد.');
-      } else {
+      } else if (message.includes('bluetooth_off')) {
         notify('بلوتوث را روشن کن تا Mesh بتواند همتاهای نزدیک را پیدا کند.');
+      } else {
+        notify('شروع Mesh در اندروید خطا داد؛ برنامه را ببند و دوباره باز کن و اگر تکرار شد لاگ را بفرست.');
       }
     });
     return () => {

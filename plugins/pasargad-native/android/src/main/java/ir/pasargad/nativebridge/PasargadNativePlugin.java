@@ -258,7 +258,8 @@ public class PasargadNativePlugin extends Plugin {
 
     /** Coarse, privacy-safe reason for a Nearby failure (no exception text leaves the device). */
     private String nearbyFailureReason(Exception error) {
-        if (!(error instanceof ApiException)) return "native_error";
+        if (error instanceof SecurityException) return "permission";
+        if (!(error instanceof ApiException)) return "exception";
         int code = ((ApiException) error).getStatusCode();
         if (code == ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING
             || code == ConnectionsStatusCodes.STATUS_ALREADY_DISCOVERING) return "already_active";
@@ -268,7 +269,8 @@ public class PasargadNativePlugin extends Plugin {
         if (name != null && name.contains("MISSING_PERMISSION")) return "permission";
         if (code == ConnectionResult.SERVICE_MISSING || code == ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED
             || code == ConnectionResult.SERVICE_DISABLED || code == ConnectionResult.API_UNAVAILABLE) return "gms_missing";
-        return "native_error";
+        // Unmapped: report the bare numeric status code (no text, no identifiers) so the log shows the cause.
+        return "nearby_" + code;
     }
 
     private void stopNativeMeshInternal() {
