@@ -59,6 +59,8 @@ jobs:
 
       - name: Owner identity recovery contract test
         run: npm run test:owner-recovery
+      - name: Lightweight agent lifecycle contract test
+        run: npm run test:agent-lifecycle
 
       - name: Offline queue and chained relay test
         run: npm install --prefix relay && npm run test:relay-chain
