@@ -1,3 +1,4 @@
+import { exportMeshDiagnosticsJson } from './meshDiagnostics';
 /**
  * Privacy-preserving transport metrics.
  *
@@ -221,7 +222,7 @@ export function clearRouteLog(): void { persist([]); }
 export function subscribeRouteLog(listener: Listener): () => void { listeners.add(listener); listener(getRouteLog()); return () => listeners.delete(listener); }
 
 export function exportRouteLogJson(): string {
-  return JSON.stringify({ app: 'پاسارگاد', schema: 'route-metrics-v2', exportedAt: new Date().toISOString(), currentSessionId: CURRENT_ROUTE_SESSION_ID, currentSessionStartedAt: CURRENT_ROUTE_SESSION_STARTED_AT, entries: getRouteLog() }, null, 2);
+  return JSON.stringify({ app: 'پاسارگاد', schema: 'route-metrics-v2', exportedAt: new Date().toISOString(), currentSessionId: CURRENT_ROUTE_SESSION_ID, currentSessionStartedAt: CURRENT_ROUTE_SESSION_STARTED_AT, entries: getRouteLog(), meshDiagnostics: JSON.parse(exportMeshDiagnosticsJson()) }, null, 2);
 }
 
 export function mapTransportToRoute(transport: string): RouteChannel {
