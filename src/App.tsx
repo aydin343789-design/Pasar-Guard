@@ -39,6 +39,7 @@ import {
 import { applyModeration, isOwner, ownerKeySet, OWNER_PUBKEYS } from './core/moderation';
 import {
   cloudDrainInbox,
+  cloudHealth,
   cloudFetchAsset,
   cloudNotifyPush,
   cloudRegisterFcmToken,
@@ -451,6 +452,8 @@ export function App() {
   const [routeLogOpen, setRouteLogOpen] = useState(false);
   const [meshCode, setMeshCode] = useState(() => window.location.hash.startsWith('#mesh=') ? window.location.hash.slice(6) : '');
   const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine);
+  const [cloudReachable, setCloudReachable] = useState(false);
+  const [cloudHealthChecked, setCloudHealthChecked] = useState(false);
   const [appVisible, setAppVisible] = useState(() => document.visibilityState !== 'hidden');
   const [cyrusRecords, setCyrusRecords] = useState<CyrusRecord[]>(() => loadCachedRecords());
   const [cyrusReports, setCyrusReports] = useState<CyrusReport[]>(() => loadCachedReports());
@@ -597,6 +600,26 @@ export function App() {
     document.documentElement.setAttribute('data-wallpaper', state?.settings?.wallpaper || 'pasargad');
     document.documentElement.style.setProperty('--pas-wallpaper', `url("${brandAsset(state?.settings.artwork?.wallpaper, PASARGAD_WALLPAPER)}")`);
   }, [state?.theme, state?.settings]);
+
+  useEffect(() => {
+    if (!appVisible || !state?.identity) return;
+    let cancelled = false;
+    const checkCloudRoute = async () => {
+      if (!navigator.onLine) {
+        setCloudReachable(false);
+        setCloudHealthChecked(true);
+        return;
+      }
+      const { url } = resolveCloud(state.settings);
+      const health = await cloudHealth(url);
+      if (cancelled) return;
+      setCloudReachable(Boolean(health?.ok));
+      setCloudHealthChecked(true);
+    };
+    void checkCloudRoute();
+    const interval = window.setInterval(() => { void checkCloudRoute(); }, 120_000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, [appVisible, state?.identity?.id, state?.settings?.cloudUrl]);
 
   useEffect(() => {
     const changed = () => setBrowserOnline(navigator.onLine);
@@ -1248,7 +1271,9 @@ export function App() {
   const hasConnectedNostrRelay = poolStatus.some((relay) => relay.connected);
   // navigator.onLine alone is not enough: a connected application relay is
   // still a usable route even when the browser reports a transient offline state.
-  const offlineMeshMode = !browserOnline && !relayStatus.connected && !hasConnectedNostrRelay;
+  const hasUsableAppRoute = relayStatus.connected || hasConnectedNostrRelay || cloudReachable;
+  const offlineMeshMode = Boolean(state?.settings.meshOnly)
+    || (!hasUsableAppRoute && (!browserOnline || cloudHealthChecked));
   useEffect(() => {
     const bridge = nativeBridge();
     if (!bridge || !meshIdentityId || !offlineMeshMode || !appVisible || locked) {
