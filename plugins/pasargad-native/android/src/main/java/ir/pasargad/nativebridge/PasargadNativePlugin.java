@@ -12,6 +12,10 @@ import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.location.LocationManager;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
@@ -44,6 +48,7 @@ import com.google.android.gms.nearby.connection.Payload;
 import com.google.android.gms.nearby.connection.PayloadCallback;
 import com.google.android.gms.nearby.connection.PayloadTransferUpdate;
 import com.google.android.gms.nearby.connection.Strategy;
+import com.google.android.gms.tasks.Tasks;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -77,6 +82,83 @@ public class PasargadNativePlugin extends Plugin {
     private ConnectionsClient nativeMeshClient;
     private BroadcastReceiver tickReceiver;
     private volatile boolean appVisible = true;
+    private volatile boolean nativeMeshRunning = false;
+
+    private void emitMeshDiagnostic(String event, String result, String reason, String medium, long bytes) {
+        JSObject data = new JSObject();
+        data.put("event", event);
+        data.put("result", result);
+        data.put("reason", reason);
+        data.put("medium", medium);
+        if (bytes > 0) data.put("bytes", bytes);
+        notifyListeners("nativeMeshState", data);
+    }
+
+    private boolean hasPermission(String permission) {
+        return Build.VERSION.SDK_INT < 23 || ContextCompat.checkSelfPermission(getContext(), permission) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private JSObject meshReadiness() {
+        boolean permissions;
+        if (Build.VERSION.SDK_INT >= 31) {
+            permissions = hasPermission(Manifest.permission.BLUETOOTH_SCAN)
+                && hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                && hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE);
+        } else {
+            permissions = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION);
+        }
+        if (Build.VERSION.SDK_INT >= 33) permissions = permissions && hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES);
+        BluetoothManager bluetoothManager = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = bluetoothManager == null ? null : bluetoothManager.getAdapter();
+        boolean bluetoothEnabled = adapter != null && adapter.isEnabled();
+        WifiManager wifiManager = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        boolean wifiEnabled = wifiManager != null && wifiManager.isWifiEnabled();
+        boolean locationEnabled = true;
+        if (Build.VERSION.SDK_INT < 31) {
+            try {
+                LocationManager location = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
+                locationEnabled = location != null && (location.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                    || location.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+            } catch (Exception ignored) { locationEnabled = false; }
+        }
+        JSObject value = new JSObject();
+        value.put("permissionsGranted", permissions);
+        value.put("bluetoothEnabled", bluetoothEnabled);
+        value.put("wifiEnabled", wifiEnabled);
+        value.put("locationEnabled", locationEnabled);
+        value.put("ready", permissions && locationEnabled && (bluetoothEnabled || wifiEnabled));
+        return value;
+    }
+
+    private void stopNativeMeshInternal() {
+        if (nativeMeshClient != null) {
+            try { nativeMeshClient.stopAdvertising(); } catch (Exception ignored) { }
+            try { nativeMeshClient.stopDiscovery(); } catch (Exception ignored) { }
+            try { nativeMeshClient.stopAllEndpoints(); } catch (Exception ignored) { }
+        }
+        nativeMeshEndpoints.clear();
+        nativeMeshConnecting.clear();
+        boolean wasRunning = nativeMeshRunning;
+        nativeMeshRunning = false;
+        if (wasRunning) emitMeshDiagnostic("discovery_stopped", "info", appVisible ? "none" : "app_background", "nearby", 0);
+    }
+
+    @Override public void handleOnPause() {
+        super.handleOnPause();
+        appVisible = false;
+        JSObject state = new JSObject(); state.put("active", false);
+        notifyListeners("appState", state);
+        emitMeshDiagnostic("app_paused", "info", "app_background", "nearby", 0);
+        stopNativeMeshInternal();
+    }
+
+    @Override public void handleOnResume() {
+        super.handleOnResume();
+        appVisible = true;
+        JSObject state = new JSObject(); state.put("active", true);
+        notifyListeners("appState", state);
+        emitMeshDiagnostic("app_resumed", "info", "none", "nearby", 0);
+    }
 
     @Override
     public void load() {
