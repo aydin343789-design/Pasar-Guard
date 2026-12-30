@@ -435,6 +435,7 @@ export function App() {
   const [routeLogOpen, setRouteLogOpen] = useState(false);
   const [meshCode, setMeshCode] = useState(() => window.location.hash.startsWith('#mesh=') ? window.location.hash.slice(6) : '');
   const [browserOnline, setBrowserOnline] = useState(() => navigator.onLine);
+  const [appVisible, setAppVisible] = useState(() => document.visibilityState !== 'hidden');
   const [cyrusRecords, setCyrusRecords] = useState<CyrusRecord[]>(() => loadCachedRecords());
   const [cyrusReports, setCyrusReports] = useState<CyrusReport[]>(() => loadCachedReports());
   const cyrusRecordsRef = useRef(cyrusRecords);
@@ -586,6 +587,19 @@ export function App() {
     window.addEventListener('online', changed);
     window.addEventListener('offline', changed);
     return () => { window.removeEventListener('online', changed); window.removeEventListener('offline', changed); };
+  }, []);
+
+  // Keep native discovery dormant while the app is backgrounded or locked.
+  useEffect(() => {
+    const visibilityChanged = () => setAppVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', visibilityChanged);
+    const stopNativeState = onNative('appState', (event) => {
+      if (typeof event.active === 'boolean') setAppVisible(event.active);
+    });
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      stopNativeState();
+    };
   }, []);
 
   // Restore media that was moved out of the vault into IndexedDB after a reload.
@@ -1212,9 +1226,13 @@ export function App() {
   ingestLatestRef.current = ingest;
 
   const meshIdentityId = locked ? undefined : state?.identity?.id;
+  const hasConnectedNostrRelay = poolStatus.some((relay) => relay.connected);
+  // navigator.onLine alone is not enough: a connected application relay is
+  // still a usable route even when the browser reports a transient offline state.
+  const offlineMeshMode = !browserOnline && !relayStatus.connected && !hasConnectedNostrRelay;
   useEffect(() => {
     const bridge = nativeBridge();
-    if (!bridge || !meshIdentityId) return;
+    if (!bridge || !meshIdentityId || !offlineMeshMode || !appVisible || locked) return;
     const readFrame = (payload: string) => {
       try {
         const frame = JSON.parse(decodeNativeMeshPayload(payload)) as { kind?: string; wire?: string; receipt?: ReturnType<typeof signMeshReceipt> };
@@ -1246,7 +1264,7 @@ export function App() {
       setNativeMeshPeers(0);
       void bridge.stopNativeMesh().catch(() => {});
     };
-  }, [ingest, acceptReceipt, meshIdentityId, notify]);
+  }, [ingest, acceptReceipt, meshIdentityId, notify, offlineMeshMode, appVisible, locked]);
 
   useEffect(() => {
     if (!meshIdentityId) {
