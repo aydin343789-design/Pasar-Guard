@@ -12,6 +12,15 @@ export interface NativeMeshSession {
   expiresAt: number;
 }
 
+export interface NativeMeshChallenge {
+  version: typeof NATIVE_MESH_PROTOCOL;
+  sessionAlias: string;
+  packetDigest: string;
+  expiresAt: number;
+  signer: string;
+  signature: string;
+}
+
 export interface NativeMeshAck {
   version: typeof NATIVE_MESH_PROTOCOL;
   packetDigest: string;
@@ -20,6 +29,12 @@ export interface NativeMeshAck {
   status: 'accepted' | 'duplicate' | 'rejected';
   signer: string;
   signature: string;
+}
+
+function canonicalChallenge(challenge: Omit<NativeMeshChallenge, 'signature'>): Uint8Array {
+  return utf8ToBytes([
+    challenge.version, challenge.sessionAlias, challenge.packetDigest, String(challenge.expiresAt), challenge.signer,
+  ].join('|'));
 }
 
 function canonicalAck(ack: Omit<NativeMeshAck, 'signature'>): Uint8Array {
@@ -38,6 +53,49 @@ export function createNativeMeshSession(now = Date.now(), ttlMs = 15 * 60 * 1000
     alias: bytesToBase64Url(randomBytes(SESSION_ALIAS_BYTES)),
     expiresAt: now + Math.max(1_000, Math.min(ttlMs, 60 * 60 * 1000)),
   };
+}
+
+export function signNativeMeshChallenge(params: {
+  sessionAlias: string;
+  packetDigest: string;
+  expiresAt: number;
+  signer: string;
+  privateKey: string;
+}): NativeMeshChallenge {
+  if (!isAlias(params.sessionAlias) || !/^[a-f0-9]{64}$/.test(params.packetDigest)
+    || !Number.isSafeInteger(params.expiresAt)) throw new Error('invalid_mesh_challenge');
+  const unsigned: Omit<NativeMeshChallenge, 'signature'> = {
+    version: NATIVE_MESH_PROTOCOL,
+    sessionAlias: params.sessionAlias,
+    packetDigest: params.packetDigest,
+    expiresAt: params.expiresAt,
+    signer: params.signer,
+  };
+  return { ...unsigned, signature: bytesToBase64Url(ed25519.sign(canonicalChallenge(unsigned), base64UrlToBytes(params.privateKey))) };
+}
+
+export function verifyNativeMeshChallenge(
+  challenge: NativeMeshChallenge,
+  expectedSigner: string,
+  now = Date.now(),
+  seen = new Set<string>(),
+): { ok: true } | { ok: false; reason: 'MALFORMED' | 'STALE' | 'REPLAY' | 'BAD_SIGNATURE' } {
+  if (challenge.version !== NATIVE_MESH_PROTOCOL || !isAlias(challenge.sessionAlias)
+    || !/^[a-f0-9]{64}$/.test(challenge.packetDigest) || challenge.signer !== expectedSigner
+    || !Number.isSafeInteger(challenge.expiresAt)) return { ok: false, reason: 'MALFORMED' };
+  if (challenge.expiresAt <= now || challenge.expiresAt > now + 60 * 60 * 1000) return { ok: false, reason: 'STALE' };
+  const replayKey = [challenge.packetDigest, challenge.sessionAlias, challenge.signature].join('|');
+  if (seen.has(replayKey)) return { ok: false, reason: 'REPLAY' };
+  try {
+    const { signature: _signature, ...unsigned } = challenge;
+    if (!ed25519.verify(base64UrlToBytes(challenge.signature), canonicalChallenge(unsigned), base64UrlToBytes(expectedSigner))) {
+      return { ok: false, reason: 'BAD_SIGNATURE' };
+    }
+  } catch {
+    return { ok: false, reason: 'BAD_SIGNATURE' };
+  }
+  seen.add(replayKey);
+  return { ok: true };
 }
 
 export function signNativeMeshAck(params: {
