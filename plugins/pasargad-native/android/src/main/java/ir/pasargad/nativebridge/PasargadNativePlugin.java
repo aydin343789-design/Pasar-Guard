@@ -61,6 +61,7 @@ import java.util.Iterator;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
@@ -82,6 +83,9 @@ public class PasargadNativePlugin extends Plugin {
     private static final String MESSAGE_CHANNEL = "pasargad_messages";
     private static final String NATIVE_MESH_SERVICE = "ir.pasargad.mesh.v1";
     private static final int MAX_NATIVE_MESH_PEERS = 4;
+    private static final int MAX_NATIVE_MESH_CANDIDATES = 32;
+    private static final int MAX_NATIVE_MESH_SEEN_FRAMES = 512;
+    private static final int MAX_NATIVE_MESH_FRAME_BYTES = 2 * 1024 * 1024;
     private final Set<String> nativeMeshEndpoints = ConcurrentHashMap.newKeySet();
     private final Set<String> nativeMeshConnecting = ConcurrentHashMap.newKeySet();
     private final Set<String> nativeMeshCandidates = ConcurrentHashMap.newKeySet();
@@ -126,6 +130,10 @@ public class PasargadNativePlugin extends Plugin {
                     nativeMeshConnecting.remove(endpointId);
                     nativeMeshConnectionStartedAt.remove(endpointId);
                     nativeMeshCandidates.remove(endpointId);
+                    if (nativeMeshPeerQuality.size() >= 64 && !nativeMeshPeerQuality.containsKey(endpointId)) {
+                        String oldest = nativeMeshPeerQuality.keySet().stream().findFirst().orElse(null);
+                        if (oldest != null) nativeMeshPeerQuality.remove(oldest);
+                    }
                     PeerQuality quality = nativeMeshPeerQuality.computeIfAbsent(endpointId, key -> new PeerQuality());
                     quality.failures += 1;
                     emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
@@ -397,7 +405,7 @@ public class PasargadNativePlugin extends Plugin {
             com.google.android.gms.tasks.Task<Void> discoverTask = nativeMeshClient.startDiscovery(serviceId,
                 new com.google.android.gms.nearby.connection.EndpointDiscoveryCallback() {
                     @Override public void onEndpointFound(@NonNull String endpointId, DiscoveredEndpointInfo info) {
-                        if (nativeMeshCandidates.add(endpointId)) {
+                        if (nativeMeshCandidates.size() < MAX_NATIVE_MESH_CANDIDATES && nativeMeshCandidates.add(endpointId)) {
                             emitMeshDiagnostic("peer_discovered", "ok", "none", "nearby", 0);
                             nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
                             nativeMeshHandler.postDelayed(nativeMeshSelectRunnable, 700L);
@@ -436,6 +444,10 @@ public class PasargadNativePlugin extends Plugin {
         @Override public void onPayloadReceived(@NonNull String endpointId, @NonNull Payload payload) {
             if (payload.getType() != Payload.Type.BYTES || payload.asBytes() == null) return;
             byte[] bytes = payload.asBytes();
+            if (bytes.length == 0 || bytes.length > MAX_NATIVE_MESH_FRAME_BYTES) {
+                emitMeshDiagnostic("frame_rejected", "blocked", "capacity", "nearby", bytes.length);
+                return;
+            }
             String digest;
             try {
                 byte[] hash = MessageDigest.getInstance("SHA-256").digest(bytes);
@@ -443,6 +455,13 @@ public class PasargadNativePlugin extends Plugin {
             } catch (Exception error) { return; }
             long now = System.currentTimeMillis();
             nativeMeshForwarded.entrySet().removeIf(item -> now - item.getValue() > 10 * 60 * 1000L);
+            if (nativeMeshForwarded.size() >= MAX_NATIVE_MESH_SEEN_FRAMES) {
+                String oldestKey = null; long oldestAt = Long.MAX_VALUE;
+                for (Map.Entry<String, Long> item : nativeMeshForwarded.entrySet()) {
+                    if (item.getValue() < oldestAt) { oldestAt = item.getValue(); oldestKey = item.getKey(); }
+                }
+                if (oldestKey != null) nativeMeshForwarded.remove(oldestKey);
+            }
             if (nativeMeshForwarded.putIfAbsent(digest, now) != null) { emitMeshDiagnostic("duplicate_frame", "info", "none", "nearby", bytes.length); return; }
             emitMeshDiagnostic("payload_received", "ok", "none", "nearby", bytes.length);
             showNativeMeshWakeNotification();
