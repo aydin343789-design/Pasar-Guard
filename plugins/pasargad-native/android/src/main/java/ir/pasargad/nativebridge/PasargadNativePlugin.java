@@ -347,14 +347,16 @@ public class PasargadNativePlugin extends Plugin {
             } catch (Exception error) { return; }
             long now = System.currentTimeMillis();
             nativeMeshForwarded.entrySet().removeIf(item -> now - item.getValue() > 10 * 60 * 1000L);
-            if (nativeMeshForwarded.putIfAbsent(digest, now) != null) return;
+            if (nativeMeshForwarded.putIfAbsent(digest, now) != null) { emitMeshDiagnostic("duplicate_frame", "info", "none", "nearby", bytes.length); return; }
+            emitMeshDiagnostic("payload_received", "ok", "none", "nearby", bytes.length);
             showNativeMeshWakeNotification();
             JSObject event = new JSObject();
             event.put("payload", Base64.encodeToString(bytes, Base64.NO_WRAP));
             notifyListeners("nativeMeshFrame", event);
             if (nativeMeshClient != null) {
                 for (String peer : nativeMeshEndpoints) {
-                    if (!peer.equals(endpointId)) nativeMeshClient.sendPayload(peer, Payload.fromBytes(bytes));
+                    if (!peer.equals(endpointId)) nativeMeshClient.sendPayload(peer, Payload.fromBytes(bytes))
+                        .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", bytes.length));
                 }
             }
         }
@@ -370,7 +372,9 @@ public class PasargadNativePlugin extends Plugin {
                 call.reject("native_mesh_no_peer");
                 return;
             }
-            for (String endpointId : nativeMeshEndpoints) nativeMeshClient.sendPayload(endpointId, Payload.fromBytes(data));
+            for (String endpointId : nativeMeshEndpoints) nativeMeshClient.sendPayload(endpointId, Payload.fromBytes(data))
+                .addOnSuccessListener(unused -> emitMeshDiagnostic("payload_sent", "ok", "none", "nearby", data.length))
+                .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", data.length));
             call.resolve();
         } catch (Exception error) { call.reject("native_mesh_send_failed", error); }
     }
