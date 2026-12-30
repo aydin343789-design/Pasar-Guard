@@ -1255,15 +1255,98 @@ export function App() {
     let cancelled = false;
     setNativeMeshLifecycle('starting');
     recordMeshDiagnostic({ event: 'agent_started', medium: 'nearby', result: 'info' });
+
+    const ensureAuthChallenge = () => {
+      const identity = stateRef.current?.identity;
+      if (!identity) return null;
+      const existing = meshAuthChallengeRef.current;
+      if (existing && existing.expiresAt > Date.now()) return existing;
+      const session = createNativeMeshSession();
+      const challenge = signNativeMeshChallenge({
+        sessionAlias: session.alias,
+        packetDigest: bytesToHex(randomBytes(32)),
+        expiresAt: session.expiresAt,
+        signer: identity.ed25519Public,
+        privateKey: identity.ed25519Private,
+      });
+      meshAuthChallengeRef.current = challenge;
+      return challenge;
+    };
+    const sendAuthChallenge = () => {
+      const challenge = ensureAuthChallenge();
+      if (!challenge) return;
+      void bridge.sendNativeMesh({
+        payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'mesh-auth-challenge', challenge })),
+      }).catch(() => {});
+    };
+    const allConnectedPeersTrusted = () => nativeMeshConnectedRef.current > 0
+      && nativeMeshAuthenticatedRef.current === nativeMeshConnectedRef.current;
+
     const readFrame = (payload: string) => {
       try {
-        const frame = JSON.parse(decodeNativeMeshPayload(payload)) as { kind?: string; wire?: string; receipt?: ReturnType<typeof signMeshReceipt> };
+        const frame = JSON.parse(decodeNativeMeshPayload(payload)) as {
+          kind?: string;
+          wire?: string;
+          receipt?: ReturnType<typeof signMeshReceipt>;
+          challenge?: NativeMeshChallenge;
+          ack?: NativeMeshAck;
+        };
+        if (frame.kind === 'mesh-auth-challenge' && frame.challenge) {
+          const current = stateRef.current;
+          const identity = current?.identity;
+          if (!identity) return;
+          const trustedContacts = (current.contacts || []).filter((contact) => !contact.invitePending);
+          const authenticated = trustedContacts.some((contact) =>
+            verifyNativeMeshChallenge(frame.challenge as NativeMeshChallenge, contact.ed25519Public, Date.now(), meshAuthSeenChallengesRef.current).ok
+          );
+          if (!authenticated) {
+            recordMeshDiagnostic({ event: 'peer_rejected', medium: 'nearby', result: 'blocked', reason: 'permission' });
+            return;
+          }
+          recordMeshDiagnostic({ event: 'peer_authenticated', medium: 'nearby', result: 'ok' });
+          const challenge = frame.challenge;
+          const ack = signNativeMeshAck({
+            packetDigest: challenge.packetDigest,
+            sessionAlias: challenge.sessionAlias,
+            status: 'accepted',
+            signer: identity.ed25519Public,
+            privateKey: identity.ed25519Private,
+          });
+          void bridge.sendNativeMesh({
+            payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'mesh-auth-ack', ack })),
+          }).catch(() => {});
+          return;
+        }
+        if (frame.kind === 'mesh-auth-ack' && frame.ack) {
+          const challenge = meshAuthChallengeRef.current;
+          const ack = frame.ack;
+          if (!challenge || ack.status !== 'accepted' || ack.sessionAlias !== challenge.sessionAlias
+            || ack.packetDigest !== challenge.packetDigest) return;
+          const trustedContacts = (stateRef.current?.contacts || []).filter((contact) => !contact.invitePending);
+          for (const contact of trustedContacts) {
+            const verified = verifyNativeMeshAck(ack, contact.ed25519Public, Date.now(), meshAuthSeenAcksRef.current);
+            if (!verified.ok) continue;
+            meshAuthPeersRef.current.add(contact.id);
+            nativeMeshAuthenticatedRef.current = meshAuthPeersRef.current.size;
+            setNativeMeshPeers(meshAuthPeersRef.current.size);
+            recordMeshDiagnostic({ event: 'peer_authenticated', medium: 'nearby', result: 'ok' });
+            return;
+          }
+          recordMeshDiagnostic({ event: 'peer_rejected', medium: 'nearby', result: 'blocked', reason: 'permission' });
+          return;
+        }
+        // Never accept application data from an unverified radio session.
+        if (!allConnectedPeersTrusted()) {
+          if (frame.kind === 'envelope' || frame.kind === 'receipt') {
+            recordMeshDiagnostic({ event: 'frame_rejected', medium: 'nearby', result: 'blocked', reason: 'permission' });
+          }
+          return;
+        }
         if (frame.kind === 'envelope' && frame.wire) {
           ingest(frame.wire, 'mesh');
           return;
         }
-        if (frame.kind !== 'receipt' || !frame.receipt) return;
-        acceptReceipt(frame.receipt);
+        if (frame.kind === 'receipt' && frame.receipt) acceptReceipt(frame.receipt);
       } catch {
         recordMeshDiagnostic({ event: 'frame_rejected', medium: 'nearby', result: 'failed', reason: 'unknown' });
       }
@@ -1273,7 +1356,23 @@ export function App() {
       recordMeshDiagnostic({ event: 'discovery_failed', medium: 'nearby', result: 'failed', reason: 'native_error' });
       notify('راه‌اندازی Mesh با خطا روبه‌رو شد؛ وضعیت مجوزها و رادیوها را بررسی کن.');
     });
-    const stopPeerListening = onNative('nativeMeshPeer', (event) => setNativeMeshPeers(event.connected || 0));
+    const stopPeerListening = onNative('nativeMeshPeer', (event) => {
+      const connected = event.connected || 0;
+      const previous = nativeMeshConnectedRef.current;
+      nativeMeshConnectedRef.current = connected;
+      setNativeMeshConnected(connected);
+      if (connected < previous) {
+        meshAuthPeersRef.current.clear();
+        nativeMeshAuthenticatedRef.current = 0;
+        setNativeMeshPeers(0);
+      }
+      if (connected > 0) sendAuthChallenge();
+      else {
+        meshAuthPeersRef.current.clear();
+        nativeMeshAuthenticatedRef.current = 0;
+        setNativeMeshPeers(0);
+      }
+    });
     const stopDiagnostics = onNative('nativeMeshState', (event) => {
       if (!event.event) return;
       recordMeshDiagnostic({
@@ -1302,9 +1401,18 @@ export function App() {
         recordMeshDiagnostic({ event: 'radio_blocked', medium: 'nearby', result: 'blocked', reason });
         throw new Error(reason);
       }
+      meshAuthPeersRef.current.clear();
+      meshAuthSeenChallengesRef.current.clear();
+      meshAuthSeenAcksRef.current.clear();
+      meshAuthChallengeRef.current = null;
+      nativeMeshAuthenticatedRef.current = 0;
+      setNativeMeshPeers(0);
+      const identity = stateRef.current?.identity;
+      if (!identity) throw new Error('identity_missing');
+      ensureAuthChallenge();
       const result = await bridge.startNativeMesh({
         serviceId: 'ir.pasargad.mesh.v1',
-        mailbox: stateRef.current?.identity?.mailboxTag,
+        mailbox: identity.mailboxTag,
       });
       if (cancelled) {
         await bridge.stopNativeMesh().catch(() => {});
@@ -1312,7 +1420,9 @@ export function App() {
       }
       setNativeMeshActive(true);
       setNativeMeshLifecycle('scanning');
-      setNativeMeshPeers(result.connected || 0);
+      nativeMeshConnectedRef.current = result.connected || 0;
+      setNativeMeshConnected(result.connected || 0);
+      if ((result.connected || 0) > 0) sendAuthChallenge();
       result.frames?.forEach(readFrame);
     };
     void startMesh().catch((error) => {
@@ -1335,6 +1445,13 @@ export function App() {
       stopDiagnostics();
       setNativeMeshActive(false);
       setNativeMeshPeers(0);
+      setNativeMeshConnected(0);
+      nativeMeshConnectedRef.current = 0;
+      nativeMeshAuthenticatedRef.current = 0;
+      meshAuthPeersRef.current.clear();
+      meshAuthChallengeRef.current = null;
+      meshAuthSeenChallengesRef.current.clear();
+      meshAuthSeenAcksRef.current.clear();
       setNativeMeshLifecycle('idle');
       recordMeshDiagnostic({ event: 'discovery_stopped', medium: 'nearby', result: 'info', reason: !appVisible ? 'app_background' : locked ? 'locked' : 'network_online' });
       void bridge.stopNativeMesh().catch(() => {});
