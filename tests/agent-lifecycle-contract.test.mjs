@@ -20,3 +20,14 @@ test('stop invalidates in-flight agent continuations and clears event listeners'
   assert.match(source, /removeEventListener\('visibilitychange'/);
   assert.match(source, /removeEventListener\('online'/);
 });
+
+test('agent maintenance triggers are routed through the lightweight coordinator', async () => {
+  const coordinator = await readFile(new URL('../src/core/agentCoordinator.ts', import.meta.url), 'utf8');
+  assert.match(coordinator, /Coalesce bursts/);
+  assert.match(coordinator, /generation !== this\.generation/);
+  assert.match(coordinator, /sort\(\(a, b\) => b\.priority - a\.priority\)/);
+  assert.match(source, /new AgentCoordinator\(\)/);
+  assert.match(source, /dispatch\('app:visible'\)/);
+  assert.match(source, /dispatch\('network:online'\)/);
+  assert.match(source, /dispatch\('maintenance:tick'\)/);
+});
