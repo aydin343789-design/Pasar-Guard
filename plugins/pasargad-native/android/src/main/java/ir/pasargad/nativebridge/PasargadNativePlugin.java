@@ -125,9 +125,12 @@ public class PasargadNativePlugin extends Plugin {
                 .addOnFailureListener(error -> {
                     nativeMeshConnecting.remove(endpointId);
                     nativeMeshConnectionStartedAt.remove(endpointId);
+                    nativeMeshCandidates.remove(endpointId);
                     PeerQuality quality = nativeMeshPeerQuality.computeIfAbsent(endpointId, key -> new PeerQuality());
                     quality.failures += 1;
                     emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
+                    nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
+                    nativeMeshHandler.post(nativeMeshSelectRunnable);
                 });
         }
     }
@@ -186,8 +189,13 @@ public class PasargadNativePlugin extends Plugin {
             try { nativeMeshClient.stopDiscovery(); } catch (Exception ignored) { }
             try { nativeMeshClient.stopAllEndpoints(); } catch (Exception ignored) { }
         }
+        nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
         nativeMeshEndpoints.clear();
         nativeMeshConnecting.clear();
+        nativeMeshCandidates.clear();
+        nativeMeshConnectionStartedAt.clear();
+        nativeMeshPeerQuality.clear();
+        nativeMeshLifecycle = null;
         boolean wasRunning = nativeMeshRunning;
         nativeMeshRunning = false;
         if (wasRunning) emitMeshDiagnostic("discovery_stopped", "info", appVisible ? "none" : "app_background", "nearby", 0);
@@ -362,6 +370,7 @@ public class PasargadNativePlugin extends Plugin {
                         emitMeshDiagnostic("connection_connected", "ok", "none", "nearby", 0);
                     } else {
                         quality.failures += 1;
+                        nativeMeshCandidates.remove(endpointId);
                         emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
                         nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
                         nativeMeshHandler.post(nativeMeshSelectRunnable);
@@ -441,8 +450,11 @@ public class PasargadNativePlugin extends Plugin {
             event.put("payload", Base64.encodeToString(bytes, Base64.NO_WRAP));
             notifyListeners("nativeMeshFrame", event);
             if (nativeMeshClient != null) {
-                for (String peer : nativeMeshEndpoints) {
-                    if (!peer.equals(endpointId)) nativeMeshClient.sendPayload(peer, Payload.fromBytes(bytes))
+                List<String> peers = new ArrayList<>(nativeMeshEndpoints);
+                peers.remove(endpointId);
+                peers.sort(Comparator.comparingDouble(this::nativeMeshPeerScore).reversed());
+                for (String peer : peers.subList(0, Math.min(2, peers.size()))) {
+                    nativeMeshClient.sendPayload(peer, Payload.fromBytes(bytes))
                         .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", bytes.length));
                 }
             }
@@ -459,10 +471,20 @@ public class PasargadNativePlugin extends Plugin {
                 call.reject("native_mesh_no_peer");
                 return;
             }
-            for (String endpointId : nativeMeshEndpoints) nativeMeshClient.sendPayload(endpointId, Payload.fromBytes(data))
+            String text = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+            boolean handshake = text.contains("\"kind\":\"mesh-auth-challenge\"")
+                || text.contains("\"kind\":\"mesh-auth-ack\"");
+            List<String> candidates = new ArrayList<>(nativeMeshEndpoints);
+            candidates.sort(Comparator.comparingDouble(this::nativeMeshPeerScore).reversed());
+            int limit = handshake ? MAX_NATIVE_MESH_PEERS : Math.min(2, candidates.size());
+            List<String> selected = candidates.subList(0, Math.min(limit, candidates.size()));
+            for (String endpointId : selected) nativeMeshClient.sendPayload(endpointId, Payload.fromBytes(data))
                 .addOnSuccessListener(unused -> emitMeshDiagnostic("payload_sent", "ok", "none", "nearby", data.length))
                 .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", data.length));
-            call.resolve();
+            JSObject result = new JSObject();
+            result.put("peers", selected.size());
+            result.put("stored", 0);
+            call.resolve(result);
         } catch (Exception error) { call.reject("native_mesh_send_failed", error); }
     }
 
