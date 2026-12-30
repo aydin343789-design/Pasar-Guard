@@ -1303,7 +1303,7 @@ export function App() {
             verifyNativeMeshChallenge(frame.challenge as NativeMeshChallenge, contact.ed25519Public, Date.now(), meshAuthSeenChallengesRef.current).ok
           );
           if (!authenticated) {
-            recordMeshDiagnostic({ event: 'peer_rejected', medium: 'nearby', result: 'blocked', reason: 'permission' });
+            recordMeshDiagnostic({ event: 'peer_rejected', medium: 'nearby', result: 'blocked', reason: 'untrusted_peer' });
             return;
           }
           recordMeshDiagnostic({ event: 'peer_authenticated', medium: 'nearby', result: 'ok' });
@@ -1335,7 +1335,7 @@ export function App() {
             recordMeshDiagnostic({ event: 'peer_authenticated', medium: 'nearby', result: 'ok' });
             return;
           }
-          recordMeshDiagnostic({ event: 'peer_rejected', medium: 'nearby', result: 'blocked', reason: 'permission' });
+          recordMeshDiagnostic({ event: 'peer_rejected', medium: 'nearby', result: 'blocked', reason: 'untrusted_peer' });
           return;
         }
         // Never accept application data from an unverified radio session.
