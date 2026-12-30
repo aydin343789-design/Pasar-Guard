@@ -127,7 +127,7 @@ public class PasargadNativePlugin extends Plugin {
         List<String> candidates = new ArrayList<>(nativeMeshCandidates);
         candidates.removeAll(nativeMeshEndpoints);
         candidates.removeAll(nativeMeshConnecting);
-        candidates.sort(Comparator.comparingDouble((String endpointId) -> nativeMeshPeerScore(endpointId)).reversed());
+        candidates.sort(Comparator.comparingDouble((String peerId) -> nativeMeshPeerScore(peerId)).reversed());
         for (String endpointId : candidates) {
             if (available <= 0) break;
             if (!nativeMeshConnecting.add(endpointId)) continue;
@@ -478,7 +478,7 @@ public class PasargadNativePlugin extends Plugin {
             if (nativeMeshClient != null) {
                 List<String> peers = new ArrayList<>(nativeMeshEndpoints);
                 peers.remove(endpointId);
-                peers.sort(Comparator.comparingDouble((String endpointId) -> nativeMeshPeerScore(endpointId)).reversed());
+                peers.sort(Comparator.comparingDouble((String peerId) -> nativeMeshPeerScore(peerId)).reversed());
                 for (String peer : peers.subList(0, Math.min(2, peers.size()))) {
                     nativeMeshClient.sendPayload(peer, Payload.fromBytes(bytes))
                         .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", bytes.length));
@@ -501,7 +501,7 @@ public class PasargadNativePlugin extends Plugin {
             boolean handshake = text.contains("\"kind\":\"mesh-auth-challenge\"")
                 || text.contains("\"kind\":\"mesh-auth-ack\"");
             List<String> candidates = new ArrayList<>(nativeMeshEndpoints);
-            candidates.sort(Comparator.comparingDouble((String endpointId) -> nativeMeshPeerScore(endpointId)).reversed());
+            candidates.sort(Comparator.comparingDouble((String peerId) -> nativeMeshPeerScore(peerId)).reversed());
             int limit = handshake ? MAX_NATIVE_MESH_PEERS : Math.min(2, candidates.size());
             List<String> selected = candidates.subList(0, Math.min(limit, candidates.size()));
             for (String endpointId : selected) nativeMeshClient.sendPayload(endpointId, Payload.fromBytes(data))
