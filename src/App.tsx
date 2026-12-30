@@ -157,6 +157,7 @@ import { parseReaction, reactionMsgId, setReaction } from './core/reactions';
 import { configureDownloads } from './core/downloads';
 import { mapTransportToRoute, recordRouteLog, type RouteErrorCode, type RoutePayloadKind } from './core/routeLog';
 import { recordMeshDiagnostic, type MeshDiagnosticEvent, type MeshDiagnosticMedium, type MeshDiagnosticReason, type MeshDiagnosticResult } from './core/meshDiagnostics';
+import { createNativeMeshSession, signNativeMeshAck, signNativeMeshChallenge, verifyNativeMeshAck, verifyNativeMeshChallenge, type NativeMeshAck, type NativeMeshChallenge } from './core/nativeMeshProtocol';
 import {
   appendBotMessages,
   appendBotOutgoing,
@@ -433,6 +434,17 @@ export function App() {
   const [nativeMeshActive, setNativeMeshActive] = useState(false);
   const [nativeMeshLifecycle, setNativeMeshLifecycle] = useState<'idle' | 'starting' | 'scanning' | 'error'>('idle');
   const [nativeMeshPeers, setNativeMeshPeers] = useState(0);
+  const [nativeMeshConnected, setNativeMeshConnected] = useState(0);
+  const nativeMeshActiveRef = useRef(false);
+  const nativeMeshConnectedRef = useRef(0);
+  const nativeMeshAuthenticatedRef = useRef(0);
+  nativeMeshActiveRef.current = nativeMeshActive;
+  nativeMeshConnectedRef.current = nativeMeshConnected;
+  nativeMeshAuthenticatedRef.current = nativeMeshPeers;
+  const meshAuthChallengeRef = useRef<NativeMeshChallenge | null>(null);
+  const meshAuthSeenChallengesRef = useRef<Set<string>>(new Set());
+  const meshAuthSeenAcksRef = useRef<Set<string>>(new Set());
+  const meshAuthPeersRef = useRef<Set<string>>(new Set());
   const [meshRetryKey, setMeshRetryKey] = useState(0);
   const meshPermissionAttemptedRef = useRef(false);
   const [meshOpen, setMeshOpen] = useState(() => window.location.hash.startsWith('#mesh='));
