@@ -12,7 +12,7 @@ test('agent stops scheduling follow-up work after the app lifecycle is invalidat
   assert.match(source, /await this\.deps\.pruneMeshExpired\(\);\s*if \(!isCurrent\(\)\) return;/);
   assert.match(source, /await this\.deps\.checkRelayHealth\(\);\s*if \(!isCurrent\(\)\) return;/);
   assert.match(source, /await this\.deps\.drainInbox\(\);\s*if \(!isCurrent\(\)\) return;/);
-  assert.match(source, /await this\.deps\.retryQueuedMessage\(chatId, message\);\s*if \(!isCurrent\(\)\) return;/);
+  assert.match(source, /if \(await this\.deps\.retryQueuedMessage\(chatId, message\)\) sent \+= 1;\s*if \(!isCurrent\(\)\) return;/);
 });
 
 test('stop invalidates in-flight agent continuations and clears event listeners', () => {
