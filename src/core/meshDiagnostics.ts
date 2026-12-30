@@ -4,7 +4,7 @@
  * message IDs, keys, MAC/IP addresses, SSIDs, or free-form exception text.
  */
 export type MeshDiagnosticEvent =
-  | 'agent_started' | 'permission_check' | 'permission_blocked' | 'radio_blocked'
+  | 'agent_started' | 'permission_check' | 'permission_blocked' | 'radio_blocked' | 'radio_ready'
   | 'discovery_started' | 'discovery_failed' | 'peer_discovered'
   | 'connection_requested' | 'connection_connected' | 'connection_failed' | 'peer_authenticated' | 'peer_rejected'
   | 'peer_lost' | 'payload_received' | 'payload_sent' | 'payload_failed'
@@ -39,7 +39,7 @@ const SESSION_ID = (() => {
   catch { return Math.random().toString(36).slice(2); }
 })();
 const EVENTS = new Set<MeshDiagnosticEvent>([
-  'agent_started','permission_check','permission_blocked','radio_blocked','discovery_started',
+  'agent_started','permission_check','permission_blocked','radio_blocked','radio_ready','discovery_started',
   'discovery_failed','peer_discovered','connection_requested','connection_connected',
   'connection_failed','peer_authenticated','peer_rejected','peer_lost','payload_received','payload_sent','payload_failed',
   'duplicate_frame','frame_rejected','app_paused','app_resumed','discovery_stopped',
