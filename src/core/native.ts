@@ -68,7 +68,7 @@ interface PasargadNativeApi {
   saveFile(options: { fileName: string; mimeType: string; base64: string; open?: boolean }): Promise<NativeSavedFile>;
   downloadFile(options: { id: string; requests: NativeDownloadSource[]; fileName: string; mimeType?: string }): Promise<NativeSavedFile>;
   openFile(options: { uri: string; mimeType?: string }): Promise<void>;
-  requestNativeMeshPermissions(): Promise<void>;
+  requestNativeMeshPermissions(): Promise<{ permissionsGranted: boolean; bluetoothEnabled: boolean; wifiEnabled: boolean; locationEnabled: boolean; ready: boolean }>;
   getNativeMeshReadiness(): Promise<{ permissionsGranted: boolean; bluetoothEnabled: boolean; wifiEnabled: boolean; locationEnabled: boolean; ready: boolean }>;
   startNativeMesh(options: { serviceId: string; mailbox?: string }): Promise<NativeMeshStats & { running: boolean; frames?: string[] }>;
   sendNativeMesh(options: { payload: string }): Promise<NativeMeshStats & { peers: number; stored: number }>;
