@@ -430,6 +430,7 @@ export function App() {
   const [mesh, setMesh] = useState<LanMesh | null>(null);
   const [meshStatus, setMeshStatus] = useState<MeshSnapshot>(EMPTY_MESH);
   const [nativeMeshActive, setNativeMeshActive] = useState(false);
+  const [nativeMeshLifecycle, setNativeMeshLifecycle] = useState<'idle' | 'starting' | 'scanning' | 'error'>('idle');
   const [nativeMeshPeers, setNativeMeshPeers] = useState(0);
   const [meshOpen, setMeshOpen] = useState(() => window.location.hash.startsWith('#mesh='));
   const [routeLogOpen, setRouteLogOpen] = useState(false);
@@ -1232,7 +1233,12 @@ export function App() {
   const offlineMeshMode = !browserOnline && !relayStatus.connected && !hasConnectedNostrRelay;
   useEffect(() => {
     const bridge = nativeBridge();
-    if (!bridge || !meshIdentityId || !offlineMeshMode || !appVisible || locked) return;
+    if (!bridge || !meshIdentityId || !offlineMeshMode || !appVisible || locked) {
+      setNativeMeshLifecycle('idle');
+      return;
+    }
+    let cancelled = false;
+    setNativeMeshLifecycle('starting');
     const readFrame = (payload: string) => {
       try {
         const frame = JSON.parse(decodeNativeMeshPayload(payload)) as { kind?: string; wire?: string; receipt?: ReturnType<typeof signMeshReceipt> };
@@ -1254,14 +1260,26 @@ export function App() {
     const stopPeerListening = onNative('nativeMeshPeer', (event) => setNativeMeshPeers(event.connected || 0));
     void bridge.requestNativeMeshPermissions()
       .then(() => bridge.startNativeMesh({ serviceId: 'ir.pasargad.mesh.v1', mailbox: stateRef.current?.identity?.mailboxTag }))
-      .then((result) => { setNativeMeshActive(true); result.frames?.forEach(readFrame); })
-      .catch(() => { setNativeMeshActive(false); notify('مجوز اتصال نزدیک یا راه‌اندازی Mesh native انجام نشد.'); });
+      .then((result) => {
+        if (cancelled) return;
+        setNativeMeshActive(true);
+        setNativeMeshLifecycle('scanning');
+        result.frames?.forEach(readFrame);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setNativeMeshActive(false);
+        setNativeMeshLifecycle('error');
+        notify('مجوز اتصال نزدیک یا راه‌اندازی Mesh native انجام نشد.');
+      });
     return () => {
+      cancelled = true;
       stopListening();
       stopErrors();
       stopPeerListening();
       setNativeMeshActive(false);
       setNativeMeshPeers(0);
+      setNativeMeshLifecycle('idle');
       void bridge.stopNativeMesh().catch(() => {});
     };
   }, [ingest, acceptReceipt, meshIdentityId, notify, offlineMeshMode, appVisible, locked]);
@@ -3908,7 +3926,14 @@ export function App() {
         meshOnly={Boolean(state.settings.meshOnly)} onChange={(relays) => setState((prev) => (prev ? { ...prev, relays } : prev))}
         onClose={closeRelayHub} notify={notify} />
 
-      <RouteLogSheet open={routeLogOpen} onClose={() => setRouteLogOpen(false)} notify={notify} />
+      <RouteLogSheet
+        open={routeLogOpen}
+        onClose={() => setRouteLogOpen(false)}
+        notify={notify}
+        meshStatus={locked || !appVisible ? 'stopped' : !offlineMeshMode ? 'dormant' : nativeMeshPeers > 0 ? 'peer-found' : nativeMeshLifecycle === 'starting' ? 'starting' : nativeMeshLifecycle === 'scanning' ? 'scanning' : 'stopped'}
+        meshPeers={nativeMeshPeers}
+        meshDetail={locked ? 'برنامه قفل است.' : !appVisible ? 'برنامه در پس‌زمینه یا صفحه خاموش است.' : !offlineMeshMode ? 'مسیر اینترنت یا رله در دسترس است؛ اسکن Mesh اجرا نمی‌شود.' : nativeMeshLifecycle === 'error' ? 'راه‌اندازی انجام نشد؛ مجوزها و وضعیت رادیوها را بررسی کن.' : nativeMeshLifecycle === 'idle' ? 'سرویس بومی Mesh در دسترس نیست یا هنوز شروع نشده است.' : nativeMeshPeers > 0 ? 'حداقل یک همتای متصل گزارش شده است.' : 'جست‌وجوی همتا در حال اجراست؛ هنوز همتایی گزارش نشده است.'}
+      />
 
       <SecondDeviceModal
         open={dupDetected}
