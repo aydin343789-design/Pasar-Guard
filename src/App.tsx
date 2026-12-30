@@ -3977,7 +3977,8 @@ export function App() {
         notify={notify}
         meshStatus={locked || !appVisible ? 'stopped' : !offlineMeshMode ? 'dormant' : nativeMeshPeers > 0 ? 'peer-found' : nativeMeshLifecycle === 'starting' ? 'starting' : nativeMeshLifecycle === 'scanning' ? 'scanning' : 'stopped'}
         meshPeers={nativeMeshPeers}
-        meshDetail={locked ? 'برنامه قفل است.' : !appVisible ? 'برنامه در پس‌زمینه یا صفحه خاموش است.' : !offlineMeshMode ? 'مسیر اینترنت یا رله در دسترس است؛ اسکن Mesh اجرا نمی‌شود.' : nativeMeshLifecycle === 'error' ? 'راه‌اندازی انجام نشد؛ مجوزها و وضعیت رادیوها را بررسی کن.' : nativeMeshLifecycle === 'idle' ? 'سرویس بومی Mesh در دسترس نیست یا هنوز شروع نشده است.' : nativeMeshPeers > 0 ? 'حداقل یک همتای متصل گزارش شده است.' : 'جست‌وجوی همتا در حال اجراست؛ هنوز همتایی گزارش نشده است.'}
+        meshDetail={locked ? 'برنامه قفل است.' : !appVisible ? 'برنامه در پس‌زمینه یا صفحه خاموش است.' : !offlineMeshMode ? 'مسیر اینترنت یا رله در دسترس است؛ اسکن Mesh اجرا نمی‌شود.' : nativeMeshLifecycle === 'error' ? 'آمادگی کامل نیست؛ مجوزها و وضعیت بلوتوث/وای‌فای را بررسی کن.' : nativeMeshLifecycle === 'idle' ? 'سرویس بومی Mesh در دسترس نیست یا هنوز شروع نشده است.' : nativeMeshPeers > 0 ? 'حداقل یک همتای متصل گزارش شده است.' : 'جست‌وجوی همتا در حال اجراست؛ هنوز همتایی گزارش نشده است.'}
+        onRetryMesh={() => { meshPermissionAttemptedRef.current = false; setMeshRetryKey((current) => current + 1); }}
       />
 
       <SecondDeviceModal
