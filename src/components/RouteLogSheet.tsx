@@ -18,7 +18,9 @@ type SessionScope = 'current' | 'all' | 'previous';
 const RELAYS = new Set<RouteChannel>(['mqtt', 'nostr', 'ws-relay']);
 const OFFLINE = new Set<RouteChannel>(['wifi-lan', 'bluetooth', 'dtn', 'broadcast', 'manual']);
 
-export function RouteLogSheet({ open, onClose, notify }: { open: boolean; onClose: () => void; notify: (text: string) => void }) {
+type MeshIndicatorStatus = 'dormant' | 'starting' | 'scanning' | 'peer-found' | 'stopped';
+
+export function RouteLogSheet({ open, onClose, notify, meshStatus, meshPeers, meshDetail }: { open: boolean; onClose: () => void; notify: (text: string) => void; meshStatus: MeshIndicatorStatus; meshPeers: number; meshDetail: string }) {
   const [entries, setEntries] = useState<RouteLogEntry[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
   const [sessionScope, setSessionScope] = useState<SessionScope>('current');
@@ -76,6 +78,14 @@ export function RouteLogSheet({ open, onClose, notify }: { open: boolean; onClos
       <div className="pas-dialog-body route-log-body">
         <div className="route-log-filters" aria-label="بازه نشست لاگ"><button type="button" className={`pas-btn pas-btn-small ${sessionScope === 'current' ? 'is-active' : ''}`} onClick={() => setSessionScope('current')}>این نشست</button><button type="button" className={`pas-btn pas-btn-small ${sessionScope === 'previous' ? 'is-active' : ''}`} onClick={() => setSessionScope('previous')}>نشست‌های قبلی</button><button type="button" className={`pas-btn pas-btn-small ${sessionScope === 'all' ? 'is-active' : ''}`} onClick={() => setSessionScope('all')}>همه نشست‌ها</button></div>
         <div className="route-log-summary"><Summary label="رله" value={summary.relay} /><Summary label="آفلاین" value={summary.offline} /><Summary label="در صف" value={summary.queued} /><Summary label="ناموفق" value={summary.failed} /></div>
+        <section className="route-log-mesh-status" aria-live="polite" aria-label="وضعیت Mesh" style={{ border: '1px solid var(--tg-border, rgba(148,163,184,.25))', borderRadius: 14, padding: 12, margin: '12px 0', background: 'var(--tg-panel, rgba(148,163,184,.06))' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <strong>وضعیت Mesh</strong>
+            <span style={{ fontWeight: 800, fontSize: 12, letterSpacing: '.04em' }}>{({ dormant: 'MESH: DORMANT', starting: 'MESH: STARTING', scanning: 'MESH: SCANNING', 'peer-found': 'MESH: PEER FOUND', stopped: 'MESH: STOPPED' })[meshStatus]}</span>
+          </div>
+          <p style={{ margin: '6px 0 0', fontSize: 12, opacity: .8 }}>{meshDetail}</p>
+          <small style={{ display: 'block', marginTop: 6, opacity: .75 }}>همتاهای متصل: {toFaDigits(meshPeers)}</small>
+        </section>
         <div className="route-log-filters">{filters.map(([id, label]) => <button key={id} type="button" className={`pas-btn pas-btn-small ${filter === id ? 'is-active' : ''}`} onClick={() => setFilter(id)}>{label}</button>)}</div>
         <div className="route-log-actions"><button type="button" className="pas-btn pas-btn-small" onClick={download} disabled={!entries.length}><Download size={14} /> خروجی امن JSON</button><button type="button" className="pas-btn pas-btn-small" onClick={() => { clearRouteLog(); notify('متریک‌های مسیر پاک شد.'); }} disabled={!entries.length}><Trash2 size={14} /> پاک‌سازی</button></div>
         {!filtered.length ? <div className="route-log-empty">برای این نشست و فیلتر انتخاب‌شده متریکی ثبت نشده است. رکوردهای قدیمی با برچسب نشست قبلی جداگانه قابل مشاهده‌اند.</div> : <div className="route-log-list">{filtered.slice(0, 40).map((entry) => <article className="route-log-item" key={`${entry.windowStart}-${entry.route}-${entry.direction}-${entry.outcome}-${entry.errorCode}-${entry.sizeBucket}-${entry.latencyBucket}-${entry.hopBucket}-${entry.retryBucket}-${entry.queueDepthBucket}`}>
