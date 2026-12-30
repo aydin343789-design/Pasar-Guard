@@ -602,7 +602,12 @@ export function App() {
   }, [state?.theme, state?.settings]);
 
   useEffect(() => {
-    if (!appVisible || !state?.identity) return;
+    if (!appVisible || !state?.identity || state.settings.meshOnly) return;
+    if (!browserOnline) {
+      setCloudReachable(false);
+      setCloudHealthChecked(true);
+      return;
+    }
     let cancelled = false;
     const checkCloudRoute = async () => {
       if (!navigator.onLine) {
@@ -619,7 +624,7 @@ export function App() {
     void checkCloudRoute();
     const interval = window.setInterval(() => { void checkCloudRoute(); }, 120_000);
     return () => { cancelled = true; window.clearInterval(interval); };
-  }, [appVisible, state?.identity?.id, state?.settings?.cloudUrl]);
+  }, [appVisible, browserOnline, state?.identity?.id, state?.settings?.cloudUrl, state?.settings?.meshOnly]);
 
   useEffect(() => {
     const changed = () => setBrowserOnline(navigator.onLine);
@@ -1271,7 +1276,7 @@ export function App() {
   const hasConnectedNostrRelay = poolStatus.some((relay) => relay.connected);
   // navigator.onLine alone is not enough: a connected application relay is
   // still a usable route even when the browser reports a transient offline state.
-  const hasUsableAppRoute = relayStatus.connected || hasConnectedNostrRelay || cloudReachable;
+  const hasUsableAppRoute = relayStatus.connected || hasConnectedNostrRelay || (browserOnline && cloudReachable);
   const offlineMeshMode = Boolean(state?.settings.meshOnly)
     || (!hasUsableAppRoute && (!browserOnline || cloudHealthChecked));
   useEffect(() => {
@@ -1403,6 +1408,11 @@ export function App() {
     });
     const stopDiagnostics = onNative('nativeMeshState', (event) => {
       if (!event.event) return;
+      if (event.event === 'radio_ready') setMeshRetryKey((current) => current + 1);
+      if (event.event === 'radio_blocked') {
+        setNativeMeshActive(false);
+        setNativeMeshLifecycle('error');
+      }
       recordMeshDiagnostic({
         event: event.event as MeshDiagnosticEvent,
         medium: (event.medium || 'unknown') as MeshDiagnosticMedium,
