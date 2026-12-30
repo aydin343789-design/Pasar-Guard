@@ -176,6 +176,8 @@ export class PasargadAgent {
 
   async runOnce(sources: ExternalFeedSource[] = []) {
     if (this.running || !this.config.enabled) return;
+    const lifecycle = this.lifecycle;
+    const isCurrent = () => lifecycle === this.lifecycle;
     const state = this.deps.getState();
     if (!state?.identity) return;
     this.running = true;
@@ -189,8 +191,10 @@ export class PasargadAgent {
         // Mesh expiry cleanup is a storage scan; run it at most once per 15 minutes.
         this.nextPruneAt = now + 15 * 60_000;
         const removed = await this.deps.pruneMeshExpired();
+        if (!isCurrent()) return;
         if (removed) this.note(`پاک‌سازی ${removed} آیتم منقضی‌شدهٔ Mesh`);
       }
+      if (!isCurrent()) return;
       if (this.config.autoDraftModeration) {
         const proposals = detectSpamAndDuplicates(state);
         if (proposals.length) {
@@ -200,9 +204,11 @@ export class PasargadAgent {
       }
       if (online && this.config.autoSyncMirrors) {
         for (const source of sources) {
+          if (!isCurrent()) return;
           if (!source.enabled || (this.runtime.sourceBackoffUntil[source.id] || 0) > now) continue;
           try {
             await this.deps.syncMirrorSource(source);
+            if (!isCurrent()) return;
             this.runtime.sourceErrorStreak[source.id] = 0;
             delete this.runtime.sourceBackoffUntil[source.id];
           } catch {
@@ -216,18 +222,24 @@ export class PasargadAgent {
       }
       if (online) {
         const healthy = await this.deps.checkRelayHealth();
+        if (!isCurrent()) return;
         // Live relay subscriptions handle normal traffic. Only reconcile the inbox
         // after a real offline -> online transition, not on every health poll.
-        if (this.config.autoDrainInbox && becameActive && healthy) await this.deps.drainInbox();
+        if (this.config.autoDrainInbox && becameActive && healthy) {
+          await this.deps.drainInbox();
+          if (!isCurrent()) return;
+        }
         if (this.config.autoRetryOutbox && healthy) {
           let sent = 0;
           for (const [chatId, messages] of Object.entries(state.messages || {})) {
             for (const message of messages) {
+              if (!isCurrent()) return;
               if (!message.outgoing || message.status !== 'queued' || message.media?.transfer) continue;
               const attempts = this.runtime.outboxAttempts[message.id] || 0;
               if (attempts >= (this.config.maxOutboxRetriesPerMsg || 5)) continue;
               this.runtime.outboxAttempts[message.id] = attempts + 1;
               if (await this.deps.retryQueuedMessage(chatId, message)) sent += 1;
+              if (!isCurrent()) return;
               if (sent >= 8) break;
             }
             if (sent >= 8) break;
