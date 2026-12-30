@@ -35,6 +35,10 @@ export type RouteErrorCode =
   | 'unknown';
 
 export interface RouteMetricEntry {
+  /** Local app session marker; random per app runtime and not tied to a user identity. */
+  sessionId: string;
+  /** Start time of the local app session. */
+  sessionStartedAt: number;
   /** Start of a coarse five-minute aggregation window; not an event timestamp. */
   windowStart: number;
   direction: RouteDirection;
@@ -87,6 +91,15 @@ const STORAGE_KEY = 'pasargad_route_metrics_v1';
 const LEGACY_STORAGE_KEY = 'iran_route_log_v1';
 const MAX_ENTRIES = 300;
 const WINDOW_MS = 5 * 60 * 1000;
+const SESSION_STARTED_AT = Date.now();
+function createSessionId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  } catch { /* use local fallback */ }
+  return `session-${SESSION_STARTED_AT.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+export const CURRENT_ROUTE_SESSION_ID = createSessionId();
+export const CURRENT_ROUTE_SESSION_STARTED_AT = SESSION_STARTED_AT;
 
 type Listener = (entries: RouteMetricEntry[]) => void;
 const listeners = new Set<Listener>();
@@ -108,7 +121,12 @@ function loadEntries(): RouteMetricEntry[] {
       return (memoryCache = []);
     }
     const parsed = JSON.parse(raw) as unknown;
-    memoryCache = Array.isArray(parsed) ? parsed.slice(-MAX_ENTRIES) as RouteMetricEntry[] : [];
+    memoryCache = Array.isArray(parsed) ? (parsed.slice(-MAX_ENTRIES) as RouteMetricEntry[]).map((entry) => ({
+      ...entry,
+      // Entries written before session tagging are historical, never attributed to this launch.
+      sessionId: typeof entry.sessionId === 'string' ? entry.sessionId : 'legacy',
+      sessionStartedAt: Number.isFinite(entry.sessionStartedAt) ? entry.sessionStartedAt : 0,
+    })) : [];
     localStorage.removeItem(LEGACY_STORAGE_KEY);
     return memoryCache;
   } catch {
@@ -171,6 +189,8 @@ export function recordRouteLog(input: {
   const errorCode = input.errorCode && ERROR_CODES.has(input.errorCode as RouteErrorCode)
     ? input.errorCode as RouteErrorCode : input.outcome === 'failed' || input.outcome === 'rejected' ? 'unknown' : 'none';
   const metric: Omit<RouteMetricEntry, 'count' | 'totalBytes'> = {
+    sessionId: CURRENT_ROUTE_SESSION_ID,
+    sessionStartedAt: CURRENT_ROUTE_SESSION_STARTED_AT,
     windowStart: Math.floor(ts / WINDOW_MS) * WINDOW_MS,
     direction: input.direction,
     route: input.route,
@@ -201,7 +221,7 @@ export function clearRouteLog(): void { persist([]); }
 export function subscribeRouteLog(listener: Listener): () => void { listeners.add(listener); listener(getRouteLog()); return () => listeners.delete(listener); }
 
 export function exportRouteLogJson(): string {
-  return JSON.stringify({ app: 'پاسارگاد', schema: 'route-metrics-v1', exportedAt: new Date().toISOString(), entries: getRouteLog() }, null, 2);
+  return JSON.stringify({ app: 'پاسارگاد', schema: 'route-metrics-v2', exportedAt: new Date().toISOString(), currentSessionId: CURRENT_ROUTE_SESSION_ID, currentSessionStartedAt: CURRENT_ROUTE_SESSION_STARTED_AT, entries: getRouteLog() }, null, 2);
 }
 
 export function mapTransportToRoute(transport: string): RouteChannel {
