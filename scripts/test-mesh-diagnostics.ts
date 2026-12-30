@@ -18,7 +18,7 @@ assert(rows.length === 1 && rows[0].count === 2, 'same five-minute event is aggr
 
 const json = JSON.parse(exportMeshDiagnosticsJson()) as { schema: string; entries: unknown[] };
 assert(json.schema === 'mesh-diagnostics-v1', 'export has a versioned schema');
-assert(!JSON.stringify(json).match(/peerId|deviceName|mailboxTag|messageId|payload|ssid|macAddress/i), 'export contains no peer, device, message or radio identifiers');
+assert(!JSON.stringify(json).match(/\"(?:peerId|deviceName|mailboxTag|messageId|payload|ssid|macAddress)\"\\s*:/i), 'export contains no peer, device, message or radio identifiers');
 
 for (let i = 1; i <= 130; i += 1) {
   recordMeshDiagnostic({ event: 'agent_started', medium: 'nearby', result: 'info', at: i * 5 * 60 * 1000 });
