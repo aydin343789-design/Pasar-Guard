@@ -16,7 +16,8 @@ export type MeshDiagnosticResult = 'ok' | 'blocked' | 'failed' | 'info';
 export type MeshDiagnosticReason =
   | 'none' | 'permission' | 'bluetooth_off' | 'wifi_off' | 'location_off'
   | 'network_online' | 'app_background' | 'locked' | 'no_peer'
-  | 'timeout' | 'native_error' | 'capacity' | 'untrusted_peer' | 'unknown';
+  | 'timeout' | 'native_error' | 'capacity' | 'untrusted_peer' | 'unknown'
+  | 'gms_missing' | 'already_active' | 'bluetooth_error' | 'radio_error' | 'restart';
 
 export interface MeshDiagnosticEntry {
   sessionId: string;
@@ -47,6 +48,7 @@ const EVENTS = new Set<MeshDiagnosticEvent>([
 const REASONS = new Set<MeshDiagnosticReason>([
   'none','permission','bluetooth_off','wifi_off','location_off','network_online',
   'app_background','locked','no_peer','timeout','native_error','capacity','untrusted_peer','unknown',
+  'gms_missing','already_active','bluetooth_error','radio_error','restart',
 ]);
 const listeners = new Set<(rows: MeshDiagnosticEntry[]) => void>();
 let cache: MeshDiagnosticEntry[] | null = null;

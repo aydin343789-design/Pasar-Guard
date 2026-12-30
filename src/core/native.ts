@@ -52,6 +52,18 @@ export interface NativeEventData extends NativeMeshStats {
 export interface NativeDownloadSource { url: string; method?: string; headers?: Record<string, string>; body?: string }
 export interface NativeSavedFile { path: string; uri?: string; mimeType?: string }
 
+export interface NativeMeshReadiness {
+  permissionsGranted: boolean;
+  bluetoothEnabled: boolean;
+  wifiEnabled: boolean;
+  locationEnabled: boolean;
+  /** False when Google Play services (and so Nearby) is missing or outdated. Older APKs omit it. */
+  nearbyAvailable?: boolean;
+  /** Coarse reason when not ready: gms_missing | permission | location_off | bluetooth_off | none. */
+  blockedReason?: string;
+  ready: boolean;
+}
+
 interface PasargadNativeApi {
   authenticateOwnerAction(): Promise<{ authenticated: boolean }>;
   getFcmToken(): Promise<{ token: string }>;
@@ -68,8 +80,8 @@ interface PasargadNativeApi {
   saveFile(options: { fileName: string; mimeType: string; base64: string; open?: boolean }): Promise<NativeSavedFile>;
   downloadFile(options: { id: string; requests: NativeDownloadSource[]; fileName: string; mimeType?: string }): Promise<NativeSavedFile>;
   openFile(options: { uri: string; mimeType?: string }): Promise<void>;
-  requestNativeMeshPermissions(): Promise<{ permissionsGranted: boolean; bluetoothEnabled: boolean; wifiEnabled: boolean; locationEnabled: boolean; ready: boolean }>;
-  getNativeMeshReadiness(): Promise<{ permissionsGranted: boolean; bluetoothEnabled: boolean; wifiEnabled: boolean; locationEnabled: boolean; ready: boolean }>;
+  requestNativeMeshPermissions(): Promise<NativeMeshReadiness>;
+  getNativeMeshReadiness(): Promise<NativeMeshReadiness>;
   startNativeMesh(options: { serviceId: string; mailbox?: string }): Promise<NativeMeshStats & { running: boolean; frames?: string[] }>;
   sendNativeMesh(options: { payload: string }): Promise<NativeMeshStats & { peers: number; stored: number }>;
   getNativeMeshStats(): Promise<NativeMeshStats>;

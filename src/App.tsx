@@ -56,6 +56,7 @@ import { claimNotificationEvent, requestNotificationPermission, setAppBadge, sho
 import { PasargadAgent } from './core/pasargadAgent';
 import { buildContactInvite } from './core/contactInvite';
 import { LanMesh, signMeshReceipt, verifyMeshReceipt, type MeshSnapshot } from './core/lanMesh';
+import { carryFrame, listCarriedFrames } from './core/meshCarry';
 import { openAsset } from './core/largeMedia';
 import { makeMeshItem, type MeshItem, MESH_LIFETIME, MeshStorage } from './core/meshStorage';
 import { PublicMqttRelay, type RelayConnectionSnapshot } from './core/mqttRelay';
@@ -939,8 +940,8 @@ export function App() {
       poolRef.current?.publish(`ack:${envelopeId}`, target, sealed);
     }
     if (currentMesh) await currentMesh.publish(await makeMeshItem('receipt', new Blob([JSON.stringify(receipt)])));
-    if (bridge && nativeMeshActiveRef.current && nativeMeshConnectedRef.current > 0
-      && nativeMeshAuthenticatedRef.current === nativeMeshConnectedRef.current) {
+    // Envelopes and receipts are end-to-end encrypted/signed, so any neighbour may carry them.
+    if (bridge && nativeMeshActiveRef.current && nativeMeshConnectedRef.current > 0) {
       void bridge.sendNativeMesh({ payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'receipt', receipt, to: target, at: now })) }).catch(() => {});
     }
   }, []);
@@ -1277,8 +1278,20 @@ export function App() {
   // navigator.onLine alone is not enough: a connected application relay is
   // still a usable route even when the browser reports a transient offline state.
   const hasUsableAppRoute = relayStatus.connected || hasConnectedNostrRelay || (browserOnline && cloudReachable);
+  // Start nearby discovery as soon as the phone reports no network. A relay socket can stay
+  // "connected" for a minute after data is switched off, so it must not delay the mesh.
+  // Running the mesh next to a still-open relay is harmless: every route dedupes by envelope id.
   const offlineMeshMode = Boolean(state?.settings.meshOnly)
-    || (!hasUsableAppRoute && (!browserOnline || cloudHealthChecked));
+    || !browserOnline
+    || (!hasUsableAppRoute && cloudHealthChecked);
+  // Read at cleanup time so the logged stop reason is the real one, not the
+  // stale value captured when the effect started.
+  const meshAppVisibleRef = useRef(appVisible);
+  const meshLockedRef = useRef(locked);
+  const meshOfflineModeRef = useRef(offlineMeshMode);
+  meshAppVisibleRef.current = appVisible;
+  meshLockedRef.current = locked;
+  meshOfflineModeRef.current = offlineMeshMode;
   useEffect(() => {
     const bridge = nativeBridge();
     if (!bridge || !meshIdentityId || !offlineMeshMode || !appVisible || locked) {
@@ -1312,8 +1325,21 @@ export function App() {
         payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'mesh-auth-challenge', challenge })),
       }).catch(() => {});
     };
-    const allConnectedPeersTrusted = () => nativeMeshConnectedRef.current > 0
-      && nativeMeshAuthenticatedRef.current === nativeMeshConnectedRef.current;
+    let carryTimer: number | null = null;
+    /** Hand every carried frame to the neighbours, gently paced so the radio isn't flooded. */
+    const forwardCarried = () => {
+      const frames = listCarriedFrames();
+      if (!frames.length) return;
+      let index = 0;
+      const next = () => {
+        carryTimer = null;
+        if (cancelled || index >= frames.length || nativeMeshConnectedRef.current === 0) return;
+        void bridge.sendNativeMesh({ payload: frames[index] }).catch(() => {});
+        index += 1;
+        carryTimer = window.setTimeout(next, 60);
+      };
+      next();
+    };
 
     const readFrame = (payload: string) => {
       try {
@@ -1368,15 +1394,16 @@ export function App() {
           recordMeshDiagnostic({ event: 'peer_rejected', medium: 'nearby', result: 'blocked', reason: 'untrusted_peer' });
           return;
         }
-        // Never accept application data from an unverified radio session.
-        if (!allConnectedPeersTrusted()) {
-          if (frame.kind === 'envelope' || frame.kind === 'receipt') {
-            recordMeshDiagnostic({ event: 'frame_rejected', medium: 'nearby', result: 'blocked', reason: 'permission' });
-          }
-          return;
-        }
+        // Application frames are verified end to end (sealed envelopes, signed receipts), so
+        // they are accepted from any neighbour, trusted contact or not. This is what lets a
+        // stranger's phone relay a message between two contacts.
         if (frame.kind === 'envelope' && frame.wire) {
-          ingest(frame.wire, 'mesh');
+          const result = ingest(frame.wire, 'mesh');
+          // Not ours: keep the opaque frame and pass it to the next phone we meet.
+          if (!result.ok && (result as { detail?: string }).detail === 'صندوق دیگری') {
+            const at = typeof (frame as { at?: unknown }).at === 'number' ? (frame as { at: number }).at : Date.now();
+            if (carryFrame(payload, at)) logRoute('forward', 'bluetooth', 'queued', 'text', { sizeBytes: payload.length });
+          }
           return;
         }
         if (frame.kind === 'receipt' && frame.receipt) acceptReceipt(frame.receipt);
@@ -1400,7 +1427,8 @@ export function App() {
         setNativeMeshPeers(0);
       }
       if (connected > 0) sendAuthChallenge();
-      else {
+      if (connected > previous) forwardCarried();
+      if (connected === 0) {
         meshAuthPeersRef.current.clear();
         nativeMeshAuthenticatedRef.current = 0;
         setNativeMeshPeers(0);
@@ -1434,8 +1462,10 @@ export function App() {
       readiness = await bridge.getNativeMeshReadiness();
       if (cancelled) return;
       if (!readiness.ready) {
-        const reason: MeshDiagnosticReason = !readiness.bluetoothEnabled && !readiness.wifiEnabled
-          ? 'bluetooth_off' : !readiness.locationEnabled ? 'location_off' : 'unknown';
+        const reason: MeshDiagnosticReason = readiness.nearbyAvailable === false ? 'gms_missing'
+          : !readiness.locationEnabled ? 'location_off'
+          : !readiness.bluetoothEnabled ? 'bluetooth_off'
+          : 'unknown';
         recordMeshDiagnostic({ event: 'radio_blocked', medium: 'nearby', result: 'blocked', reason });
         throw new Error(reason);
       }
@@ -1471,12 +1501,17 @@ export function App() {
       if (message.includes('permission')) {
         recordMeshDiagnostic({ event: 'permission_blocked', medium: 'nearby', result: 'blocked', reason: 'permission' });
         notify('مجوز دستگاه‌های نزدیک داده نشد؛ برای تلاش دوباره از دکمهٔ بررسی مجدد استفاده کن.');
+      } else if (message.includes('gms_missing')) {
+        notify('این گوشی Google Play Services ندارد یا قدیمی است؛ برای ارتباط آفلاین از هات‌اسپات یا یک وای‌فای مشترک استفاده کن.');
+      } else if (message.includes('location_off')) {
+        notify('Location گوشی را روشن کن؛ اندروید بدون آن اجازهٔ پیدا کردن دستگاه‌های نزدیک را نمی‌دهد.');
       } else {
-        notify('بلوتوث یا وای‌فای را روشن کن تا Mesh بتواند همتاهای نزدیک را پیدا کند.');
+        notify('بلوتوث را روشن کن تا Mesh بتواند همتاهای نزدیک را پیدا کند.');
       }
     });
     return () => {
       cancelled = true;
+      if (carryTimer !== null) window.clearTimeout(carryTimer);
       stopListening();
       stopErrors();
       stopPeerListening();
@@ -1491,7 +1526,11 @@ export function App() {
       meshAuthSeenChallengesRef.current.clear();
       meshAuthSeenAcksRef.current.clear();
       setNativeMeshLifecycle('idle');
-      recordMeshDiagnostic({ event: 'discovery_stopped', medium: 'nearby', result: 'info', reason: !appVisible ? 'app_background' : locked ? 'locked' : 'network_online' });
+      const stopReason: MeshDiagnosticReason = !meshAppVisibleRef.current ? 'app_background'
+        : meshLockedRef.current ? 'locked'
+        : !meshOfflineModeRef.current ? 'network_online'
+        : 'restart';
+      recordMeshDiagnostic({ event: 'discovery_stopped', medium: 'nearby', result: 'info', reason: stopReason });
       void bridge.stopNativeMesh().catch(() => {});
     };
   }, [ingest, acceptReceipt, meshIdentityId, notify, offlineMeshMode, appVisible, locked, meshRetryKey]);
@@ -1671,8 +1710,7 @@ export function App() {
     const internet = navigator.onLine && !cur.settings.meshOnly && cur.transport.online && cur.transport.relayEnabled;
     const bridge = nativeBridge();
     for (const record of routeOpened ? dtn.getWaitingOutbox() : dtn.getDueOutbox()) {
-      if (bridge && nativeMeshActiveRef.current && nativeMeshConnectedRef.current > 0
-        && nativeMeshAuthenticatedRef.current === nativeMeshConnectedRef.current) {
+      if (bridge && nativeMeshActiveRef.current && nativeMeshConnectedRef.current > 0) {
         void bridge.sendNativeMesh({ payload: nativeEnvelopeFrame(record.wire, record.mailboxTag, record.createdAt) }).catch(() => {});
       }
       if (!internet) continue;
@@ -1896,7 +1934,7 @@ export function App() {
     if (!meshIdentityId) return;
     const timer = window.setTimeout(() => flushOutbox(true), 700);
     return () => window.clearTimeout(timer);
-  }, [flushOutbox, meshIdentityId, nativeMeshActive, nativeMeshPeers > 0, relayStatus.connected, poolLive > 0]);
+  }, [flushOutbox, meshIdentityId, nativeMeshActive, nativeMeshConnected > 0, nativeMeshPeers > 0, relayStatus.connected, poolLive > 0]);
   useEffect(() => {
     if (!meshIdentityId) return;
     const timer = window.setInterval(() => flushOutbox(), 20_000);
@@ -2321,8 +2359,7 @@ export function App() {
       createdAt = record?.createdAt ?? createdAt;
     }
     const bridge = nativeBridge();
-    if (bridge && !asset && nativeMeshActiveRef.current && nativeMeshConnectedRef.current > 0
-      && nativeMeshAuthenticatedRef.current === nativeMeshConnectedRef.current) {
+    if (bridge && !asset && nativeMeshActiveRef.current && nativeMeshConnectedRef.current > 0) {
       void bridge.sendNativeMesh({
         payload: nativeEnvelopeFrame(proof.wirePacket, proof.mailboxTag, createdAt),
       }).then(({ peers }) => logRoute('send', 'bluetooth', peers ? 'relayed' : 'queued', payloadKind, { sizeBytes: proof.wirePacket.length })).catch((error) => logRoute('send', 'bluetooth', 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error }));

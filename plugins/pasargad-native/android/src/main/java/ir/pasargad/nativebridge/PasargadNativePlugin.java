@@ -27,6 +27,7 @@ import androidx.biometric.BiometricPrompt;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.location.LocationManagerCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -37,6 +38,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import com.google.firebase.messaging.FirebaseMessaging;
+import com.google.android.gms.common.ConnectionResult;
+import com.google.android.gms.common.GoogleApiAvailability;
+import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.nearby.Nearby;
 import com.google.android.gms.nearby.connection.AdvertisingOptions;
 import com.google.android.gms.nearby.connection.ConnectionLifecycleCallback;
@@ -51,6 +55,7 @@ import com.google.android.gms.nearby.connection.PayloadCallback;
 import com.google.android.gms.nearby.connection.PayloadTransferUpdate;
 import com.google.android.gms.nearby.connection.Strategy;
 import com.google.android.gms.tasks.Tasks;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -65,6 +70,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 @CapacitorPlugin(
     name = "PasargadNative",
@@ -76,7 +83,10 @@ import java.util.concurrent.Executor;
             Manifest.permission.BLUETOOTH_ADVERTISE
         }),
         @Permission(alias = "nearbyWifi", strings = { Manifest.permission.NEARBY_WIFI_DEVICES }),
-        @Permission(alias = "nearbyLegacy", strings = { Manifest.permission.ACCESS_FINE_LOCATION })
+        @Permission(alias = "nearbyLegacy", strings = {
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        })
     }
 )
 public class PasargadNativePlugin extends Plugin {
@@ -103,6 +113,22 @@ public class PasargadNativePlugin extends Plugin {
     private volatile boolean lastMeshRadioReady = false;
     private int nativeMeshGeneration = 0;
     private BroadcastReceiver meshRadioReceiver;
+    /** Reads incoming STREAM payloads (frames above Nearby's 32 KB BYTES limit) off the main thread. */
+    private final ExecutorService nativeMeshStreamReader = Executors.newSingleThreadExecutor();
+
+    /** Nearby BYTES payloads are capped at 32 KB; larger frames must travel as a STREAM. */
+    private static Payload nativeMeshPayload(byte[] data) {
+        return data.length <= ConnectionsClient.MAX_BYTES_DATA_SIZE
+            ? Payload.fromBytes(data)
+            : Payload.fromStream(new ByteArrayInputStream(data));
+    }
+
+    /** Handshake frames are for the radio neighbour only and must never be relayed further. */
+    private static boolean isNativeMeshHandshake(byte[] data) {
+        if (data.length > 16 * 1024) return false;
+        String text = new String(data, java.nio.charset.StandardCharsets.UTF_8);
+        return text.contains("\"kind\":\"mesh-auth-challenge\"") || text.contains("\"kind\":\"mesh-auth-ack\"");
+    }
 
     private static final class PeerQuality {
         volatile int successes;
@@ -169,16 +195,34 @@ public class PasargadNativePlugin extends Plugin {
         return Build.VERSION.SDK_INT < 23 || ContextCompat.checkSelfPermission(getContext(), permission) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private JSObject meshReadiness() {
-        boolean permissions;
+    /** Nearby Connections lives in Google Play services; phones without it need the LAN/hotspot route. */
+    private boolean nearbyServicesAvailable() {
+        try {
+            return GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(getContext()) == ConnectionResult.SUCCESS;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * Nearby needs fine location up to Android 12L (API 32), plus the Bluetooth runtime
+     * permissions from API 31 and NEARBY_WIFI_DEVICES from API 33.
+     */
+    private boolean meshPermissionsGranted() {
+        boolean granted = true;
         if (Build.VERSION.SDK_INT >= 31) {
-            permissions = hasRuntimePermission(Manifest.permission.BLUETOOTH_SCAN)
+            granted = hasRuntimePermission(Manifest.permission.BLUETOOTH_SCAN)
                 && hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
                 && hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE);
-        } else {
-            permissions = hasPermission(Manifest.permission.ACCESS_FINE_LOCATION);
         }
-        if (Build.VERSION.SDK_INT >= 33) permissions = permissions && hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES);
+        if (Build.VERSION.SDK_INT <= 32) granted = granted && hasPermission(Manifest.permission.ACCESS_FINE_LOCATION);
+        if (Build.VERSION.SDK_INT >= 33) granted = granted && hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES);
+        return granted;
+    }
+
+    private JSObject meshReadiness() {
+        boolean permissions = meshPermissionsGranted();
+        boolean nearbyAvailable = nearbyServicesAvailable();
         BluetoothManager bluetoothManager = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bluetoothManager == null ? null : bluetoothManager.getAdapter();
         boolean bluetoothEnabled = false;
@@ -186,21 +230,45 @@ public class PasargadNativePlugin extends Plugin {
         WifiManager wifiManager = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
         boolean wifiEnabled = false;
         try { wifiEnabled = wifiManager != null && wifiManager.isWifiEnabled(); } catch (SecurityException ignored) { wifiEnabled = false; }
+        // Location services must be switched on for Bluetooth discovery up to Android 12L.
         boolean locationEnabled = true;
-        if (Build.VERSION.SDK_INT < 31) {
+        if (Build.VERSION.SDK_INT <= 32) {
             try {
                 LocationManager location = (LocationManager) getContext().getSystemService(Context.LOCATION_SERVICE);
-                locationEnabled = location != null && (location.isProviderEnabled(LocationManager.GPS_PROVIDER)
-                    || location.isProviderEnabled(LocationManager.NETWORK_PROVIDER));
+                locationEnabled = location != null && LocationManagerCompat.isLocationEnabled(location);
             } catch (Exception ignored) { locationEnabled = false; }
         }
+        // Nearby discovery runs over Bluetooth/BLE; Wi-Fi alone is only a bandwidth upgrade.
+        boolean ready = nearbyAvailable && permissions && locationEnabled && bluetoothEnabled;
+        String blockedReason = ready ? "none"
+            : !nearbyAvailable ? "gms_missing"
+            : !permissions ? "permission"
+            : !locationEnabled ? "location_off"
+            : "bluetooth_off";
         JSObject value = new JSObject();
         value.put("permissionsGranted", permissions);
         value.put("bluetoothEnabled", bluetoothEnabled);
         value.put("wifiEnabled", wifiEnabled);
         value.put("locationEnabled", locationEnabled);
-        value.put("ready", permissions && locationEnabled && (bluetoothEnabled || wifiEnabled));
+        value.put("nearbyAvailable", nearbyAvailable);
+        value.put("blockedReason", blockedReason);
+        value.put("ready", ready);
         return value;
+    }
+
+    /** Coarse, privacy-safe reason for a Nearby failure (no exception text leaves the device). */
+    private String nearbyFailureReason(Exception error) {
+        if (!(error instanceof ApiException)) return "native_error";
+        int code = ((ApiException) error).getStatusCode();
+        if (code == ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING
+            || code == ConnectionsStatusCodes.STATUS_ALREADY_DISCOVERING) return "already_active";
+        if (code == ConnectionsStatusCodes.STATUS_BLUETOOTH_ERROR) return "bluetooth_error";
+        if (code == ConnectionsStatusCodes.STATUS_RADIO_ERROR) return "radio_error";
+        String name = ConnectionsStatusCodes.getStatusCodeString(code);
+        if (name != null && name.contains("MISSING_PERMISSION")) return "permission";
+        if (code == ConnectionResult.SERVICE_MISSING || code == ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED
+            || code == ConnectionResult.SERVICE_DISABLED || code == ConnectionResult.API_UNAVAILABLE) return "gms_missing";
+        return "native_error";
     }
 
     private void stopNativeMeshInternal() {
@@ -251,9 +319,7 @@ public class PasargadNativePlugin extends Plugin {
                 boolean ready = Boolean.TRUE.equals(readiness.getBool("ready"));
                 if (!ready) {
                     lastMeshRadioReady = false;
-                    String reason = !Boolean.TRUE.equals(readiness.getBool("permissionsGranted")) ? "permission"
-                        : !Boolean.TRUE.equals(readiness.getBool("locationEnabled")) ? "location_off" : "bluetooth_off";
-                    emitMeshDiagnostic("radio_blocked", "blocked", reason, "nearby", 0);
+                    emitMeshDiagnostic("radio_blocked", "blocked", readiness.getString("blockedReason", "unknown"), "nearby", 0);
                     stopNativeMeshInternal();
                 } else if (!lastMeshRadioReady) {
                     lastMeshRadioReady = true;
@@ -263,6 +329,7 @@ public class PasargadNativePlugin extends Plugin {
         };
         IntentFilter radioFilter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
         radioFilter.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
+        radioFilter.addAction(LocationManager.PROVIDERS_CHANGED_ACTION);
         ContextCompat.registerReceiver(getContext(), meshRadioReceiver, radioFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
@@ -321,10 +388,20 @@ public class PasargadNativePlugin extends Plugin {
         }
     }
 
+    /** Android 12/12L: Nearby still needs fine location after the Bluetooth permissions. */
+    private boolean needsLocationAfterBluetooth() {
+        return Build.VERSION.SDK_INT >= 31 && Build.VERSION.SDK_INT <= 32
+            && getPermissionState("nearbyLegacy") != PermissionState.GRANTED;
+    }
+
     @PermissionCallback
     private void nativeMeshBluetoothPermissionCallback(PluginCall call) {
         if (getPermissionState("nearbyBluetooth") != PermissionState.GRANTED) {
             resolveMeshPermissionCall(call);
+            return;
+        }
+        if (needsLocationAfterBluetooth()) {
+            requestPermissionForAlias("nearbyLegacy", call, "nativeMeshLegacyPermissionCallback");
             return;
         }
         if (Build.VERSION.SDK_INT >= 33 && getPermissionState("nearbyWifi") != PermissionState.GRANTED) {
@@ -352,10 +429,9 @@ public class PasargadNativePlugin extends Plugin {
     public void getNativeMeshReadiness(PluginCall call) {
         JSObject readiness = meshReadiness();
         boolean permissions = Boolean.TRUE.equals(readiness.getBool("permissionsGranted"));
-        boolean bluetooth = Boolean.TRUE.equals(readiness.getBool("bluetoothEnabled"));
-        boolean wifi = Boolean.TRUE.equals(readiness.getBool("wifiEnabled"));
         emitMeshDiagnostic("permission_check", permissions ? "ok" : "blocked", permissions ? "none" : "permission", "nearby", 0);
-        if (!bluetooth && !wifi) emitMeshDiagnostic("radio_blocked", "blocked", "bluetooth_off", "nearby", 0);
+        if (!Boolean.TRUE.equals(readiness.getBool("ready")) && permissions)
+            emitMeshDiagnostic("radio_blocked", "blocked", readiness.getString("blockedReason", "unknown"), "nearby", 0);
         call.resolve(readiness);
     }
 
@@ -372,9 +448,9 @@ public class PasargadNativePlugin extends Plugin {
                 call.reject("native_mesh_permission_missing"); return;
             }
             if (!Boolean.TRUE.equals(readiness.getBool("ready"))) {
-                String reason = !Boolean.TRUE.equals(readiness.getBool("locationEnabled")) ? "location_off" : "bluetooth_off";
+                String reason = readiness.getString("blockedReason", "unknown");
                 emitMeshDiagnostic("radio_blocked", "blocked", reason, "nearby", 0);
-                call.reject("native_mesh_radio_unavailable"); return;
+                call.reject("gms_missing".equals(reason) ? "native_mesh_gms_missing" : "native_mesh_radio_unavailable"); return;
             }
             if (nativeMeshRunning) {
                 JSObject current = new JSObject(); current.put("running", true);
@@ -385,6 +461,10 @@ public class PasargadNativePlugin extends Plugin {
             nativeMeshStarting = true;
             lastMeshRadioReady = true;
             nativeMeshClient = Nearby.getConnectionsClient(getContext());
+            // A previous session may still hold the radios (fast restart); clear it so
+            // startAdvertising/startDiscovery don't fail with ALREADY_ADVERTISING/DISCOVERING.
+            try { nativeMeshClient.stopAdvertising(); } catch (Exception ignored) { }
+            try { nativeMeshClient.stopDiscovery(); } catch (Exception ignored) { }
             nativeMeshLifecycle = new ConnectionLifecycleCallback() {
                 @Override public void onConnectionInitiated(@NonNull String endpointId, ConnectionInfo info) {
                     if (!nativeMeshEndpoints.contains(endpointId) && !nativeMeshConnecting.contains(endpointId)
@@ -477,56 +557,84 @@ public class PasargadNativePlugin extends Plugin {
                     if (generation != nativeMeshGeneration) { call.reject("native_mesh_start_cancelled"); return; }
                     nativeMeshStarting = false;
                     stopNativeMeshInternal();
-                    emitMeshDiagnostic("discovery_failed", "failed", "native_error", "nearby", 0);
+                    emitMeshDiagnostic("discovery_failed", "failed", nearbyFailureReason(error), "nearby", 0);
                     call.reject("native_mesh_discovery_failed", error);
                 });
         } catch (Exception error) {
             nativeMeshStarting = false;
-            emitMeshDiagnostic("discovery_failed", "failed", "native_error", "nearby", 0);
+            emitMeshDiagnostic("discovery_failed", "failed", nearbyFailureReason(error), "nearby", 0);
             call.reject("native_mesh_start_failed", error);
         }
     }
 
     private final PayloadCallback nativeMeshPayloadCallback = new PayloadCallback() {
         @Override public void onPayloadReceived(@NonNull String endpointId, @NonNull Payload payload) {
-            if (payload.getType() != Payload.Type.BYTES || payload.asBytes() == null) return;
-            byte[] bytes = payload.asBytes();
-            if (bytes.length == 0 || bytes.length > MAX_NATIVE_MESH_FRAME_BYTES) {
-                emitMeshDiagnostic("frame_rejected", "blocked", "capacity", "nearby", bytes.length);
+            if (payload.getType() == Payload.Type.BYTES && payload.asBytes() != null) {
+                handleNativeMeshFrame(endpointId, payload.asBytes());
                 return;
             }
-            String digest;
-            try {
-                byte[] hash = MessageDigest.getInstance("SHA-256").digest(bytes);
-                digest = Base64.encodeToString(hash, Base64.NO_WRAP);
-            } catch (Exception error) { return; }
-            long now = System.currentTimeMillis();
-            nativeMeshForwarded.entrySet().removeIf(item -> now - item.getValue() > 10 * 60 * 1000L);
-            if (nativeMeshForwarded.size() >= MAX_NATIVE_MESH_SEEN_FRAMES) {
-                String oldestKey = null; long oldestAt = Long.MAX_VALUE;
-                for (Map.Entry<String, Long> item : nativeMeshForwarded.entrySet()) {
-                    if (item.getValue() < oldestAt) { oldestAt = item.getValue(); oldestKey = item.getKey(); }
-                }
-                if (oldestKey != null) nativeMeshForwarded.remove(oldestKey);
-            }
-            if (nativeMeshForwarded.putIfAbsent(digest, now) != null) { emitMeshDiagnostic("duplicate_frame", "info", "none", "nearby", bytes.length); return; }
-            emitMeshDiagnostic("payload_received", "ok", "none", "nearby", bytes.length);
-            showNativeMeshWakeNotification();
-            JSObject event = new JSObject();
-            event.put("payload", Base64.encodeToString(bytes, Base64.NO_WRAP));
-            notifyListeners("nativeMeshFrame", event);
-            if (nativeMeshClient != null) {
-                List<String> peers = new ArrayList<>(nativeMeshEndpoints);
-                peers.remove(endpointId);
-                peers.sort(Comparator.comparingDouble((String peerId) -> nativeMeshPeerScore(peerId)).reversed());
-                for (String peer : peers.subList(0, Math.min(2, peers.size()))) {
-                    nativeMeshClient.sendPayload(peer, Payload.fromBytes(bytes))
-                        .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", bytes.length));
-                }
+            if (payload.getType() == Payload.Type.STREAM && payload.asStream() != null) {
+                final InputStream stream = payload.asStream().asInputStream();
+                nativeMeshStreamReader.execute(() -> {
+                    try (InputStream in = stream; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                        byte[] buffer = new byte[16 * 1024];
+                        int read;
+                        while ((read = in.read(buffer)) != -1) {
+                            if (out.size() + read > MAX_NATIVE_MESH_FRAME_BYTES) {
+                                emitMeshDiagnostic("frame_rejected", "blocked", "capacity", "nearby", out.size() + read);
+                                return;
+                            }
+                            out.write(buffer, 0, read);
+                        }
+                        final byte[] bytes = out.toByteArray();
+                        nativeMeshHandler.post(() -> handleNativeMeshFrame(endpointId, bytes));
+                    } catch (Exception error) {
+                        emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", 0);
+                    }
+                });
             }
         }
         @Override public void onPayloadTransferUpdate(@NonNull String endpointId, @NonNull PayloadTransferUpdate update) { }
     };
+
+    private void handleNativeMeshFrame(String endpointId, byte[] bytes) {
+        if (bytes.length == 0 || bytes.length > MAX_NATIVE_MESH_FRAME_BYTES) {
+            emitMeshDiagnostic("frame_rejected", "blocked", "capacity", "nearby", bytes.length);
+            return;
+        }
+        String digest;
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(bytes);
+            digest = Base64.encodeToString(hash, Base64.NO_WRAP);
+        } catch (Exception error) { return; }
+        long now = System.currentTimeMillis();
+        nativeMeshForwarded.entrySet().removeIf(item -> now - item.getValue() > 10 * 60 * 1000L);
+        if (nativeMeshForwarded.size() >= MAX_NATIVE_MESH_SEEN_FRAMES) {
+            String oldestKey = null; long oldestAt = Long.MAX_VALUE;
+            for (Map.Entry<String, Long> item : nativeMeshForwarded.entrySet()) {
+                if (item.getValue() < oldestAt) { oldestAt = item.getValue(); oldestKey = item.getKey(); }
+            }
+            if (oldestKey != null) nativeMeshForwarded.remove(oldestKey);
+        }
+        if (nativeMeshForwarded.putIfAbsent(digest, now) != null) { emitMeshDiagnostic("duplicate_frame", "info", "none", "nearby", bytes.length); return; }
+        emitMeshDiagnostic("payload_received", "ok", "none", "nearby", bytes.length);
+        showNativeMeshWakeNotification();
+        JSObject event = new JSObject();
+        event.put("payload", Base64.encodeToString(bytes, Base64.NO_WRAP));
+        notifyListeners("nativeMeshFrame", event);
+        // Multi-hop: pass opaque frames on to the best other neighbours. The SHA-256 digest
+        // above stops loops; handshakes stay between direct neighbours.
+        if (nativeMeshClient != null && !isNativeMeshHandshake(bytes)) {
+            List<String> peers = new ArrayList<>(nativeMeshEndpoints);
+            peers.remove(endpointId);
+            peers.sort(Comparator.comparingDouble((String peerId) -> nativeMeshPeerScore(peerId)).reversed());
+            for (String peer : peers.subList(0, Math.min(2, peers.size()))) {
+                nativeMeshClient.sendPayload(peer, nativeMeshPayload(bytes))
+                    .addOnSuccessListener(unused -> emitMeshDiagnostic("payload_sent", "ok", "none", "nearby", bytes.length))
+                    .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", bytes.length));
+            }
+        }
+    }
 
     @PluginMethod
     public void sendNativeMesh(PluginCall call) {
@@ -537,14 +645,21 @@ public class PasargadNativePlugin extends Plugin {
                 call.reject("native_mesh_no_peer");
                 return;
             }
-            String text = new String(data, java.nio.charset.StandardCharsets.UTF_8);
-            boolean handshake = text.contains("\"kind\":\"mesh-auth-challenge\"")
-                || text.contains("\"kind\":\"mesh-auth-ack\"");
+            if (data.length == 0 || data.length > MAX_NATIVE_MESH_FRAME_BYTES) {
+                call.reject("native_mesh_frame_too_large");
+                return;
+            }
+            // Remember our own frame so an echo from a neighbour is not delivered or relayed again.
+            try {
+                byte[] hash = MessageDigest.getInstance("SHA-256").digest(data);
+                nativeMeshForwarded.put(Base64.encodeToString(hash, Base64.NO_WRAP), System.currentTimeMillis());
+            } catch (Exception ignored) { }
+            boolean handshake = isNativeMeshHandshake(data);
             List<String> candidates = new ArrayList<>(nativeMeshEndpoints);
             candidates.sort(Comparator.comparingDouble((String peerId) -> nativeMeshPeerScore(peerId)).reversed());
             int limit = handshake ? MAX_NATIVE_MESH_PEERS : Math.min(2, candidates.size());
             List<String> selected = candidates.subList(0, Math.min(limit, candidates.size()));
-            for (String endpointId : selected) nativeMeshClient.sendPayload(endpointId, Payload.fromBytes(data))
+            for (String endpointId : selected) nativeMeshClient.sendPayload(endpointId, nativeMeshPayload(data))
                 .addOnSuccessListener(unused -> emitMeshDiagnostic("payload_sent", "ok", "none", "nearby", data.length))
                 .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", data.length));
             JSObject result = new JSObject();
@@ -828,6 +943,7 @@ public class PasargadNativePlugin extends Plugin {
             meshRadioReceiver = null;
         }
         stopNativeMeshInternal();
+        nativeMeshStreamReader.shutdownNow();
         super.handleOnDestroy();
     }
 }
