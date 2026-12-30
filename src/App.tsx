@@ -156,6 +156,7 @@ import { capBySize, shrinkImageDataUrl } from './core/storage';
 import { parseReaction, reactionMsgId, setReaction } from './core/reactions';
 import { configureDownloads } from './core/downloads';
 import { mapTransportToRoute, recordRouteLog, type RouteErrorCode, type RoutePayloadKind } from './core/routeLog';
+import { recordMeshDiagnostic, type MeshDiagnosticEvent, type MeshDiagnosticMedium, type MeshDiagnosticReason, type MeshDiagnosticResult } from './core/meshDiagnostics';
 import {
   appendBotMessages,
   appendBotOutgoing,
@@ -432,6 +433,8 @@ export function App() {
   const [nativeMeshActive, setNativeMeshActive] = useState(false);
   const [nativeMeshLifecycle, setNativeMeshLifecycle] = useState<'idle' | 'starting' | 'scanning' | 'error'>('idle');
   const [nativeMeshPeers, setNativeMeshPeers] = useState(0);
+  const [meshRetryKey, setMeshRetryKey] = useState(0);
+  const meshPermissionAttemptedRef = useRef(false);
   const [meshOpen, setMeshOpen] = useState(() => window.location.hash.startsWith('#mesh='));
   const [routeLogOpen, setRouteLogOpen] = useState(false);
   const [meshCode, setMeshCode] = useState(() => window.location.hash.startsWith('#mesh=') ? window.location.hash.slice(6) : '');
@@ -1239,6 +1242,7 @@ export function App() {
     }
     let cancelled = false;
     setNativeMeshLifecycle('starting');
+    recordMeshDiagnostic({ event: 'agent_started', medium: 'nearby', result: 'info' });
     const readFrame = (payload: string) => {
       try {
         const frame = JSON.parse(decodeNativeMeshPayload(payload)) as { kind?: string; wire?: string; receipt?: ReturnType<typeof signMeshReceipt> };
@@ -1248,41 +1252,82 @@ export function App() {
         }
         if (frame.kind !== 'receipt' || !frame.receipt) return;
         acceptReceipt(frame.receipt);
-      } catch { /* Ignore malformed or non-Pasargad radio frames. */ }
+      } catch {
+        recordMeshDiagnostic({ event: 'frame_rejected', medium: 'nearby', result: 'failed', reason: 'unknown' });
+      }
     };
     const stopListening = onNative('nativeMeshFrame', (event) => { if (event.payload) readFrame(event.payload); });
-    let warned = false;
     const stopErrors = onNative('nativeMeshError', () => {
-      if (warned) return;
-      warned = true;
-      notify('برای پیام آفلاین، بلوتوث، وای‌فای و موقعیت مکانی گوشی را روشن کنید.');
+      recordMeshDiagnostic({ event: 'discovery_failed', medium: 'nearby', result: 'failed', reason: 'native_error' });
+      notify('راه‌اندازی Mesh با خطا روبه‌رو شد؛ وضعیت مجوزها و رادیوها را بررسی کن.');
     });
     const stopPeerListening = onNative('nativeMeshPeer', (event) => setNativeMeshPeers(event.connected || 0));
-    void bridge.requestNativeMeshPermissions()
-      .then(() => bridge.startNativeMesh({ serviceId: 'ir.pasargad.mesh.v1', mailbox: stateRef.current?.identity?.mailboxTag }))
-      .then((result) => {
-        if (cancelled) return;
-        setNativeMeshActive(true);
-        setNativeMeshLifecycle('scanning');
-        result.frames?.forEach(readFrame);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setNativeMeshActive(false);
-        setNativeMeshLifecycle('error');
-        notify('مجوز اتصال نزدیک یا راه‌اندازی Mesh native انجام نشد.');
+    const stopDiagnostics = onNative('nativeMeshState', (event) => {
+      if (!event.event) return;
+      recordMeshDiagnostic({
+        event: event.event as MeshDiagnosticEvent,
+        medium: (event.medium || 'unknown') as MeshDiagnosticMedium,
+        result: (event.result || 'info') as MeshDiagnosticResult,
+        reason: (event.reason || 'none') as MeshDiagnosticReason,
+        bytes: event.bytes,
       });
+    });
+    const startMesh = async () => {
+      let readiness = await bridge.getNativeMeshReadiness();
+      if (cancelled) return;
+      if (!readiness.permissionsGranted) {
+        if (meshPermissionAttemptedRef.current) throw new Error('permission');
+        meshPermissionAttemptedRef.current = true;
+        readiness = await bridge.requestNativeMeshPermissions();
+        if (cancelled) return;
+        if (!readiness.permissionsGranted) throw new Error('permission');
+      }
+      readiness = await bridge.getNativeMeshReadiness();
+      if (cancelled) return;
+      if (!readiness.ready) {
+        const reason: MeshDiagnosticReason = !readiness.bluetoothEnabled && !readiness.wifiEnabled
+          ? 'bluetooth_off' : !readiness.locationEnabled ? 'location_off' : 'unknown';
+        recordMeshDiagnostic({ event: 'radio_blocked', medium: 'nearby', result: 'blocked', reason });
+        throw new Error(reason);
+      }
+      const result = await bridge.startNativeMesh({
+        serviceId: 'ir.pasargad.mesh.v1',
+        mailbox: stateRef.current?.identity?.mailboxTag,
+      });
+      if (cancelled) {
+        await bridge.stopNativeMesh().catch(() => {});
+        return;
+      }
+      setNativeMeshActive(true);
+      setNativeMeshLifecycle('scanning');
+      setNativeMeshPeers(result.connected || 0);
+      result.frames?.forEach(readFrame);
+    };
+    void startMesh().catch((error) => {
+      if (cancelled) return;
+      setNativeMeshActive(false);
+      setNativeMeshLifecycle('error');
+      const message = String(error instanceof Error ? error.message : error || '');
+      if (message.includes('permission')) {
+        recordMeshDiagnostic({ event: 'permission_blocked', medium: 'nearby', result: 'blocked', reason: 'permission' });
+        notify('مجوز دستگاه‌های نزدیک داده نشد؛ برای تلاش دوباره از دکمهٔ بررسی مجدد استفاده کن.');
+      } else {
+        notify('بلوتوث یا وای‌فای را روشن کن تا Mesh بتواند همتاهای نزدیک را پیدا کند.');
+      }
+    });
     return () => {
       cancelled = true;
       stopListening();
       stopErrors();
       stopPeerListening();
+      stopDiagnostics();
       setNativeMeshActive(false);
       setNativeMeshPeers(0);
       setNativeMeshLifecycle('idle');
+      recordMeshDiagnostic({ event: 'discovery_stopped', medium: 'nearby', result: 'info', reason: !appVisible ? 'app_background' : locked ? 'locked' : 'network_online' });
       void bridge.stopNativeMesh().catch(() => {});
     };
-  }, [ingest, acceptReceipt, meshIdentityId, notify, offlineMeshMode, appVisible, locked]);
+  }, [ingest, acceptReceipt, meshIdentityId, notify, offlineMeshMode, appVisible, locked, meshRetryKey]);
 
   useEffect(() => {
     if (!meshIdentityId) {
