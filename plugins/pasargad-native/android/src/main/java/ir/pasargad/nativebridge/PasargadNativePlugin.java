@@ -99,6 +99,10 @@ public class PasargadNativePlugin extends Plugin {
     private BroadcastReceiver tickReceiver;
     private volatile boolean appVisible = true;
     private volatile boolean nativeMeshRunning = false;
+    private volatile boolean nativeMeshStarting = false;
+    private volatile boolean lastMeshRadioReady = false;
+    private int nativeMeshGeneration = 0;
+    private BroadcastReceiver meshRadioReceiver;
 
     private static final class PeerQuality {
         volatile int successes;
@@ -212,8 +216,10 @@ public class PasargadNativePlugin extends Plugin {
         nativeMeshConnectionStartedAt.clear();
         nativeMeshPeerQuality.clear();
         nativeMeshLifecycle = null;
-        boolean wasRunning = nativeMeshRunning;
+        nativeMeshGeneration += 1;
+        boolean wasRunning = nativeMeshRunning || nativeMeshStarting;
         nativeMeshRunning = false;
+        nativeMeshStarting = false;
         if (wasRunning) emitMeshDiagnostic("discovery_stopped", "info", appVisible ? "none" : "app_background", "nearby", 0);
     }
 
@@ -239,6 +245,25 @@ public class PasargadNativePlugin extends Plugin {
         };
         IntentFilter filter = new IntentFilter(PasargadKeepAliveService.ACTION_TICK);
         ContextCompat.registerReceiver(getContext(), tickReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        meshRadioReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                JSObject readiness = meshReadiness();
+                boolean ready = Boolean.TRUE.equals(readiness.getBool("ready"));
+                if (!ready) {
+                    lastMeshRadioReady = false;
+                    String reason = !Boolean.TRUE.equals(readiness.getBool("permissionsGranted")) ? "permission"
+                        : !Boolean.TRUE.equals(readiness.getBool("locationEnabled")) ? "location_off" : "bluetooth_off";
+                    emitMeshDiagnostic("radio_blocked", "blocked", reason, "nearby", 0);
+                    stopNativeMeshInternal();
+                } else if (!lastMeshRadioReady) {
+                    lastMeshRadioReady = true;
+                    emitMeshDiagnostic("radio_ready", "ok", "none", "nearby", 0);
+                }
+            }
+        };
+        IntentFilter radioFilter = new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+        radioFilter.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
+        ContextCompat.registerReceiver(getContext(), meshRadioReceiver, radioFilter, ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
     private void createMessageChannel() {
@@ -351,6 +376,10 @@ public class PasargadNativePlugin extends Plugin {
                 JSObject current = new JSObject(); current.put("running", true);
                 current.put("connected", nativeMeshEndpoints.size()); call.resolve(current); return;
             }
+            if (nativeMeshStarting) { call.reject("native_mesh_start_in_progress"); return; }
+            final int generation = ++nativeMeshGeneration;
+            nativeMeshStarting = true;
+            lastMeshRadioReady = true;
             nativeMeshClient = Nearby.getConnectionsClient(getContext());
             nativeMeshLifecycle = new ConnectionLifecycleCallback() {
                 @Override public void onConnectionInitiated(@NonNull String endpointId, ConnectionInfo info) {
@@ -431,17 +460,24 @@ public class PasargadNativePlugin extends Plugin {
                 }, discovery);
             Tasks.whenAll(advertiseTask, discoverTask)
                 .addOnSuccessListener(unused -> {
+                    if (generation != nativeMeshGeneration || !nativeMeshStarting || !appVisible) {
+                        call.reject("native_mesh_start_cancelled"); return;
+                    }
+                    nativeMeshStarting = false;
                     nativeMeshRunning = true;
                     emitMeshDiagnostic("discovery_started", "ok", "none", "nearby", 0);
                     JSObject result = new JSObject(); result.put("running", true);
                     result.put("connected", nativeMeshEndpoints.size()); call.resolve(result);
                 })
                 .addOnFailureListener(error -> {
+                    if (generation != nativeMeshGeneration) { call.reject("native_mesh_start_cancelled"); return; }
+                    nativeMeshStarting = false;
                     stopNativeMeshInternal();
                     emitMeshDiagnostic("discovery_failed", "failed", "native_error", "nearby", 0);
                     call.reject("native_mesh_discovery_failed", error);
                 });
         } catch (Exception error) {
+            nativeMeshStarting = false;
             emitMeshDiagnostic("discovery_failed", "failed", "native_error", "nearby", 0);
             call.reject("native_mesh_start_failed", error);
         }
@@ -783,6 +819,11 @@ public class PasargadNativePlugin extends Plugin {
             try { getContext().unregisterReceiver(tickReceiver); } catch (Exception ignored) {}
             tickReceiver = null;
         }
+        if (meshRadioReceiver != null) {
+            try { getContext().unregisterReceiver(meshRadioReceiver); } catch (Exception ignored) {}
+            meshRadioReceiver = null;
+        }
+        stopNativeMeshInternal();
         super.handleOnDestroy();
     }
 }
