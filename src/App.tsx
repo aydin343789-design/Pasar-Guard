@@ -911,7 +911,10 @@ export function App() {
       poolRef.current?.publish(`ack:${envelopeId}`, target, sealed);
     }
     if (currentMesh) await currentMesh.publish(await makeMeshItem('receipt', new Blob([JSON.stringify(receipt)])));
-    if (bridge) void bridge.sendNativeMesh({ payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'receipt', receipt, to: target, at: now })) }).catch(() => {});
+    if (bridge && nativeMeshActiveRef.current && nativeMeshConnectedRef.current > 0
+      && nativeMeshAuthenticatedRef.current === nativeMeshConnectedRef.current) {
+      void bridge.sendNativeMesh({ payload: encodeNativeMeshPayload(JSON.stringify({ kind: 'receipt', receipt, to: target, at: now })) }).catch(() => {});
+    }
   }, []);
 
   /** Only a receipt signed by the actual recipient removes a message from the offline queue. */
@@ -1633,7 +1636,10 @@ export function App() {
     const internet = navigator.onLine && !cur.settings.meshOnly && cur.transport.online && cur.transport.relayEnabled;
     const bridge = nativeBridge();
     for (const record of routeOpened ? dtn.getWaitingOutbox() : dtn.getDueOutbox()) {
-      if (bridge) void bridge.sendNativeMesh({ payload: nativeEnvelopeFrame(record.wire, record.mailboxTag, record.createdAt) }).catch(() => {});
+      if (bridge && nativeMeshActiveRef.current && nativeMeshConnectedRef.current > 0
+        && nativeMeshAuthenticatedRef.current === nativeMeshConnectedRef.current) {
+        void bridge.sendNativeMesh({ payload: nativeEnvelopeFrame(record.wire, record.mailboxTag, record.createdAt) }).catch(() => {});
+      }
       if (!internet) continue;
       const mqtt = Boolean(relayRef.current?.getSnapshot().connected && relayRef.current.publish(`${RELAY_PREFIX}/dm/${record.mailboxTag}`, record.wire));
       poolRef.current?.publish(record.id, record.mailboxTag, record.wire);
@@ -2280,7 +2286,8 @@ export function App() {
       createdAt = record?.createdAt ?? createdAt;
     }
     const bridge = nativeBridge();
-    if (bridge && !asset) {
+    if (bridge && !asset && nativeMeshActiveRef.current && nativeMeshConnectedRef.current > 0
+      && nativeMeshAuthenticatedRef.current === nativeMeshConnectedRef.current) {
       void bridge.sendNativeMesh({
         payload: nativeEnvelopeFrame(proof.wirePacket, proof.mailboxTag, createdAt),
       }).then(({ peers }) => logRoute('send', 'bluetooth', peers ? 'relayed' : 'queued', payloadKind, { sizeBytes: proof.wirePacket.length })).catch((error) => logRoute('send', 'bluetooth', 'failed', payloadKind, { sizeBytes: proof.wirePacket.length, error }));
