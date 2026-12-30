@@ -73,6 +73,11 @@ export class AgentCoordinator {
       }
     } finally {
       this.dispatching = false;
+      // A fresh lifecycle may have queued one event while an old handler
+      // was still awaiting I/O. Resume that single coalesced event safely.
+      const pending = this.pending;
+      this.pending = null;
+      if (pending) void this.dispatch(pending);
     }
   }
 
