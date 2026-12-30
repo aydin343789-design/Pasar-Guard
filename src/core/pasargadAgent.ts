@@ -120,6 +120,9 @@ export class PasargadAgent {
   private timer: number | null = null;
   private running = false;
   private wasOffline = true;
+  private nextPruneAt = 0;
+  private visibilityHandler: (() => void) | null = null;
+  private onlineHandler: (() => void) | null = null;
   readonly runtime = createInitialAgentRuntime();
 
   constructor(config: Partial<AgentConfig>, private readonly deps: AgentDeps) {
@@ -131,16 +134,33 @@ export class PasargadAgent {
   start(sources: ExternalFeedSource[] = []) {
     this.stop();
     if (!this.config.enabled) return;
-    const loop = async () => {
-      await this.runOnce(sources);
-      this.timer = window.setTimeout(loop, Math.max(15_000, this.config.intervalMs));
+    // Keep maintenance event-driven while the app is in use. A slow safety
+    // interval is retained for missed events; hidden tabs do no periodic work.
+    const interval = Math.max(120_000, this.config.intervalMs);
+    const run = async () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+        await this.runOnce(sources);
+      }
+      this.timer = window.setTimeout(run, interval);
     };
-    this.timer = window.setTimeout(loop, 3_000);
+    this.timer = window.setTimeout(run, 10_000);
+    this.visibilityHandler = () => {
+      if (document.visibilityState === 'visible') void this.runOnce(sources);
+    };
+    this.onlineHandler = () => {
+      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void this.runOnce(sources);
+    };
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.visibilityHandler);
+    window.addEventListener('online', this.onlineHandler);
   }
 
   stop() {
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = null;
+    if (this.visibilityHandler && typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.visibilityHandler);
+    if (this.onlineHandler) window.removeEventListener('online', this.onlineHandler);
+    this.visibilityHandler = null;
+    this.onlineHandler = null;
   }
 
   private note(text: string) {
@@ -159,7 +179,9 @@ export class PasargadAgent {
       const becameActive = this.wasOffline && online;
       this.wasOffline = !online;
 
-      if (this.config.autoPruneCache) {
+      if (this.config.autoPruneCache && now >= this.nextPruneAt) {
+        // Mesh expiry cleanup is a storage scan; run it at most once per 15 minutes.
+        this.nextPruneAt = now + 15 * 60_000;
         const removed = await this.deps.pruneMeshExpired();
         if (removed) this.note(`پاک‌سازی ${removed} آیتم منقضی‌شدهٔ Mesh`);
       }
@@ -188,7 +210,9 @@ export class PasargadAgent {
       }
       if (online) {
         const healthy = await this.deps.checkRelayHealth();
-        if (this.config.autoDrainInbox && (becameActive || healthy)) await this.deps.drainInbox();
+        // Live relay subscriptions handle normal traffic. Only reconcile the inbox
+        // after a real offline -> online transition, not on every health poll.
+        if (this.config.autoDrainInbox && becameActive && healthy) await this.deps.drainInbox();
         if (this.config.autoRetryOutbox && healthy) {
           let sent = 0;
           for (const [chatId, messages] of Object.entries(state.messages || {})) {
