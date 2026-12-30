@@ -106,6 +106,14 @@ public class PasargadNativePlugin extends Plugin {
         volatile long averageConnectMs;
     }
 
+    private PeerQuality nativeMeshQualityFor(String endpointId) {
+        if (nativeMeshPeerQuality.size() >= 64 && !nativeMeshPeerQuality.containsKey(endpointId)) {
+            String oldest = nativeMeshPeerQuality.keySet().stream().findFirst().orElse(null);
+            if (oldest != null) nativeMeshPeerQuality.remove(oldest);
+        }
+        return nativeMeshPeerQuality.computeIfAbsent(endpointId, key -> new PeerQuality());
+    }
+
     private double nativeMeshPeerScore(String endpointId) {
         PeerQuality quality = nativeMeshPeerQuality.get(endpointId);
         if (quality == null) return 0.0;
@@ -134,7 +142,7 @@ public class PasargadNativePlugin extends Plugin {
                         String oldest = nativeMeshPeerQuality.keySet().stream().findFirst().orElse(null);
                         if (oldest != null) nativeMeshPeerQuality.remove(oldest);
                     }
-                    PeerQuality quality = nativeMeshPeerQuality.computeIfAbsent(endpointId, key -> new PeerQuality());
+                    PeerQuality quality = nativeMeshQualityFor(endpointId);
                     quality.failures += 1;
                     emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
                     nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
@@ -360,9 +368,16 @@ public class PasargadNativePlugin extends Plugin {
                         emitMeshDiagnostic("connection_failed", "blocked", "capacity", "nearby", 0);
                         return;
                     }
+                    nativeMeshConnecting.add(endpointId);
+                    nativeMeshConnectionStartedAt.putIfAbsent(endpointId, System.currentTimeMillis());
                     emitMeshDiagnostic("connection_requested", "info", "none", "nearby", 0);
                     nativeMeshClient.acceptConnection(endpointId, nativeMeshPayloadCallback)
-                        .addOnFailureListener(error -> emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0));
+                        .addOnFailureListener(error -> {
+                            nativeMeshConnecting.remove(endpointId);
+                            nativeMeshConnectionStartedAt.remove(endpointId);
+                            nativeMeshQualityFor(endpointId).failures += 1;
+                            emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
+                        });
                 }
                 @Override public void onConnectionResult(@NonNull String endpointId, ConnectionResolution resolution) {
                     nativeMeshConnecting.remove(endpointId);
