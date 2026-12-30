@@ -23,7 +23,7 @@ export interface NativeResponse {
   data: string;
 }
 
-export type NativeEventName = 'backButton' | 'tick' | 'appState' | 'notificationTap' | 'downloadProgress' | 'nativeMeshFrame' | 'nativeMeshPeer' | 'nativeMeshError';
+export type NativeEventName = 'backButton' | 'tick' | 'appState' | 'notificationTap' | 'downloadProgress' | 'nativeMeshFrame' | 'nativeMeshPeer' | 'nativeMeshError' | 'nativeMeshState';
 
 export interface NativeMeshStats {
   running?: boolean;
@@ -44,6 +44,10 @@ export interface NativeEventData extends NativeMeshStats {
   payload?: string;
   medium?: string;
   code?: string;
+  event?: string;
+  reason?: string;
+  result?: string;
+  bytes?: number;
 }
 export interface NativeDownloadSource { url: string; method?: string; headers?: Record<string, string>; body?: string }
 export interface NativeSavedFile { path: string; uri?: string; mimeType?: string }
@@ -65,6 +69,7 @@ interface PasargadNativeApi {
   downloadFile(options: { id: string; requests: NativeDownloadSource[]; fileName: string; mimeType?: string }): Promise<NativeSavedFile>;
   openFile(options: { uri: string; mimeType?: string }): Promise<void>;
   requestNativeMeshPermissions(): Promise<void>;
+  getNativeMeshReadiness(): Promise<{ permissionsGranted: boolean; bluetoothEnabled: boolean; wifiEnabled: boolean; locationEnabled: boolean; ready: boolean }>;
   startNativeMesh(options: { serviceId: string; mailbox?: string }): Promise<NativeMeshStats & { running: boolean; frames?: string[] }>;
   sendNativeMesh(options: { payload: string }): Promise<NativeMeshStats & { peers: number; stored: number }>;
   getNativeMeshStats(): Promise<NativeMeshStats>;
