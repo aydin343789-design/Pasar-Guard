@@ -64,13 +64,13 @@ import java.util.concurrent.Executor;
     name = "PasargadNative",
     permissions = {
         @Permission(alias = "notifications", strings = { Manifest.permission.POST_NOTIFICATIONS }),
-        @Permission(alias = "nearby", strings = {
+        @Permission(alias = "nearbyBluetooth", strings = {
             Manifest.permission.BLUETOOTH_SCAN,
             Manifest.permission.BLUETOOTH_CONNECT,
-            Manifest.permission.BLUETOOTH_ADVERTISE,
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.NEARBY_WIFI_DEVICES
-        })
+            Manifest.permission.BLUETOOTH_ADVERTISE
+        }),
+        @Permission(alias = "nearbyWifi", strings = { Manifest.permission.NEARBY_WIFI_DEVICES }),
+        @Permission(alias = "nearbyLegacy", strings = { Manifest.permission.ACCESS_FINE_LOCATION })
     }
 )
 public class PasargadNativePlugin extends Plugin {
@@ -225,11 +225,29 @@ public class PasargadNativePlugin extends Plugin {
         JSObject readiness = meshReadiness();
         if (Boolean.TRUE.equals(readiness.getBool("permissionsGranted"))) { call.resolve(readiness); return; }
         emitMeshDiagnostic("permission_check", "blocked", "permission", "nearby", 0);
-        requestPermissionForAlias("nearby", call, "nativeMeshPermissionCallback");
+        if (Build.VERSION.SDK_INT < 31) {
+            requestPermissionForAlias("nearbyLegacy", call, "nativeMeshLegacyPermissionCallback");
+        } else {
+            requestPermissionForAlias("nearbyBluetooth", call, "nativeMeshBluetoothPermissionCallback");
+        }
     }
 
     @PermissionCallback
-    private void nativeMeshPermissionCallback(PluginCall call) {
+    private void nativeMeshBluetoothPermissionCallback(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("nearbyWifi") != PermissionState.GRANTED) {
+            requestPermissionForAlias("nearbyWifi", call, "nativeMeshWifiPermissionCallback");
+            return;
+        }
+        resolveMeshPermissionCall(call);
+    }
+
+    @PermissionCallback
+    private void nativeMeshWifiPermissionCallback(PluginCall call) { resolveMeshPermissionCall(call); }
+
+    @PermissionCallback
+    private void nativeMeshLegacyPermissionCallback(PluginCall call) { resolveMeshPermissionCall(call); }
+
+    private void resolveMeshPermissionCall(PluginCall call) {
         JSObject readiness = meshReadiness();
         boolean granted = Boolean.TRUE.equals(readiness.getBool("permissionsGranted"));
         emitMeshDiagnostic(granted ? "permission_check" : "permission_blocked", granted ? "ok" : "blocked",
