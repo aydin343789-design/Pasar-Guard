@@ -1,4 +1,5 @@
 import type { ChatMessage, GerehAppState } from './types';
+import { AgentCoordinator } from './agentCoordinator';
 
 export interface ExternalFeedSource {
   id: string;
@@ -124,6 +125,8 @@ export class PasargadAgent {
   private nextPruneAt = 0;
   private visibilityHandler: (() => void) | null = null;
   private onlineHandler: (() => void) | null = null;
+  private readonly coordinator = new AgentCoordinator();
+  private unregisterSupervisor: (() => void) | null = null;
   readonly runtime = createInitialAgentRuntime();
 
   constructor(config: Partial<AgentConfig>, private readonly deps: AgentDeps) {
@@ -136,23 +139,28 @@ export class PasargadAgent {
     this.stop();
     if (!this.config.enabled) return;
     const lifecycle = this.lifecycle;
+    this.unregisterSupervisor = this.coordinator.register(
+      'maintenance-supervisor',
+      ['app:visible', 'network:online', 'maintenance:tick'],
+      () => this.runOnce(sources),
+    );
     // Keep maintenance event-driven while the app is in use. A slow safety
     // interval is retained for missed events; hidden tabs do no periodic work.
     const interval = Math.max(120_000, this.config.intervalMs);
     const run = async () => {
       if (lifecycle !== this.lifecycle) return;
       if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
-        await this.runOnce(sources);
+        await this.coordinator.dispatch('maintenance:tick');
       }
       // A run may finish after stop() (lock/unmount). Never resurrect its timer.
       if (lifecycle === this.lifecycle) this.timer = window.setTimeout(run, interval);
     };
     this.timer = window.setTimeout(run, 10_000);
     this.visibilityHandler = () => {
-      if (lifecycle === this.lifecycle && document.visibilityState === 'visible') void this.runOnce(sources);
+      if (lifecycle === this.lifecycle && document.visibilityState === 'visible') void this.coordinator.dispatch('app:visible');
     };
     this.onlineHandler = () => {
-      if (lifecycle === this.lifecycle && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) void this.runOnce(sources);
+      if (lifecycle === this.lifecycle && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) void this.coordinator.dispatch('network:online');
     };
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.visibilityHandler);
     window.addEventListener('online', this.onlineHandler);
@@ -161,6 +169,9 @@ export class PasargadAgent {
   stop() {
     // Invalidate callbacks already queued or currently awaiting I/O.
     this.lifecycle += 1;
+    this.coordinator.stop();
+    this.unregisterSupervisor?.();
+    this.unregisterSupervisor = null;
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = null;
     if (this.visibilityHandler && typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.visibilityHandler);
