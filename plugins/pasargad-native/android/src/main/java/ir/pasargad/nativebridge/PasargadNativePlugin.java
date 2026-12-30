@@ -127,7 +127,7 @@ public class PasargadNativePlugin extends Plugin {
         List<String> candidates = new ArrayList<>(nativeMeshCandidates);
         candidates.removeAll(nativeMeshEndpoints);
         candidates.removeAll(nativeMeshConnecting);
-        candidates.sort(Comparator.comparingDouble(this::nativeMeshPeerScore).reversed());
+        candidates.sort(Comparator.comparingDouble((String endpointId) -> nativeMeshPeerScore(endpointId)).reversed());
         for (String endpointId : candidates) {
             if (available <= 0) break;
             if (!nativeMeshConnecting.add(endpointId)) continue;
@@ -161,14 +161,14 @@ public class PasargadNativePlugin extends Plugin {
         notifyListeners("nativeMeshState", data);
     }
 
-    private boolean hasPermission(String permission) {
+    private boolean hasRuntimePermission(String permission) {
         return Build.VERSION.SDK_INT < 23 || ContextCompat.checkSelfPermission(getContext(), permission) == PackageManager.PERMISSION_GRANTED;
     }
 
     private JSObject meshReadiness() {
         boolean permissions;
         if (Build.VERSION.SDK_INT >= 31) {
-            permissions = hasPermission(Manifest.permission.BLUETOOTH_SCAN)
+            permissions = hasRuntimePermission(Manifest.permission.BLUETOOTH_SCAN)
                 && hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
                 && hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE);
         } else {
@@ -224,14 +224,6 @@ public class PasargadNativePlugin extends Plugin {
         notifyListeners("appState", state);
         emitMeshDiagnostic("app_paused", "info", "app_background", "nearby", 0);
         stopNativeMeshInternal();
-    }
-
-    @Override public void handleOnResume() {
-        super.handleOnResume();
-        appVisible = true;
-        JSObject state = new JSObject(); state.put("active", true);
-        notifyListeners("appState", state);
-        emitMeshDiagnostic("app_resumed", "info", "none", "nearby", 0);
     }
 
     @Override
@@ -762,6 +754,7 @@ public class PasargadNativePlugin extends Plugin {
         appVisible = true;
         JSObject data = new JSObject(); data.put("active", true);
         notifyListeners("appState", data);
+        emitMeshDiagnostic("app_resumed", "info", "none", "nearby", 0);
     }
 
     @Override
