@@ -1,0 +1,8 @@
+{
+  "name": "pasargad-relay",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.mjs" },
+  "engines": { "node": ">=20" },
+  "dependencies": { "@noble/curves": "^2.5.1", "@noble/hashes": "^2.5.1", "ws": "^8.18.0" }
+}
