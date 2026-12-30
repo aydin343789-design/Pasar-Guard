@@ -118,6 +118,7 @@ function detectSpamAndDuplicates(state: GerehAppState): AgentProposal[] {
 export class PasargadAgent {
   private config: AgentConfig;
   private timer: number | null = null;
+  private lifecycle = 0;
   private running = false;
   private wasOffline = true;
   private nextPruneAt = 0;
@@ -134,27 +135,32 @@ export class PasargadAgent {
   start(sources: ExternalFeedSource[] = []) {
     this.stop();
     if (!this.config.enabled) return;
+    const lifecycle = this.lifecycle;
     // Keep maintenance event-driven while the app is in use. A slow safety
     // interval is retained for missed events; hidden tabs do no periodic work.
     const interval = Math.max(120_000, this.config.intervalMs);
     const run = async () => {
+      if (lifecycle !== this.lifecycle) return;
       if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
         await this.runOnce(sources);
       }
-      this.timer = window.setTimeout(run, interval);
+      // A run may finish after stop() (lock/unmount). Never resurrect its timer.
+      if (lifecycle === this.lifecycle) this.timer = window.setTimeout(run, interval);
     };
     this.timer = window.setTimeout(run, 10_000);
     this.visibilityHandler = () => {
-      if (document.visibilityState === 'visible') void this.runOnce(sources);
+      if (lifecycle === this.lifecycle && document.visibilityState === 'visible') void this.runOnce(sources);
     };
     this.onlineHandler = () => {
-      if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void this.runOnce(sources);
+      if (lifecycle === this.lifecycle && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) void this.runOnce(sources);
     };
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.visibilityHandler);
     window.addEventListener('online', this.onlineHandler);
   }
 
   stop() {
+    // Invalidate callbacks already queued or currently awaiting I/O.
+    this.lifecycle += 1;
     if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = null;
     if (this.visibilityHandler && typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.visibilityHandler);
