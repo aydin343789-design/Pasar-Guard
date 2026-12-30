@@ -234,16 +234,16 @@ export function MeshPanel({
             <div>
               <strong>
                 {connectedCount
-                  ? `${toFaDigits(connectedCount)} همتا در شبکه‌های نزدیک متصل`
+                  ? `${toFaDigits(connectedCount)} همتا در مسیرهای محلی متصل`
                   : nativeActive
-                    ? 'جست‌وجوی خودکار ۴ رادیو فعال است'
+                    ? 'کشف خودکار همتاهای Nearby فعال است'
                     : snapshot.pending
                       ? 'در انتظار تکمیل اتصال محلی'
                       : 'آمادهٔ اتصال آفلاین و چندجهشه'}
               </strong>
               <p>
                 {nativeActive
-                  ? 'Nearby + بلوتوث BLE + هات‌اسپات/LAN + Wi-Fi Direct هم‌زمان فعال‌اند و پیام‌ها تا ۷۲ ساعت بین گوشی‌ها حمل می‌شوند.'
+                  ? 'Nearby Connections از رادیوهای در دسترس اندروید استفاده می‌کند. مسیرهای مستقل BLE GATT و Wi‑Fi Direct هنوز جداگانه پیاده‌سازی و تأیید نشده‌اند؛ ارسال فقط پس از احراز هویت همتای مورداعتماد انجام می‌شود.'
                   : 'می‌توانید با بلوتوث، هات‌اسپات، وای‌فای مشترک (WebRTC) یا کد دستی بدون اینترنت پیام بفرستید.'}
               </p>
             </div>
@@ -279,10 +279,10 @@ export function MeshPanel({
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    <RadioTile label="Nearby (P2P_CLUSTER)" count={nativeStats?.nearbyPeers ?? nativePeers} />
-                    <RadioTile label="بلوتوث BLE GATT" count={nativeStats?.blePeers ?? 0} />
+                    <RadioTile label="Nearby · همتای احرازشده" count={nativeStats?.nearbyPeers ?? nativePeers} />
+                    <RadioTile label="BLE GATT مستقل · در دست توسعه" count={nativeStats?.blePeers ?? 0} />
                     <RadioTile label="هات‌اسپات / LAN بومی" count={nativeStats?.lanPeers ?? 0} />
-                    <RadioTile label="Wi-Fi Direct (P2P)" count={nativeStats?.wifiDirectPeers ?? 0} />
+                    <RadioTile label="Wi‑Fi Direct مستقل · در دست توسعه" count={nativeStats?.wifiDirectPeers ?? 0} />
                   </div>
                   <p className="text-[11px] opacity-80 leading-relaxed">
                     برای <strong>برد بلند بدون اینترنت و سیم‌کارت</strong> (۵۰ تا ۱۵۰+ متر در فضای باز): روی یک گوشی <strong>هات‌اسپات وای‌فای</strong> را روشن کنید و بقیه به آن وصل شوند — پیام‌ها و فایل‌ها خودکار و رمزنگاری‌شده بدون نیاز به کد ردوبدل می‌شوند. هر گوشی بسته را تا ۷۲ ساعت برای گوشی‌های بعدی می‌برد.
