@@ -2410,7 +2410,8 @@ export function App() {
       autoRetryOutbox: false,
       autoDrainInbox: true,
       autoPruneCache: true,
-      intervalMs: 45_000,
+      autoDraftModeration: false,
+      intervalMs: 5 * 60_000,
     }, {
       getState: () => stateRef.current,
       isOnline: () => navigator.onLine,
