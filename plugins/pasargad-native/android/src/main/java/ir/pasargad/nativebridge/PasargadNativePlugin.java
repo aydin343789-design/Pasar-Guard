@@ -110,9 +110,11 @@ public class PasargadNativePlugin extends Plugin {
         if (Build.VERSION.SDK_INT >= 33) permissions = permissions && hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES);
         BluetoothManager bluetoothManager = (BluetoothManager) getContext().getSystemService(Context.BLUETOOTH_SERVICE);
         BluetoothAdapter adapter = bluetoothManager == null ? null : bluetoothManager.getAdapter();
-        boolean bluetoothEnabled = adapter != null && adapter.isEnabled();
+        boolean bluetoothEnabled = false;
+        try { bluetoothEnabled = adapter != null && adapter.isEnabled(); } catch (SecurityException ignored) { bluetoothEnabled = false; }
         WifiManager wifiManager = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-        boolean wifiEnabled = wifiManager != null && wifiManager.isWifiEnabled();
+        boolean wifiEnabled = false;
+        try { wifiEnabled = wifiManager != null && wifiManager.isWifiEnabled(); } catch (SecurityException ignored) { wifiEnabled = false; }
         boolean locationEnabled = true;
         if (Build.VERSION.SDK_INT < 31) {
             try {
