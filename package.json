@@ -15,6 +15,7 @@
     "test:relay-chain": "tsx scripts/test-relay-chain.mts",
     "test:retention": "tsx scripts/test-retention.ts",
     "test:native-mesh-contract": "tsx scripts/test-native-mesh-contract.ts",
+    "test:mesh-diagnostics": "tsx scripts/test-mesh-diagnostics.ts",
     "test:mesh-router": "tsx scripts/test-pasargad-mesh-router.ts",
     "test:cyrus-follow": "tsx scripts/test-pasargad-cyrus-follow.ts",
     "test:agent-lifecycle": "node --test tests/agent-lifecycle-contract.test.mjs"
