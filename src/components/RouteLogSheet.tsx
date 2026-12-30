@@ -21,7 +21,7 @@ const OFFLINE = new Set<RouteChannel>(['wifi-lan', 'bluetooth', 'dtn', 'broadcas
 
 type MeshIndicatorStatus = 'dormant' | 'starting' | 'scanning' | 'peer-found' | 'stopped';
 
-export function RouteLogSheet({ open, onClose, notify, meshStatus, meshPeers, meshDetail, onRetryMesh }: { open: boolean; onClose: () => void; notify: (text: string) => void; meshStatus: MeshIndicatorStatus; meshPeers: number; meshDetail: string; onRetryMesh: () => void }) {
+export function RouteLogSheet({ open, onClose, notify, meshStatus, meshPeers, meshConnected, meshDetail, onRetryMesh }: { open: boolean; onClose: () => void; notify: (text: string) => void; meshStatus: MeshIndicatorStatus; meshPeers: number; meshConnected: number; meshDetail: string; onRetryMesh: () => void }) {
   const [entries, setEntries] = useState<RouteLogEntry[]>([]);
   const [meshEntries, setMeshEntries] = useState<MeshDiagnosticEntry[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
@@ -88,7 +88,7 @@ export function RouteLogSheet({ open, onClose, notify, meshStatus, meshPeers, me
             <span style={{ fontWeight: 800, fontSize: 12, letterSpacing: '.04em' }}>{({ dormant: 'MESH: DORMANT', starting: 'MESH: STARTING', scanning: 'MESH: SCANNING', 'peer-found': 'MESH: PEER FOUND', stopped: 'MESH: STOPPED' })[meshStatus]}</span>
           </div>
           <p style={{ margin: '6px 0 0', fontSize: 12, opacity: .8 }}>{meshDetail}</p>
-          <small style={{ display: 'block', marginTop: 6, opacity: .75 }}>همتاهای متصل: {toFaDigits(meshPeers)}</small>
+          <small style={{ display: 'block', marginTop: 6, opacity: .75 }}>اتصال‌های رادیویی: {toFaDigits(meshConnected)} · همتاهای احرازشده: {toFaDigits(meshPeers)}</small>
           <button type="button" className="pas-btn pas-btn-small" style={{ marginTop: 8 }} onClick={onRetryMesh}>بررسی مجدد آمادگی Mesh</button>
         </section>
         <section className="route-log-mesh-diagnostics" style={{ border: '1px solid var(--tg-border, rgba(148,163,184,.2))', borderRadius: 12, padding: 10, marginBottom: 12 }}>
