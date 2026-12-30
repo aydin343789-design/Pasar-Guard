@@ -16,6 +16,7 @@ on:
       - 'vite.config.ts'
       - 'relay/**'
       - 'scripts/test-relay-chain.mts'
+      - 'scripts/test-mesh-diagnostics.ts'
       - '.github/workflows/android-apk.yml'
 
 permissions:
@@ -61,6 +62,12 @@ jobs:
         run: npm run test:owner-recovery
       - name: Lightweight agent lifecycle contract test
         run: npm run test:agent-lifecycle
+
+      - name: Bounded mesh diagnostics contract test
+        run: npm run test:mesh-diagnostics
+
+      - name: Native mesh protocol contract test
+        run: npm run test:native-mesh-contract
 
       - name: Offline queue and chained relay test
         run: npm install --prefix relay && npm run test:relay-chain
