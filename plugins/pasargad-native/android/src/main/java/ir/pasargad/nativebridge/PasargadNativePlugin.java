@@ -99,12 +99,16 @@ public class PasargadNativePlugin extends Plugin {
     private final Set<String> nativeMeshEndpoints = ConcurrentHashMap.newKeySet();
     private final Set<String> nativeMeshConnecting = ConcurrentHashMap.newKeySet();
     private final Set<String> nativeMeshCandidates = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, String> nativeMeshCandidateNames = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> nativeMeshRetryAfter = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> nativeMeshConnectionStartedAt = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, PeerQuality> nativeMeshPeerQuality = new ConcurrentHashMap<>();
     private final Handler nativeMeshHandler = new Handler(Looper.getMainLooper());
     private ConnectionLifecycleCallback nativeMeshLifecycle;
     private final Runnable nativeMeshSelectRunnable = this::connectBestNativeMeshCandidates;
     private final ConcurrentHashMap<String, Long> nativeMeshForwarded = new ConcurrentHashMap<>();
+    private final java.security.SecureRandom nativeMeshRandom = new java.security.SecureRandom();
+    private volatile String nativeMeshEndpointName = "PG-00000000";
     private ConnectionsClient nativeMeshClient;
     private BroadcastReceiver tickReceiver;
     private volatile boolean appVisible = true;
@@ -115,6 +119,14 @@ public class PasargadNativePlugin extends Plugin {
     private BroadcastReceiver meshRadioReceiver;
     /** Reads incoming STREAM payloads (frames above Nearby's 32 KB BYTES limit) off the main thread. */
     private final ExecutorService nativeMeshStreamReader = Executors.newSingleThreadExecutor();
+
+    private String nextNativeMeshEndpointName() {
+        byte[] bytes = new byte[4];
+        nativeMeshRandom.nextBytes(bytes);
+        StringBuilder sb = new StringBuilder("PG-");
+        for (byte b : bytes) sb.append(String.format(java.util.Locale.US, "%02x", b & 0xff));
+        return sb.toString();
+    }
 
     /** Nearby BYTES payloads are capped at 32 KB; larger frames must travel as a STREAM. */
     private static Payload nativeMeshPayload(byte[] data) {
@@ -150,34 +162,61 @@ public class PasargadNativePlugin extends Plugin {
         return (quality.successes * 10.0) - (quality.failures * 15.0) - (quality.averageConnectMs / 1000.0);
     }
 
+    private void scheduleNativeMeshConnect(long delayMs) {
+        nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
+        nativeMeshHandler.postDelayed(nativeMeshSelectRunnable, Math.max(0L, delayMs));
+    }
+
+    private long nativeMeshRetryBackoffMs(String endpointId) {
+        PeerQuality quality = nativeMeshPeerQuality.get(endpointId);
+        int failures = quality == null ? 1 : Math.max(1, Math.min(quality.failures, 5));
+        return Math.min(15_000L, 1_500L * (1L << (failures - 1)));
+    }
+
     private void connectBestNativeMeshCandidates() {
         if (nativeMeshClient == null || nativeMeshLifecycle == null || !appVisible) return;
         int available = MAX_NATIVE_MESH_PEERS - nativeMeshEndpoints.size() - nativeMeshConnecting.size();
         if (available <= 0) return;
+        long now = System.currentTimeMillis();
+        long nextWakeMs = Long.MAX_VALUE;
         List<String> candidates = new ArrayList<>(nativeMeshCandidates);
         candidates.removeAll(nativeMeshEndpoints);
         candidates.removeAll(nativeMeshConnecting);
         candidates.sort(Comparator.comparingDouble((String peerId) -> nativeMeshPeerScore(peerId)).reversed());
         for (String endpointId : candidates) {
             if (available <= 0) break;
+            Long retryAfter = nativeMeshRetryAfter.get(endpointId);
+            if (retryAfter != null && retryAfter > now) {
+                nextWakeMs = Math.min(nextWakeMs, retryAfter - now);
+                continue;
+            }
             if (!nativeMeshConnecting.add(endpointId)) continue;
             available -= 1;
-            nativeMeshConnectionStartedAt.put(endpointId, System.currentTimeMillis());
-            nativeMeshClient.requestConnection("Pasargad", endpointId, nativeMeshLifecycle)
+            nativeMeshConnectionStartedAt.put(endpointId, now);
+            nativeMeshClient.requestConnection(nativeMeshEndpointName, endpointId, nativeMeshLifecycle)
                 .addOnFailureListener(error -> {
                     nativeMeshConnecting.remove(endpointId);
                     nativeMeshConnectionStartedAt.remove(endpointId);
-                    nativeMeshCandidates.remove(endpointId);
-                    if (nativeMeshPeerQuality.size() >= 64 && !nativeMeshPeerQuality.containsKey(endpointId)) {
-                        String oldest = nativeMeshPeerQuality.keySet().stream().findFirst().orElse(null);
-                        if (oldest != null) nativeMeshPeerQuality.remove(oldest);
+                    if (error instanceof ApiException &&
+                        ((ApiException) error).getStatusCode() == ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT) {
+                        nativeMeshEndpoints.add(endpointId);
+                        nativeMeshCandidates.remove(endpointId);
+                        nativeMeshCandidateNames.remove(endpointId);
+                        nativeMeshRetryAfter.remove(endpointId);
+                        JSObject event = new JSObject(); event.put("connected", nativeMeshEndpoints.size());
+                        notifyListeners("nativeMeshPeer", event);
+                        return;
                     }
                     PeerQuality quality = nativeMeshQualityFor(endpointId);
                     quality.failures += 1;
-                    emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
-                    nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
-                    nativeMeshHandler.post(nativeMeshSelectRunnable);
+                    long backoff = nativeMeshRetryBackoffMs(endpointId);
+                    nativeMeshRetryAfter.put(endpointId, System.currentTimeMillis() + backoff);
+                    emitMeshDiagnostic("connection_failed", "failed", nearbyFailureReason(error), "nearby", 0);
+                    scheduleNativeMeshConnect(backoff);
                 });
+        }
+        if (nextWakeMs < Long.MAX_VALUE) {
+            scheduleNativeMeshConnect(nextWakeMs);
         }
     }
 
@@ -212,11 +251,11 @@ public class PasargadNativePlugin extends Plugin {
         boolean granted = true;
         if (Build.VERSION.SDK_INT >= 31) {
             granted = hasRuntimePermission(Manifest.permission.BLUETOOTH_SCAN)
-                && hasPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                && hasPermission(Manifest.permission.BLUETOOTH_ADVERTISE);
+                && hasRuntimePermission(Manifest.permission.BLUETOOTH_CONNECT)
+                && hasRuntimePermission(Manifest.permission.BLUETOOTH_ADVERTISE);
         }
-        if (Build.VERSION.SDK_INT <= 32) granted = granted && hasPermission(Manifest.permission.ACCESS_FINE_LOCATION);
-        if (Build.VERSION.SDK_INT >= 33) granted = granted && hasPermission(Manifest.permission.NEARBY_WIFI_DEVICES);
+        if (Build.VERSION.SDK_INT <= 32) granted = granted && hasRuntimePermission(Manifest.permission.ACCESS_FINE_LOCATION);
+        if (Build.VERSION.SDK_INT >= 33) granted = granted && hasRuntimePermission(Manifest.permission.NEARBY_WIFI_DEVICES);
         return granted;
     }
 
@@ -256,11 +295,8 @@ public class PasargadNativePlugin extends Plugin {
         return value;
     }
 
-    /** Coarse, privacy-safe reason for a Nearby failure (no exception text leaves the device). */
-    private String nearbyFailureReason(Exception error) {
-        if (error instanceof SecurityException) return "permission";
-        if (!(error instanceof ApiException)) return "exception";
-        int code = ((ApiException) error).getStatusCode();
+    /** Coarse, privacy-safe reason for a Nearby status code (no text or identifiers leave the device). */
+    private String nearbyFailureReason(int code) {
         if (code == ConnectionsStatusCodes.STATUS_ALREADY_ADVERTISING
             || code == ConnectionsStatusCodes.STATUS_ALREADY_DISCOVERING) return "already_active";
         if (code == ConnectionsStatusCodes.STATUS_BLUETOOTH_ERROR) return "bluetooth_error";
@@ -273,6 +309,13 @@ public class PasargadNativePlugin extends Plugin {
         return "nearby_" + code;
     }
 
+    /** Coarse, privacy-safe reason for a Nearby failure (no exception text leaves the device). */
+    private String nearbyFailureReason(Exception error) {
+        if (error instanceof SecurityException) return "permission";
+        if (!(error instanceof ApiException)) return "exception";
+        return nearbyFailureReason(((ApiException) error).getStatusCode());
+    }
+
     private void stopNativeMeshInternal() {
         if (nativeMeshClient != null) {
             try { nativeMeshClient.stopAdvertising(); } catch (Exception ignored) { }
@@ -283,6 +326,8 @@ public class PasargadNativePlugin extends Plugin {
         nativeMeshEndpoints.clear();
         nativeMeshConnecting.clear();
         nativeMeshCandidates.clear();
+        nativeMeshCandidateNames.clear();
+        nativeMeshRetryAfter.clear();
         nativeMeshConnectionStartedAt.clear();
         nativeMeshPeerQuality.clear();
         nativeMeshLifecycle = null;
@@ -467,6 +512,7 @@ public class PasargadNativePlugin extends Plugin {
             // startAdvertising/startDiscovery don't fail with ALREADY_ADVERTISING/DISCOVERING.
             try { nativeMeshClient.stopAdvertising(); } catch (Exception ignored) { }
             try { nativeMeshClient.stopDiscovery(); } catch (Exception ignored) { }
+            nativeMeshEndpointName = nextNativeMeshEndpointName();
             nativeMeshLifecycle = new ConnectionLifecycleCallback() {
                 @Override public void onConnectionInitiated(@NonNull String endpointId, ConnectionInfo info) {
                     if (!nativeMeshEndpoints.contains(endpointId) && !nativeMeshConnecting.contains(endpointId)
@@ -476,6 +522,7 @@ public class PasargadNativePlugin extends Plugin {
                         return;
                     }
                     nativeMeshConnecting.add(endpointId);
+                    nativeMeshRetryAfter.remove(endpointId);
                     nativeMeshConnectionStartedAt.putIfAbsent(endpointId, System.currentTimeMillis());
                     emitMeshDiagnostic("connection_requested", "info", "none", "nearby", 0);
                     nativeMeshClient.acceptConnection(endpointId, nativeMeshPayloadCallback)
@@ -483,27 +530,31 @@ public class PasargadNativePlugin extends Plugin {
                             nativeMeshConnecting.remove(endpointId);
                             nativeMeshConnectionStartedAt.remove(endpointId);
                             nativeMeshQualityFor(endpointId).failures += 1;
-                            emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
+                            emitMeshDiagnostic("connection_failed", "failed", nearbyFailureReason(error), "nearby", 0);
                         });
                 }
                 @Override public void onConnectionResult(@NonNull String endpointId, ConnectionResolution resolution) {
                     nativeMeshConnecting.remove(endpointId);
                     Long startedAt = nativeMeshConnectionStartedAt.remove(endpointId);
                     PeerQuality quality = nativeMeshQualityFor(endpointId);
-                    if (resolution.getStatus().getStatusCode() == ConnectionsStatusCodes.STATUS_OK) {
+                    int statusCode = resolution.getStatus().getStatusCode();
+                    if (statusCode == ConnectionsStatusCodes.STATUS_OK
+                        || statusCode == ConnectionsStatusCodes.STATUS_ALREADY_CONNECTED_TO_ENDPOINT) {
                         nativeMeshEndpoints.add(endpointId);
                         long elapsed = startedAt == null ? 0 : Math.max(0, System.currentTimeMillis() - startedAt);
                         quality.successes += 1;
                         quality.averageConnectMs = quality.averageConnectMs == 0 ? elapsed
                             : ((quality.averageConnectMs * 3) + elapsed) / 4;
                         nativeMeshCandidates.remove(endpointId);
+                        nativeMeshCandidateNames.remove(endpointId);
+                        nativeMeshRetryAfter.remove(endpointId);
                         emitMeshDiagnostic("connection_connected", "ok", "none", "nearby", 0);
                     } else {
                         quality.failures += 1;
-                        nativeMeshCandidates.remove(endpointId);
-                        emitMeshDiagnostic("connection_failed", "failed", "native_error", "nearby", 0);
-                        nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
-                        nativeMeshHandler.post(nativeMeshSelectRunnable);
+                        long backoff = nativeMeshRetryBackoffMs(endpointId);
+                        nativeMeshRetryAfter.put(endpointId, System.currentTimeMillis() + backoff);
+                        emitMeshDiagnostic("connection_failed", "failed", nearbyFailureReason(statusCode), "nearby", 0);
+                        scheduleNativeMeshConnect(backoff);
                     }
                     JSObject event = new JSObject(); event.put("connected", nativeMeshEndpoints.size());
                     notifyListeners("nativeMeshPeer", event);
@@ -512,36 +563,40 @@ public class PasargadNativePlugin extends Plugin {
                     nativeMeshConnecting.remove(endpointId);
                     nativeMeshEndpoints.remove(endpointId);
                     nativeMeshConnectionStartedAt.remove(endpointId);
+                    nativeMeshRetryAfter.remove(endpointId);
                     emitMeshDiagnostic("peer_lost", "info", "none", "nearby", 0);
                     JSObject event = new JSObject(); event.put("connected", nativeMeshEndpoints.size());
                     notifyListeners("nativeMeshPeer", event);
-                    nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
-                    nativeMeshHandler.post(nativeMeshSelectRunnable);
+                    scheduleNativeMeshConnect(500L);
                 }
             };
             String serviceId = call.getString("serviceId", NATIVE_MESH_SERVICE);
             AdvertisingOptions advertising = new AdvertisingOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build();
             DiscoveryOptions discovery = new DiscoveryOptions.Builder().setStrategy(Strategy.P2P_CLUSTER).build();
             com.google.android.gms.tasks.Task<Void> advertiseTask =
-                nativeMeshClient.startAdvertising("Pasargad", serviceId, nativeMeshLifecycle, advertising);
+                nativeMeshClient.startAdvertising(nativeMeshEndpointName, serviceId, nativeMeshLifecycle, advertising);
             com.google.android.gms.tasks.Task<Void> discoverTask = nativeMeshClient.startDiscovery(serviceId,
                 new com.google.android.gms.nearby.connection.EndpointDiscoveryCallback() {
                     @Override public void onEndpointFound(@NonNull String endpointId, DiscoveredEndpointInfo info) {
+                        if (nativeMeshEndpoints.contains(endpointId)) return;
                         if (nativeMeshCandidates.size() < MAX_NATIVE_MESH_CANDIDATES && nativeMeshCandidates.add(endpointId)) {
+                            String remoteName = info.getEndpointName() == null ? "" : info.getEndpointName();
+                            nativeMeshCandidateNames.put(endpointId, remoteName);
                             emitMeshDiagnostic("peer_discovered", "ok", "none", "nearby", 0);
-                            nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
-                            nativeMeshHandler.postDelayed(nativeMeshSelectRunnable, 700L);
+                            // Deterministic tie-breaker for symmetric P2P_CLUSTER discovery:
+                            // lower ephemeral name initiates promptly; higher waits as fallback to avoid collisions.
+                            boolean shouldInitiateFirst = remoteName.isEmpty() || nativeMeshEndpointName.compareTo(remoteName) < 0;
+                            long initialDelay = shouldInitiateFirst ? 400L : 4_500L;
+                            nativeMeshRetryAfter.put(endpointId, System.currentTimeMillis() + initialDelay);
+                            scheduleNativeMeshConnect(initialDelay);
                         }
                     }
                     @Override public void onEndpointLost(@NonNull String endpointId) {
+                        // Only drop from discovery candidates; Nearby can report onEndpointLost after
+                        // connecting or during bandwidth upgrade. Real disconnects come via onDisconnected.
                         nativeMeshCandidates.remove(endpointId);
-                        nativeMeshConnecting.remove(endpointId);
-                        nativeMeshConnectionStartedAt.remove(endpointId);
-                        if (nativeMeshEndpoints.remove(endpointId)) emitMeshDiagnostic("peer_lost", "info", "none", "nearby", 0);
-                        JSObject event = new JSObject(); event.put("connected", nativeMeshEndpoints.size());
-                        notifyListeners("nativeMeshPeer", event);
-                        nativeMeshHandler.removeCallbacks(nativeMeshSelectRunnable);
-                        nativeMeshHandler.post(nativeMeshSelectRunnable);
+                        nativeMeshCandidateNames.remove(endpointId);
+                        nativeMeshRetryAfter.remove(endpointId);
                     }
                 }, discovery);
             Tasks.whenAll(advertiseTask, discoverTask)
@@ -633,7 +688,7 @@ public class PasargadNativePlugin extends Plugin {
             for (String peer : peers.subList(0, Math.min(2, peers.size()))) {
                 nativeMeshClient.sendPayload(peer, nativeMeshPayload(bytes))
                     .addOnSuccessListener(unused -> emitMeshDiagnostic("payload_sent", "ok", "none", "nearby", bytes.length))
-                    .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", bytes.length));
+                    .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", nearbyFailureReason(error), "nearby", bytes.length));
             }
         }
     }
@@ -656,14 +711,12 @@ public class PasargadNativePlugin extends Plugin {
                 byte[] hash = MessageDigest.getInstance("SHA-256").digest(data);
                 nativeMeshForwarded.put(Base64.encodeToString(hash, Base64.NO_WRAP), System.currentTimeMillis());
             } catch (Exception ignored) { }
-            boolean handshake = isNativeMeshHandshake(data);
             List<String> candidates = new ArrayList<>(nativeMeshEndpoints);
             candidates.sort(Comparator.comparingDouble((String peerId) -> nativeMeshPeerScore(peerId)).reversed());
-            int limit = handshake ? MAX_NATIVE_MESH_PEERS : Math.min(2, candidates.size());
-            List<String> selected = candidates.subList(0, Math.min(limit, candidates.size()));
+            List<String> selected = candidates.subList(0, Math.min(MAX_NATIVE_MESH_PEERS, candidates.size()));
             for (String endpointId : selected) nativeMeshClient.sendPayload(endpointId, nativeMeshPayload(data))
                 .addOnSuccessListener(unused -> emitMeshDiagnostic("payload_sent", "ok", "none", "nearby", data.length))
-                .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", "native_error", "nearby", data.length));
+                .addOnFailureListener(error -> emitMeshDiagnostic("payload_failed", "failed", nearbyFailureReason(error), "nearby", data.length));
             JSObject result = new JSObject();
             result.put("peers", selected.size());
             result.put("stored", 0);
