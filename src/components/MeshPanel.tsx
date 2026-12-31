@@ -32,11 +32,12 @@ import { formatBytesFa, formatTimeFa, toFaDigits } from '../core/encoding';
 import type { HybridTransportCoordinator } from '../core/hybridTransport';
 import type { LanMesh, MeshSnapshot } from '../core/lanMesh';
 import { MESH_MAX_HOP_LIMIT, type MeshNodeEntry, type TracerouteResult } from '../core/meshRouter';
-import { getMeshPlatformCapabilities, type NativeMeshStats } from '../core/native';
+import { getMeshPlatformCapabilities, type NativeMeshReadiness, type NativeMeshStats } from '../core/native';
 import { getTransferProgressPercent, type PersistentDtnManager } from '../core/persistentDtn';
 import { ROUTE_LABELS } from '../core/routeLog';
 import type { ContactCard } from '../core/types';
 import { Avatar } from './Avatar';
+import { NearbyRadar, type RadarLifecycle } from './NearbyRadar';
 
 type MeshTab = 'radios' | 'longrange' | 'dtn' | 'tools';
 
@@ -46,6 +47,12 @@ export function MeshPanel({
   snapshot,
   nativeActive = false,
   nativePeers = 0,
+  nativeDiscovered = 0,
+  nativeConnected = 0,
+  nativeLifecycle = 'idle',
+  nativeReadiness = null,
+  carriedCount = 0,
+  offlineMode = false,
   nativeStats = null,
   bluetoothStatus = null,
   hopLimit = 3,
@@ -65,6 +72,7 @@ export function MeshPanel({
   onRotateMeshId = () => {},
   onFlushNativeMesh = () => {},
   onRequestMeshPermissions = () => {},
+  onRetryMesh,
   onFlushOutbox = () => {},
   onSyncDtn = () => {},
   onDeleteDtn = () => {},
@@ -85,6 +93,12 @@ export function MeshPanel({
   snapshot: MeshSnapshot;
   nativeActive?: boolean;
   nativePeers?: number;
+  nativeDiscovered?: number;
+  nativeConnected?: number;
+  nativeLifecycle?: RadarLifecycle;
+  nativeReadiness?: NativeMeshReadiness | null;
+  carriedCount?: number;
+  offlineMode?: boolean;
   nativeStats?: NativeMeshStats | null;
   bluetoothStatus?: BluetoothMeshSnapshot | null;
   hopLimit?: number;
@@ -104,6 +118,7 @@ export function MeshPanel({
   onRotateMeshId?: () => void;
   onFlushNativeMesh?: () => void;
   onRequestMeshPermissions?: () => void;
+  onRetryMesh?: () => void;
   onFlushOutbox?: () => void;
   onSyncDtn?: () => void;
   onDeleteDtn?: (id: string) => void;
@@ -229,26 +244,19 @@ export function MeshPanel({
         </div>
 
         <div className="pas-dialog-body mesh-body">
-          <div className="mesh-state">
-            <div className="mesh-orbit"><Radio size={21} /></div>
-            <div>
-              <strong>
-                {connectedCount
-                  ? `${toFaDigits(connectedCount)} همتا در مسیرهای محلی متصل`
-                  : nativeActive
-                    ? 'کشف خودکار همتاهای Nearby فعال است'
-                    : snapshot.pending
-                      ? 'در انتظار تکمیل اتصال محلی'
-                      : 'آمادهٔ اتصال آفلاین و چندجهشه'}
-              </strong>
-              <p>
-                {nativeActive
-                  ? 'Nearby Connections از رادیوهای در دسترس اندروید استفاده می‌کند. مسیرهای مستقل BLE GATT و Wi‑Fi Direct هنوز جداگانه پیاده‌سازی و تأیید نشده‌اند؛ ارسال فقط پس از احراز هویت همتای مورداعتماد انجام می‌شود.'
-                  : 'می‌توانید با بلوتوث، هات‌اسپات، وای‌فای مشترک (WebRTC) یا کد دستی بدون اینترنت پیام بفرستید.'}
-              </p>
-            </div>
-            <span className={connectedCount ? 'pas-live-dot is-live' : 'pas-live-dot'} />
-          </div>
+          <NearbyRadar
+            lifecycle={nativeActive && nativeLifecycle === 'idle' ? 'scanning' : nativeLifecycle}
+            discovered={Math.max(nativeDiscovered, nativeConnected, nativePeers)}
+            connected={Math.max(nativeConnected, nativeCount)}
+            authenticated={nativePeers}
+            waiting={waiting}
+            readiness={nativeReadiness}
+            outbox={outbox}
+            carriedCount={carriedCount}
+            offlineMode={offlineMode}
+            onRetry={onRetryMesh}
+            onFlushOutbox={onFlushOutbox}
+          />
 
           <div className="flex flex-wrap gap-1.5">
             <button type="button" className="pas-btn pas-btn-small" onClick={onOpenRouteLog}><ScrollText size={14} /> لاگ مسیر</button>
