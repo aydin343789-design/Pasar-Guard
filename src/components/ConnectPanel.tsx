@@ -48,7 +48,11 @@ export function ConnectPanel({ identity, settings, ownedChannels, notify, onSnap
   const [error, setError] = useState('');
 
   const refresh = useCallback(async () => {
-    if (!cloud) return;
+    if (!cloud) {
+      setLoading(false);
+      setError('آدرس رلهٔ ابری تنظیم نشده است؛ تنظیمات اتصال را بررسی کنید.');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
