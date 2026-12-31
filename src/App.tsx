@@ -628,7 +628,7 @@ export function App() {
     void checkCloudRoute();
     const interval = window.setInterval(() => { void checkCloudRoute(); }, 30_000);
     return () => { cancelled = true; window.clearInterval(interval); };
-  }, [appVisible, state?.identity?.id, state?.settings?.cloudUrl, state?.settings?.meshOnly]);
+  }, [appVisible, browserOnline, state?.identity?.id, state?.settings?.cloudUrl, state?.settings?.meshOnly]);
 
   useEffect(() => {
     // Android WebView can miss online/offline events while suspended; reconcile on resume and visibility changes.
