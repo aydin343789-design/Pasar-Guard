@@ -17,8 +17,7 @@ export type MeshDiagnosticReason =
   | 'none' | 'permission' | 'bluetooth_off' | 'wifi_off' | 'location_off'
   | 'network_online' | 'app_background' | 'locked' | 'no_peer'
   | 'timeout' | 'native_error' | 'capacity' | 'untrusted_peer' | 'unknown'
-  | 'gms_missing' | 'already_active' | 'bluetooth_error' | 'radio_error' | 'restart'
-  | 'exception' | `nearby_${number}`;
+  | 'gms_missing' | 'already_active' | 'bluetooth_error' | 'radio_error' | 'restart';
 
 export interface MeshDiagnosticEntry {
   sessionId: string;
@@ -49,12 +48,8 @@ const EVENTS = new Set<MeshDiagnosticEvent>([
 const REASONS = new Set<MeshDiagnosticReason>([
   'none','permission','bluetooth_off','wifi_off','location_off','network_online',
   'app_background','locked','no_peer','timeout','native_error','capacity','untrusted_peer','unknown',
-  'gms_missing','already_active','bluetooth_error','radio_error','restart','exception',
+  'gms_missing','already_active','bluetooth_error','radio_error','restart',
 ]);
-/** Bare Nearby status codes (e.g. nearby_8007) are coarse error codes, allowed by the privacy rules. */
-const NEARBY_CODE = /^nearby_\d{1,5}$/;
-const isReason = (value: unknown): value is MeshDiagnosticReason =>
-  typeof value === 'string' && (REASONS.has(value as MeshDiagnosticReason) || NEARBY_CODE.test(value));
 const listeners = new Set<(rows: MeshDiagnosticEntry[]) => void>();
 let cache: MeshDiagnosticEntry[] | null = null;
 
@@ -73,7 +68,7 @@ function load(): MeshDiagnosticEntry[] {
       && EVENTS.has((row as MeshDiagnosticEntry).event)
       && ['nearby','bluetooth','wifi','unknown'].includes((row as MeshDiagnosticEntry).medium)
       && ['ok','blocked','failed','info'].includes((row as MeshDiagnosticEntry).result)
-      && isReason((row as MeshDiagnosticEntry).reason)
+      && REASONS.has((row as MeshDiagnosticEntry).reason)
       && Number.isFinite((row as MeshDiagnosticEntry).count)
     ) : [];
   } catch { cache = []; }
@@ -110,7 +105,7 @@ export function recordMeshDiagnostic(input: {
     event: input.event,
     medium: input.medium || 'unknown',
     result: input.result || 'info',
-    reason: isReason(input.reason) ? input.reason : 'none',
+    reason: input.reason && REASONS.has(input.reason) ? input.reason : 'none',
     bytesBucket: bucketBytes(input.bytes),
   };
   const rows = load();
