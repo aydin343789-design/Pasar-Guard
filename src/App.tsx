@@ -3320,6 +3320,8 @@ export function App() {
         if (!cancelled && records.length) {
           setCyrusRecords((prev) => mergeCyrusRecords(prev, records));
         }
+      } catch {
+        // Keep the locally cached feed visible; the next scheduled attempt retries.
       } finally {
         inFlight = false;
       }
