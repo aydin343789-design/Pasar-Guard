@@ -209,43 +209,19 @@ export async function nativeConnectSnapshot(
   identityId?: string,
   ownedChannels: ConnectChannel[] = [],
 ): Promise<ConnectSnapshot> {
+  // Opening the Connect page must not block on a full network refresh of every
+  // saved Telegram channel. Use the device's cached channel index immediately;
+  // an individual channel can still be refreshed explicitly from its chat.
+  void cloudUrl;
+  const cached = readConnectSnapshot(identityId);
   const byId = new Map<string, ConnectChannel>();
   for (const channel of ownedChannels) byId.set(channel.id, channel);
-  for (const channel of readConnectSnapshot(identityId)?.channels || []) byId.set(channel.id, { ...byId.get(channel.id), ...channel });
+  for (const channel of cached?.channels || []) byId.set(channel.id, { ...byId.get(channel.id), ...channel });
   for (const channel of savedChannels(identityId)) byId.set(channel.id, { ...byId.get(channel.id), ...channel });
-
-  const channels = [...byId.values()];
-  const posts: Record<string, ConnectPost[]> = {};
-  let index = 0;
-  const worker = async () => {
-    while (index < channels.length) {
-      const position = index;
-      index += 1;
-      const channel = channels[position];
-      try {
-        const refreshed = await nativeConnectRefresh(cloudUrl, channel.id, identityId);
-        posts[channel.id] = refreshed.posts;
-        channels[position] = {
-          ...channel,
-          title: refreshed.title || channel.title,
-          avatarUrl: refreshed.avatarUrl || channel.avatarUrl,
-          subscribers: refreshed.subscribers ?? channel.subscribers,
-          route: refreshed.route || channel.route,
-        };
-      } catch (error) {
-        // Preserve previously saved messages, but expose the actual refresh failure.
-        const detail = String((error as Error)?.message || error || 'خطای نامشخص').slice(0, 500);
-        const failed = { ...channel, status: 'error' as const, lastError: detail };
-        channels[position] = failed;
-        saveChannel(failed, identityId);
-      }
-    }
-  };
-  await Promise.all([worker(), worker(), worker()]);
   return {
     status: { enabled: true, source: 'device-fronting' },
-    channels,
-    posts,
+    channels: [...byId.values()],
+    posts: cached?.posts || {},
     workerVersion: '1.3.0-device',
   };
 }

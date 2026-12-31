@@ -3305,15 +3305,40 @@ export function App() {
   }, [browserOnline, locked, state?.identity?.id, state?.settings?.botConfigs, state?.settings?.botToken]);
 
   useEffect(() => {
-    if (section !== 'cyrus' || !state?.identity || !navigator.onLine) return;
+    if (section !== 'cyrus' || !state?.identity) return;
     const { url } = resolveCloud(state.settings || { cloudUrl: '', vapidKey: '' });
     if (!url) return;
     let cancelled = false;
-    void cloudListReels(url, 50).then((records) => {
-      if (!cancelled && records.length) setCyrusRecords((prev) => mergeCyrusRecords(prev, records));
-    });
-    return () => { cancelled = true; };
-  }, [section, relayStatus.connected, state?.settings?.cloudUrl]);
+    let inFlight = false;
+    const syncPublicReels = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        // Do not gate the public feed on navigator.onLine: Android WebView can
+        // report stale offline while the configured Cloudflare route is usable.
+        const records = await cloudListReels(url, 50);
+        if (!cancelled && records.length) {
+          setCyrusRecords((prev) => mergeCyrusRecords(prev, records));
+        }
+      } catch {
+        // Keep the locally cached feed visible; the next scheduled attempt retries.
+      } finally {
+        inFlight = false;
+      }
+    };
+    void syncPublicReels();
+    // Retry missed public posts while the feed is open, and refresh immediately on resume.
+    const timer = window.setInterval(() => { void syncPublicReels(); }, 30_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void syncPublicReels();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [section, state?.identity?.id, state?.settings?.cloudUrl]);
 
   // Pull channel packets missed while MQTT was unavailable. Each packet is still
   // verified by ingest/verifyChannelPost before it can enter the local state.
@@ -3505,7 +3530,7 @@ export function App() {
       relayRef.current?.addSubscription(cyrusTopics.commentSub({ author: record.issuer, postId: post.id }));
       const cur = stateRef.current;
       const { url } = resolveCloud(cur?.settings || { cloudUrl: '', vapidKey: '' });
-      if (cur?.identity && url && cur.settings.cloudUploadReels !== false && navigator.onLine) {
+      if (cur?.identity && url && cur.settings.cloudUploadReels !== false && (navigator.onLine || cloudReachable || relayStatus.connected)) {
         const asset = await mesh.storage.get(post.asset.id).catch(() => undefined);
         if (asset) {
           const uploaded = await cloudUploadAsset(url, cur.identity, post.asset, asset, post.mime).catch(() => false);
