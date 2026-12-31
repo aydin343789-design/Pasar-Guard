@@ -1,0 +1,69 @@
+name: Validate TheFeed Android engine AAR
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'plugins/pasargad-native/android/build.gradle'
+      - 'plugins/pasargad-native/android/src/main/assets/thefeed/**'
+      - 'docs/THEFEED_ANDROID_ENGINE.md'
+      - '.github/workflows/thefeed-aar-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-aar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Pasargad
+        uses: actions/checkout@v4
+
+      - name: Checkout pinned TheFeed source
+        uses: actions/checkout@v4
+        with:
+          repository: sartoopjj/thefeed
+          ref: 97372e4730aa5c0eaaaba6e81732e94d65e93c2a
+          path: thefeed-upstream
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018'
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.1'
+          cache-dependency-path: thefeed-upstream/go.sum
+
+      - name: Install gomobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
+          gomobile init
+
+      - name: Build and verify four Android ABI slices
+        run: |
+          set -euo pipefail
+          mkdir -p plugins/pasargad-native/android/libs
+          (
+            cd thefeed-upstream
+            bash scripts/gomobile-android-aar.sh \
+              "$GITHUB_WORKSPACE/plugins/pasargad-native/android/libs/thefeed.aar" ""
+          )
+          cp thefeed-upstream/LICENSE plugins/pasargad-native/android/src/main/assets/thefeed/LICENSE
+          cmp thefeed-upstream/LICENSE plugins/pasargad-native/android/src/main/assets/thefeed/LICENSE
+          unzip -l plugins/pasargad-native/android/libs/thefeed.aar | tee "$RUNNER_TEMP/thefeed-aar-files.txt"
+          for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+            grep -q "jni/$abi/libgojni.so" "$RUNNER_TEMP/thefeed-aar-files.txt"
+          done
+          unzip -p plugins/pasargad-native/android/libs/thefeed.aar classes.jar > "$RUNNER_TEMP/thefeed-classes.jar"
+          jar tf "$RUNNER_TEMP/thefeed-classes.jar" | grep -q '^mobile/Mobile.class$'
