@@ -467,3 +467,48 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .relay-row small { color: var(--pas-quiet); font-size: 11px; }
 .relay-row input { width: 18px; height: 18px; accent-color: var(--tg-accent); }
 @media (max-width: 767px) { .relay-button span { display: none; } }
+
+/* Live Nearby Radar (AirDrop-style offline discovery) */
+.nearby-radar { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--pas-line); border-radius: 16px; background: linear-gradient(180deg, color-mix(in srgb, var(--tg-accent) 6%, var(--tg-modal-bg)), var(--tg-modal-bg)); }
+.nearby-radar.is-compact { padding: 12px; gap: 10px; }
+.nearby-radar-stage { position: relative; width: 176px; height: 176px; margin: 2px auto 0; display: grid; place-items: center; }
+.nearby-radar.is-compact .nearby-radar-stage { width: 138px; height: 138px; }
+.radar-rings { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.radar-ring { position: absolute; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--tg-accent) 26%, transparent); }
+.radar-ring.r1 { width: 42%; height: 42%; }
+.radar-ring.r2 { width: 70%; height: 70%; }
+.radar-ring.r3 { width: 98%; height: 98%; }
+.radar-rings.is-active .radar-ring.r1 { animation: radar-pulse 2.4s ease-out infinite; }
+.radar-rings.is-active .radar-ring.r2 { animation: radar-pulse 2.4s ease-out .6s infinite; }
+.radar-rings.is-active .radar-ring.r3 { animation: radar-pulse 2.4s ease-out 1.2s infinite; }
+.radar-sweep { position: absolute; inset: 2%; border-radius: 999px; background: conic-gradient(from 0deg, color-mix(in srgb, var(--tg-accent) 32%, transparent) 0deg, transparent 62deg, transparent 360deg); animation: radar-spin 2.8s linear infinite; }
+.radar-core { position: relative; z-index: 2; width: 46px; height: 46px; border-radius: 999px; display: grid; place-items: center; color: #fff; background: var(--tg-accent); box-shadow: 0 0 0 6px color-mix(in srgb, var(--tg-accent) 18%, transparent), 0 8px 20px color-mix(in srgb, var(--tg-accent) 35%, transparent); }
+.radar-core.is-connected { background: var(--tg-green); box-shadow: 0 0 0 6px color-mix(in srgb, var(--tg-green) 20%, transparent), 0 8px 20px color-mix(in srgb, var(--tg-green) 35%, transparent); }
+.radar-peer-dot { position: absolute; z-index: 3; width: 24px; height: 24px; border-radius: 999px; display: grid; place-items: center; transform: translate(-50%, -50%); border: 2px solid var(--tg-modal-bg); box-shadow: 0 4px 10px rgb(0 0 0 / .18); }
+.radar-peer-dot.is-found { background: #64748b; color: #fff; animation: radar-bob 2.2s ease-in-out infinite; }
+.radar-peer-dot.is-connected { background: var(--tg-accent); color: #fff; }
+.radar-peer-dot.is-auth { background: var(--tg-green); color: #fff; }
+.nearby-radar-head { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; text-align: center; }
+.nearby-radar-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.radar-metric { padding: 7px 6px; border-radius: 10px; background: color-mix(in srgb, var(--tg-bg) 75%, transparent); border: 1px solid var(--pas-line); text-align: center; }
+.radar-metric span { display: block; font-size: 10px; color: var(--pas-quiet); }
+.radar-metric strong { display: block; font-size: 15px; font-weight: 800; margin-top: 2px; }
+.radar-metric strong.is-accent { color: var(--tg-accent); }
+.radar-metric strong.is-green { color: var(--tg-green); }
+.radar-metric strong.is-amber { color: #d97706; }
+.nearby-radar-radios { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.radar-pill { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px; font-size: 11px; border: 1px solid var(--pas-line); color: var(--pas-quiet); background: var(--tg-bg); }
+.radar-pill.is-ok { color: var(--tg-green); border-color: color-mix(in srgb, var(--tg-green) 35%, transparent); background: color-mix(in srgb, var(--tg-green) 9%, transparent); }
+.radar-pill.is-off { color: #dc2626; border-color: color-mix(in srgb, #dc2626 30%, transparent); background: color-mix(in srgb, #dc2626 8%, transparent); }
+.nearby-radar-outbox { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--pas-line); }
+.nearby-radar-outbox-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; font-weight: 700; color: var(--pas-quiet); }
+.radar-outbox-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 9px; font-size: 12px; border: 1px solid var(--pas-line); background: var(--tg-bg); }
+.radar-outbox-row.is-recipient .radar-outbox-icon { color: var(--tg-green); }
+.radar-outbox-row.is-peer .radar-outbox-icon { color: var(--tg-accent); }
+.radar-outbox-row.is-queued .radar-outbox-icon { color: #d97706; }
+.radar-outbox-label { flex: 1; min-width: 0; font-weight: 600; }
+.radar-outbox-time { font-size: 10px; color: var(--pas-quiet); }
+.nearby-radar-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+@keyframes radar-pulse { 0% { opacity: .7; transform: scale(.86); } 100% { opacity: 0; transform: scale(1.08); } }
+@keyframes radar-spin { to { transform: rotate(360deg); } }
+@keyframes radar-bob { 0%, 100% { transform: translate(-50%, -50%) scale(1); } 50% { transform: translate(-50%, -50%) scale(1.08); } }

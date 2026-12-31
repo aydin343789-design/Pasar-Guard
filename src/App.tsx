@@ -437,6 +437,8 @@ export function App() {
   const [nativeMeshLifecycle, setNativeMeshLifecycle] = useState<'idle' | 'starting' | 'scanning' | 'error'>('idle');
   const [nativeMeshPeers, setNativeMeshPeers] = useState(0);
   const [nativeMeshConnected, setNativeMeshConnected] = useState(0);
+  const [nativeMeshDiscovered, setNativeMeshDiscovered] = useState(0);
+  const [nativeMeshReadiness, setNativeMeshReadiness] = useState<import('./core/native').NativeMeshReadiness | null>(null);
   const nativeMeshActiveRef = useRef(false);
   const nativeMeshConnectedRef = useRef(0);
   const nativeMeshAuthenticatedRef = useRef(0);
@@ -623,15 +625,27 @@ export function App() {
       setCloudHealthChecked(true);
     };
     void checkCloudRoute();
-    const interval = window.setInterval(() => { void checkCloudRoute(); }, 120_000);
+    // Re-check the actual Cloudflare route frequently enough to recover from transient Android WebView network transitions.
+    const interval = window.setInterval(() => { void checkCloudRoute(); }, 30_000);
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [appVisible, browserOnline, state?.identity?.id, state?.settings?.cloudUrl, state?.settings?.meshOnly]);
 
   useEffect(() => {
-    const changed = () => setBrowserOnline(navigator.onLine);
-    window.addEventListener('online', changed);
-    window.addEventListener('offline', changed);
-    return () => { window.removeEventListener('online', changed); window.removeEventListener('offline', changed); };
+    // Android WebView can miss online/offline events while suspended; reconcile on resume and visibility changes.
+    const syncNetworkState = () => setBrowserOnline(navigator.onLine);
+    syncNetworkState();
+    window.addEventListener('online', syncNetworkState);
+    window.addEventListener('offline', syncNetworkState);
+    window.addEventListener('focus', syncNetworkState);
+    window.addEventListener('pageshow', syncNetworkState);
+    document.addEventListener('visibilitychange', syncNetworkState);
+    return () => {
+      window.removeEventListener('online', syncNetworkState);
+      window.removeEventListener('offline', syncNetworkState);
+      window.removeEventListener('focus', syncNetworkState);
+      window.removeEventListener('pageshow', syncNetworkState);
+      document.removeEventListener('visibilitychange', syncNetworkState);
+    };
   }, []);
 
   // Keep native discovery dormant while the app is backgrounded or locked.
@@ -1436,6 +1450,7 @@ export function App() {
     });
     const stopDiagnostics = onNative('nativeMeshState', (event) => {
       if (!event.event) return;
+      if (event.event === 'peer_discovered') setNativeMeshDiscovered((count) => Math.min(32, count + 1));
       if (event.event === 'radio_ready') setMeshRetryKey((current) => current + 1);
       if (event.event === 'radio_blocked') {
         setNativeMeshActive(false);
@@ -1452,15 +1467,18 @@ export function App() {
     const startMesh = async () => {
       let readiness = await bridge.getNativeMeshReadiness();
       if (cancelled) return;
+      setNativeMeshReadiness(readiness);
       if (!readiness.permissionsGranted) {
         if (meshPermissionAttemptedRef.current) throw new Error('permission');
         meshPermissionAttemptedRef.current = true;
         readiness = await bridge.requestNativeMeshPermissions();
         if (cancelled) return;
+        setNativeMeshReadiness(readiness);
         if (!readiness.permissionsGranted) throw new Error('permission');
       }
       readiness = await bridge.getNativeMeshReadiness();
       if (cancelled) return;
+      setNativeMeshReadiness(readiness);
       if (!readiness.ready) {
         const reason: MeshDiagnosticReason = readiness.nearbyAvailable === false ? 'gms_missing'
           : !readiness.locationEnabled ? 'location_off'
@@ -1519,6 +1537,7 @@ export function App() {
       setNativeMeshActive(false);
       setNativeMeshPeers(0);
       setNativeMeshConnected(0);
+      setNativeMeshDiscovered(0);
       nativeMeshConnectedRef.current = 0;
       nativeMeshAuthenticatedRef.current = 0;
       meshAuthPeersRef.current.clear();
@@ -3331,7 +3350,11 @@ export function App() {
   const myCompactCard = myInvite.payload;
   const myShortLink = myInvite.linkUrl;
   const connectedMesh = meshStatus.peers.filter((peer) => peer.state === 'connected').length;
-  const displayTransport = { ...state.transport, online: state.transport.online && browserOnline && !state.settings.meshOnly };
+  // A usable app relay is stronger evidence than stale navigator.onLine=false from Android WebView.
+  const displayTransport = {
+    ...state.transport,
+    online: state.transport.online && !state.settings.meshOnly && (browserOnline || hasUsableAppRoute),
+  };
   const refreshConnectChannel = async (connectId: string): Promise<number> => {
     const current = stateRef.current;
     if (!current?.identity) return 0;
@@ -4165,7 +4188,23 @@ export function App() {
 
       <ImageLightbox item={lightbox} onClose={() => setLightbox(null)} />
 
-      <MeshPanel open={meshOpen} controller={mesh} snapshot={meshStatus} nativeActive={nativeMeshActive} nativePeers={nativeMeshPeers} waiting={outboxWaiting} onOpenRelays={() => { setMeshOpen(false); setRelayHubOpen(true); }} only={Boolean(state.settings.meshOnly)}
+      <MeshPanel
+        open={meshOpen}
+        controller={mesh}
+        snapshot={meshStatus}
+        nativeActive={nativeMeshActive}
+        nativePeers={nativeMeshPeers}
+        nativeDiscovered={nativeMeshDiscovered}
+        nativeConnected={nativeMeshConnected}
+        nativeLifecycle={nativeMeshLifecycle}
+        nativeReadiness={nativeMeshReadiness}
+        offlineMode={offlineMeshMode}
+        dtnManager={dtnRef.current || undefined}
+        waiting={outboxWaiting}
+        onFlushOutbox={() => flushOutbox(true)}
+        onRetryMesh={() => { meshPermissionAttemptedRef.current = false; setMeshRetryKey((current) => current + 1); }}
+        onOpenRelays={() => { setMeshOpen(false); setRelayHubOpen(true); }}
+        only={Boolean(state.settings.meshOnly)}
         forward={state.settings.meshForward !== false} initialCode={meshCode}
         onOnly={(meshOnly) => updateSettings({ meshOnly })} onForward={(meshForward) => updateSettings({ meshForward })}
         onClose={() => {
