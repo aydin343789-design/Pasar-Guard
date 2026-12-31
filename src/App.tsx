@@ -605,27 +605,27 @@ export function App() {
   }, [state?.theme, state?.settings]);
 
   useEffect(() => {
-    if (!appVisible || !state?.identity || state.settings.meshOnly) return;
-    if (!browserOnline) {
+    if (!appVisible || !state?.identity || state.settings.meshOnly) {
       setCloudReachable(false);
-      setCloudHealthChecked(true);
+      setCloudHealthChecked(false);
       return;
     }
     let cancelled = false;
+    let checking = false;
     const checkCloudRoute = async () => {
-      if (!navigator.onLine) {
-        setCloudReachable(false);
-        setCloudHealthChecked(true);
-        return;
-      }
+      if (checking) return;
+      checking = true;
       const { url } = resolveCloud(state.settings);
-      const health = await cloudHealth(url);
-      if (cancelled) return;
-      setCloudReachable(Boolean(health?.ok));
-      setCloudHealthChecked(true);
+      try {
+        // Android WebView can retain a stale offline flag while the native route works.
+        const health = await cloudHealth(url);
+        if (!cancelled) setCloudReachable(Boolean(health?.ok));
+      } finally {
+        checking = false;
+        if (!cancelled) setCloudHealthChecked(true);
+      }
     };
     void checkCloudRoute();
-    // Re-check the actual Cloudflare route frequently enough to recover from transient Android WebView network transitions.
     const interval = window.setInterval(() => { void checkCloudRoute(); }, 30_000);
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [appVisible, browserOnline, state?.identity?.id, state?.settings?.cloudUrl, state?.settings?.meshOnly]);
@@ -1289,14 +1289,10 @@ export function App() {
 
   const meshIdentityId = locked ? undefined : state?.identity?.id;
   const hasConnectedNostrRelay = poolStatus.some((relay) => relay.connected);
-  // navigator.onLine alone is not enough: a connected application relay is
-  // still a usable route even when the browser reports a transient offline state.
-  const hasUsableAppRoute = relayStatus.connected || hasConnectedNostrRelay || (browserOnline && cloudReachable);
-  // Start nearby discovery as soon as the phone reports no network. A relay socket can stay
-  // "connected" for a minute after data is switched off, so it must not delay the mesh.
-  // Running the mesh next to a still-open relay is harmless: every route dedupes by envelope id.
+  const hasUsableAppRoute = cloudReachable || relayStatus.connected || hasConnectedNostrRelay;
+  const internetRouteCandidate = browserOnline || hasUsableAppRoute;
+  // Start offline discovery only after the real Cloudflare and app-relay routes are unavailable.
   const offlineMeshMode = Boolean(state?.settings.meshOnly)
-    || !browserOnline
     || (!hasUsableAppRoute && cloudHealthChecked);
   // Read at cleanup time so the logged stop reason is the real one, not the
   // stale value captured when the effect started.
@@ -1726,7 +1722,7 @@ export function App() {
     const cur = stateRef.current;
     const dtn = dtnRef.current;
     if (!cur?.identity || !dtn) return;
-    const internet = navigator.onLine && !cur.settings.meshOnly && cur.transport.online && cur.transport.relayEnabled;
+    const internet = !cur.settings.meshOnly && cur.transport.online && cur.transport.relayEnabled && cur.transport.internetPermissionGranted;
     const bridge = nativeBridge();
     for (const record of routeOpened ? dtn.getWaitingOutbox() : dtn.getDueOutbox()) {
       if (bridge && nativeMeshActiveRef.current && nativeMeshConnectedRef.current > 0) {
@@ -1912,7 +1908,7 @@ export function App() {
     [ingest, notify]
   );
 
-  const internetRelays = Boolean(state?.identity && browserOnline && !locked && !state.settings.meshOnly
+  const internetRelays = Boolean(state?.identity && internetRouteCandidate && !locked && !state.settings.meshOnly
     && state.transport.online && state.transport.relayEnabled && state.transport.internetPermissionGranted);
   const poolKey = (state?.relays || []).filter((relay) => relay.enabled && (relay.kind === 'nostr-relay' || relay.kind === 'personal-relay'))
     .map((relay) => `${relay.kind === 'personal-relay' ? 1 : 0}${relay.url}`).join('|');
@@ -1961,7 +1957,7 @@ export function App() {
   }, [flushOutbox, meshIdentityId]);
 
   const mqttEnabled = Boolean(
-    state?.identity && browserOnline &&
+    state?.identity && internetRouteCandidate &&
       !locked && !state.settings.meshOnly &&
       state.transport.online &&
       state.transport.relayEnabled &&
