@@ -437,6 +437,8 @@ export function App() {
   const [nativeMeshLifecycle, setNativeMeshLifecycle] = useState<'idle' | 'starting' | 'scanning' | 'error'>('idle');
   const [nativeMeshPeers, setNativeMeshPeers] = useState(0);
   const [nativeMeshConnected, setNativeMeshConnected] = useState(0);
+  const [nativeMeshDiscovered, setNativeMeshDiscovered] = useState(0);
+  const [nativeMeshReadiness, setNativeMeshReadiness] = useState<import('./core/native').NativeMeshReadiness | null>(null);
   const nativeMeshActiveRef = useRef(false);
   const nativeMeshConnectedRef = useRef(0);
   const nativeMeshAuthenticatedRef = useRef(0);
@@ -1436,6 +1438,7 @@ export function App() {
     });
     const stopDiagnostics = onNative('nativeMeshState', (event) => {
       if (!event.event) return;
+      if (event.event === 'peer_discovered') setNativeMeshDiscovered((count) => Math.min(32, count + 1));
       if (event.event === 'radio_ready') setMeshRetryKey((current) => current + 1);
       if (event.event === 'radio_blocked') {
         setNativeMeshActive(false);
@@ -1452,15 +1455,18 @@ export function App() {
     const startMesh = async () => {
       let readiness = await bridge.getNativeMeshReadiness();
       if (cancelled) return;
+      setNativeMeshReadiness(readiness);
       if (!readiness.permissionsGranted) {
         if (meshPermissionAttemptedRef.current) throw new Error('permission');
         meshPermissionAttemptedRef.current = true;
         readiness = await bridge.requestNativeMeshPermissions();
         if (cancelled) return;
+        setNativeMeshReadiness(readiness);
         if (!readiness.permissionsGranted) throw new Error('permission');
       }
       readiness = await bridge.getNativeMeshReadiness();
       if (cancelled) return;
+      setNativeMeshReadiness(readiness);
       if (!readiness.ready) {
         const reason: MeshDiagnosticReason = readiness.nearbyAvailable === false ? 'gms_missing'
           : !readiness.locationEnabled ? 'location_off'
@@ -1521,6 +1527,7 @@ export function App() {
       setNativeMeshActive(false);
       setNativeMeshPeers(0);
       setNativeMeshConnected(0);
+      setNativeMeshDiscovered(0);
       nativeMeshConnectedRef.current = 0;
       nativeMeshAuthenticatedRef.current = 0;
       meshAuthPeersRef.current.clear();
@@ -4167,7 +4174,23 @@ export function App() {
 
       <ImageLightbox item={lightbox} onClose={() => setLightbox(null)} />
 
-      <MeshPanel open={meshOpen} controller={mesh} snapshot={meshStatus} nativeActive={nativeMeshActive} nativePeers={nativeMeshPeers} waiting={outboxWaiting} onOpenRelays={() => { setMeshOpen(false); setRelayHubOpen(true); }} only={Boolean(state.settings.meshOnly)}
+      <MeshPanel
+        open={meshOpen}
+        controller={mesh}
+        snapshot={meshStatus}
+        nativeActive={nativeMeshActive}
+        nativePeers={nativeMeshPeers}
+        nativeDiscovered={nativeMeshDiscovered}
+        nativeConnected={nativeMeshConnected}
+        nativeLifecycle={nativeMeshLifecycle}
+        nativeReadiness={nativeMeshReadiness}
+        offlineMode={offlineMeshMode}
+        dtnManager={dtnRef.current || undefined}
+        waiting={outboxWaiting}
+        onFlushOutbox={() => flushOutbox(true)}
+        onRetryMesh={() => { meshPermissionAttemptedRef.current = false; setMeshRetryKey((current) => current + 1); }}
+        onOpenRelays={() => { setMeshOpen(false); setRelayHubOpen(true); }}
+        only={Boolean(state.settings.meshOnly)}
         forward={state.settings.meshForward !== false} initialCode={meshCode}
         onOnly={(meshOnly) => updateSettings({ meshOnly })} onForward={(meshForward) => updateSettings({ meshForward })}
         onClose={() => {
