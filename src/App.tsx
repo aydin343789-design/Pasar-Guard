@@ -623,15 +623,29 @@ export function App() {
       setCloudHealthChecked(true);
     };
     void checkCloudRoute();
-    const interval = window.setInterval(() => { void checkCloudRoute(); }, 120_000);
+    // Re-check the actual Cloudflare route frequently enough to recover from
+    // transient WebView/Android network transitions without waiting two minutes.
+    const interval = window.setInterval(() => { void checkCloudRoute(); }, 30_000);
     return () => { cancelled = true; window.clearInterval(interval); };
   }, [appVisible, browserOnline, state?.identity?.id, state?.settings?.cloudUrl, state?.settings?.meshOnly]);
 
   useEffect(() => {
-    const changed = () => setBrowserOnline(navigator.onLine);
-    window.addEventListener('online', changed);
-    window.addEventListener('offline', changed);
-    return () => { window.removeEventListener('online', changed); window.removeEventListener('offline', changed); };
+    // Android WebView can miss online/offline events while suspended or while
+    // switching Wi-Fi/mobile data. Reconcile its cached state on every resume.
+    const syncNetworkState = () => setBrowserOnline(navigator.onLine);
+    syncNetworkState();
+    window.addEventListener('online', syncNetworkState);
+    window.addEventListener('offline', syncNetworkState);
+    window.addEventListener('focus', syncNetworkState);
+    window.addEventListener('pageshow', syncNetworkState);
+    document.addEventListener('visibilitychange', syncNetworkState);
+    return () => {
+      window.removeEventListener('online', syncNetworkState);
+      window.removeEventListener('offline', syncNetworkState);
+      window.removeEventListener('focus', syncNetworkState);
+      window.removeEventListener('pageshow', syncNetworkState);
+      document.removeEventListener('visibilitychange', syncNetworkState);
+    };
   }, []);
 
   // Keep native discovery dormant while the app is backgrounded or locked.
@@ -3331,7 +3345,12 @@ export function App() {
   const myCompactCard = myInvite.payload;
   const myShortLink = myInvite.linkUrl;
   const connectedMesh = meshStatus.peers.filter((peer) => peer.state === 'connected').length;
-  const displayTransport = { ...state.transport, online: state.transport.online && browserOnline && !state.settings.meshOnly };
+  // A live app relay is stronger evidence than a transient/stale
+  // navigator.onLine=false value reported by Android WebView.
+  const displayTransport = {
+    ...state.transport,
+    online: state.transport.online && !state.settings.meshOnly && (browserOnline || hasUsableAppRoute),
+  };
   const refreshConnectChannel = async (connectId: string): Promise<number> => {
     const current = stateRef.current;
     if (!current?.identity) return 0;
