@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, CheckCircle2, Globe2, LoaderCircle, Plus, Radio, RefreshCw, Search, ShieldCheck, XCircle } from 'lucide-react';
 import {
   connectAddChannel,
@@ -46,6 +46,12 @@ export function ConnectPanel({ identity, settings, ownedChannels, notify, onSnap
   const [routes, setRoutes] = useState<ConnectRouteProbe[]>([]);
   const [channelQuery, setChannelQuery] = useState('');
   const [error, setError] = useState('');
+  // These props are recreated by App on every render. Keep the latest values
+  // in refs so refresh does not change identity and retrigger its own effect.
+  const ownedChannelsRef = useRef(ownedChannels);
+  const onSnapshotRef = useRef(onSnapshot);
+  ownedChannelsRef.current = ownedChannels;
+  onSnapshotRef.current = onSnapshot;
 
   const refresh = useCallback(async () => {
     if (!cloud) {
@@ -56,19 +62,19 @@ export function ConnectPanel({ identity, settings, ownedChannels, notify, onSnap
     setLoading(true);
     setError('');
     try {
-      const snapshot = await connectListSnapshot(cloud, ownedChannels, identity.id);
+      const snapshot = await connectListSnapshot(cloud, ownedChannelsRef.current, identity.id);
       setStatus(snapshot.status);
       setWorkerOutdated(Boolean(snapshot.workerOutdated));
       setWorkerVersion(snapshot.workerVersion || '');
       if (snapshot.channels.length) {
-        onSnapshot(snapshot.channels, snapshot.posts);
+        onSnapshotRef.current(snapshot.channels, snapshot.posts);
       }
     } catch (e) {
       setError((e as Error).message || 'اتصال به Connect ممکن نشد.');
     } finally {
       setLoading(false);
     }
-  }, [cloud, identity.id, onSnapshot, ownedChannels]);
+  }, [cloud, identity.id]);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
