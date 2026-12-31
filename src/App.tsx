@@ -1936,7 +1936,7 @@ export function App() {
     if (!meshIdentityId) return;
     const timer = window.setTimeout(() => flushOutbox(true), 700);
     return () => window.clearTimeout(timer);
-  }, [flushOutbox, meshIdentityId, nativeMeshActive, nativeMeshConnected > 0, nativeMeshPeers > 0, relayStatus.connected, poolLive > 0]);
+  }, [flushOutbox, meshIdentityId, nativeMeshActive, nativeMeshConnected, nativeMeshPeers, relayStatus.connected, poolLive > 0]);
   useEffect(() => {
     if (!meshIdentityId) return;
     const timer = window.setInterval(() => flushOutbox(), 20_000);
