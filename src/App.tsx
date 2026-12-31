@@ -1288,6 +1288,9 @@ export function App() {
   ingestLatestRef.current = ingest;
 
   const meshIdentityId = locked ? undefined : state?.identity?.id;
+  const hasConnectedNostrRelay = poolStatus.some((relay) => relay.connected);
+  const hasUsableAppRoute = cloudReachable || relayStatus.connected || hasConnectedNostrRelay;
+  const internetRouteCandidate = browserOnline || hasUsableAppRoute;
   // Start offline discovery only after the real Cloudflare and app-relay routes are unavailable.
   const offlineMeshMode = Boolean(state?.settings.meshOnly)
     || (!hasUsableAppRoute && cloudHealthChecked);
@@ -1905,9 +1908,6 @@ export function App() {
     [ingest, notify]
   );
 
-  const hasConnectedNostrRelay = poolStatus.some((relay) => relay.connected);
-  const hasUsableAppRoute = cloudReachable || relayStatus.connected || hasConnectedNostrRelay;
-  const internetRouteCandidate = browserOnline || hasUsableAppRoute;
   const internetRelays = Boolean(state?.identity && internetRouteCandidate && !locked && !state.settings.meshOnly
     && state.transport.online && state.transport.relayEnabled && state.transport.internetPermissionGranted);
   const poolKey = (state?.relays || []).filter((relay) => relay.enabled && (relay.kind === 'nostr-relay' || relay.kind === 'personal-relay'))
