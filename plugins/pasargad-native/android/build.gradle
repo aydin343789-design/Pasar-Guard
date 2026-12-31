@@ -16,4 +16,6 @@ dependencies {
     implementation platform('com.google.firebase:firebase-bom:33.7.0')
     implementation 'com.google.firebase:firebase-messaging'
     implementation 'com.google.android.gms:play-services-nearby:19.3.0'
+    // TheFeed MTProto-over-DNS engine, built from the pinned upstream commit in CI.
+    implementation files('libs/thefeed.aar')
 }

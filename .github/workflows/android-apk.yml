@@ -47,7 +47,44 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018'
+
+      - name: Checkout pinned TheFeed source
+        uses: actions/checkout@v4
+        with:
+          repository: sartoopjj/thefeed
+          ref: 97372e4730aa5c0eaaaba6e81732e94d65e93c2a
+          path: thefeed-upstream
+          persist-credentials: false
+
+      - name: Set up Go for TheFeed Android engine
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.1'
+          cache-dependency-path: thefeed-upstream/go.sum
+
+      - name: Install gomobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@v0.0.0-20261011034528-197770444867
+          gomobile init
+
+      - name: Build pinned TheFeed Android AAR
+        run: |
+          set -euo pipefail
+          mkdir -p plugins/pasargad-native/android/libs
+          mkdir -p plugins/pasargad-native/android/src/main/assets/thefeed
+          (
+            cd thefeed-upstream
+            bash scripts/gomobile-android-aar.sh \
+              "$GITHUB_WORKSPACE/plugins/pasargad-native/android/libs/thefeed.aar" ""
+          )
+          cp thefeed-upstream/LICENSE plugins/pasargad-native/android/src/main/assets/thefeed/LICENSE
+          test -s plugins/pasargad-native/android/libs/thefeed.aar
+          unzip -l plugins/pasargad-native/android/libs/thefeed.aar | grep -q 'jni/arm64-v8a/libgojni.so'
+          unzip -l plugins/pasargad-native/android/libs/thefeed.aar | grep -q 'jni/armeabi-v7a/libgojni.so'
+          unzip -l plugins/pasargad-native/android/libs/thefeed.aar | grep -q 'jni/x86/libgojni.so'
+          unzip -l plugins/pasargad-native/android/libs/thefeed.aar | grep -q 'jni/x86_64/libgojni.so'
+          sha256sum plugins/pasargad-native/android/libs/thefeed.aar
 
       - name: Install dependencies
         run: npm install
