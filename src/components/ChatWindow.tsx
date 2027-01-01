@@ -56,6 +56,7 @@ import type {
 import { MessageMenu } from './MessageMenu';
 import { Avatar } from './Avatar';
 import { VoicePlayer } from './VoicePlayer';
+import { FeedCacheBadge } from './FeedCacheBadge';
 import {
   TelegramAlbum,
   TelegramAudio,
@@ -676,6 +677,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             >
               {headerSubtitle()}
             </p>
+            {chat.connectChannelId && <FeedCacheBadge channelId={chat.connectChannelId} online={transport.online} />}
           </div>
         </button>
 

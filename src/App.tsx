@@ -57,6 +57,9 @@ import { PasargadAgent } from './core/pasargadAgent';
 import { buildContactInvite } from './core/contactInvite';
 import { LanMesh, signMeshReceipt, verifyMeshReceipt, type MeshSnapshot } from './core/lanMesh';
 import { carryFrame, listCarriedFrames } from './core/meshCarry';
+import { createMeshSync, markMeshFrameSeen, type MeshSync } from './core/meshSync';
+import { prefetchConnectFeeds, PREFETCH_INTERVAL_MS } from './core/feedPrefetch';
+import { clearFeedCache, type FeedChannelRecord } from './core/feedCache';
 import { openAsset } from './core/largeMedia';
 import { makeMeshItem, type MeshItem, MESH_LIFETIME, MeshStorage } from './core/meshStorage';
 import { PublicMqttRelay, type RelayConnectionSnapshot } from './core/mqttRelay';
@@ -136,7 +139,7 @@ import { NostrRelayPool, type PoolRelayStatus } from './core/nostrRelay';
 import { ConnectPanel } from './components/ConnectPanel';
 import { TelegramRoutesPanel } from './components/TelegramRoutesPanel';
 import { HelpContactModal } from './components/HelpContactModal';
-import { avatarToDataUrl, connectAddChannel, connectListSnapshot, connectRefreshChannel, detectConnectWorkerVersion, resolveChannelAvatars, type ConnectChannel, type ConnectPostsByChannel } from './core/connect';
+import { avatarToDataUrl, connectAddChannel, connectListSnapshot, connectRefreshChannel, detectConnectWorkerVersion, resolveChannelAvatars, type ConnectChannel, type ConnectPost, type ConnectPostsByChannel } from './core/connect';
 import {
   channelsFromState,
   connectChatId,
@@ -837,6 +840,31 @@ export function App() {
     void hydrateAvatars(channels);
   }, [hydrateAvatars]);
 
+  /**
+   * Posts from the background prefetch or from a nearby phone: merged silently, and only into
+   * channels the user already follows (the offline cache keeps the rest for passing on).
+   * Posts from a nearby phone never replace ones already here and carry a visible origin label;
+   * the next internet refresh replaces them with the real post.
+   */
+  const mergeQuietFeedPosts = useCallback((channelId: string, posts: ConnectPost[], meshLabel?: string) => {
+    const current = stateRef.current;
+    if (!current || !posts.length) return;
+    const channel = channelsFromState(current).find((item) => item.id === channelId);
+    if (!channel) return;
+    const known = new Set((current.messages[connectChatId(channelId)] || []).map((message) => message.id));
+    const incoming = meshLabel
+      ? posts.filter((post) => !known.has(`connect-post-${post.id}`)).map((post) => ({
+          ...post,
+          forwardedFrom: post.forwardedFrom ? `${meshLabel} · ${post.forwardedFrom}` : meshLabel,
+        }))
+      : posts;
+    if (!incoming.length) return;
+    const merged = mergeConnectPosts(current, channel, incoming);
+    if (!merged.added) return;
+    stateRef.current = merged.state;
+    setState(merged.state);
+  }, []);
+
   // Imported Telegram channels live in the same chats/messages store as every
   // other chat. This also makes their posts available from the normal ChatWindow.
   useEffect(() => {
@@ -1351,7 +1379,9 @@ export function App() {
       next();
     };
 
-    const readFrame = (payload: string) => {
+    // Inventory-first store-and-forward (meshSync.ts); created below once readFrame exists.
+    let meshSync: MeshSync | null = null;
+    const readFrame = (payload: string, hops = 1) => {
       try {
         const frame = JSON.parse(decodeNativeMeshPayload(payload)) as {
           kind?: string;
@@ -1404,15 +1434,18 @@ export function App() {
           recordMeshDiagnostic({ event: 'peer_rejected', medium: 'nearby', result: 'blocked', reason: 'untrusted_peer' });
           return;
         }
+        // Inventory / want / item frames of the store-and-forward sync.
+        if (meshSync?.handle(frame as unknown as Record<string, unknown>)) return;
         // Application frames are verified end to end (sealed envelopes, signed receipts), so
         // they are accepted from any neighbour, trusted contact or not. This is what lets a
         // stranger's phone relay a message between two contacts.
         if (frame.kind === 'envelope' && frame.wire) {
+          markMeshFrameSeen(payload);
           const result = ingest(frame.wire, 'mesh');
-          // Not ours: keep the opaque frame and pass it to the next phone we meet.
+          // Not ours: keep the opaque frame and pass it to the next phone we meet (until the hop limit).
           if (!result.ok && (result as { detail?: string }).detail === 'صندوق دیگری') {
             const at = typeof (frame as { at?: unknown }).at === 'number' ? (frame as { at: number }).at : Date.now();
-            if (carryFrame(payload, at)) logRoute('forward', 'bluetooth', 'queued', 'text', { sizeBytes: payload.length });
+            if (carryFrame(payload, at, Date.now(), hops)) logRoute('forward', 'bluetooth', 'queued', 'text', { sizeBytes: payload.length });
           }
           return;
         }
@@ -1421,6 +1454,21 @@ export function App() {
         recordMeshDiagnostic({ event: 'frame_rejected', medium: 'nearby', result: 'failed', reason: 'unknown' });
       }
     };
+    meshSync = createMeshSync({
+      send: (json) => {
+        void bridge.sendNativeMesh({ payload: encodeNativeMeshPayload(json) }).catch(() => {});
+      },
+      identity: () => stateRef.current?.identity,
+      trustedSigners: () => (stateRef.current?.contacts || []).filter((contact) => !contact.invitePending).map((contact) => contact.ed25519Public),
+      acceptEnvelope: (inner, hops) => readFrame(inner, hops),
+      onFeed: (record: FeedChannelRecord, posts) => mergeQuietFeedPosts(
+        record.channelId,
+        posts,
+        record.verified ? 'شبکهٔ نزدیک' : 'شبکهٔ نزدیک · تأییدنشده',
+      ),
+      legacyForward: forwardCarried,
+      isConnected: () => nativeMeshConnectedRef.current > 0,
+    });
     const stopListening = onNative('nativeMeshFrame', (event) => { if (event.payload) readFrame(event.payload); });
     const stopErrors = onNative('nativeMeshError', () => {
       recordMeshDiagnostic({ event: 'discovery_failed', medium: 'nearby', result: 'failed', reason: 'native_error' });
@@ -1437,7 +1485,7 @@ export function App() {
         setNativeMeshPeers(0);
       }
       if (connected > 0) sendAuthChallenge();
-      if (connected > previous) forwardCarried();
+      if (connected > previous) meshSync?.peerJoined();
       if (connected === 0) {
         meshAuthPeersRef.current.clear();
         nativeMeshAuthenticatedRef.current = 0;
@@ -1504,8 +1552,11 @@ export function App() {
       setNativeMeshLifecycle('scanning');
       nativeMeshConnectedRef.current = result.connected || 0;
       setNativeMeshConnected(result.connected || 0);
-      if ((result.connected || 0) > 0) sendAuthChallenge();
-      result.frames?.forEach(readFrame);
+      if ((result.connected || 0) > 0) {
+        sendAuthChallenge();
+        meshSync?.peerJoined();
+      }
+      result.frames?.forEach((frame) => readFrame(frame));
     };
     void startMesh().catch((error) => {
       if (cancelled) return;
@@ -1527,6 +1578,8 @@ export function App() {
     });
     return () => {
       cancelled = true;
+      meshSync?.stop();
+      meshSync = null;
       if (carryTimer !== null) window.clearTimeout(carryTimer);
       stopListening();
       stopErrors();
@@ -1550,7 +1603,40 @@ export function App() {
       recordMeshDiagnostic({ event: 'discovery_stopped', medium: 'nearby', result: 'info', reason: stopReason });
       void bridge.stopNativeMesh().catch(() => {});
     };
-  }, [ingest, acceptReceipt, meshIdentityId, notify, offlineMeshMode, appVisible, locked, meshRetryKey]);
+  }, [ingest, acceptReceipt, meshIdentityId, notify, offlineMeshMode, appVisible, locked, meshRetryKey, mergeQuietFeedPosts]);
+
+  // Offline feed cache: while an internet route works, quietly keep the latest posts (and a few
+  // small photos) of the followed Telegram channels, so they open offline and can be passed on
+  // to nearby phones. Runs at most every PREFETCH_INTERVAL_MS; also on background service ticks.
+  const feedPrefetchOnline = internetRouteCandidate && !offlineMeshMode;
+  const feedCloudUrl = state?.settings?.cloudUrl;
+  useEffect(() => {
+    if (!meshIdentityId || locked || !feedPrefetchOnline) return;
+    const signal = { cancelled: false };
+    const run = () => {
+      const current = stateRef.current;
+      if (!current?.identity || signal.cancelled) return;
+      const { url } = resolveCloud(current.settings || { cloudUrl: '', vapidKey: '' });
+      const channels = channelsFromState(current);
+      if (!url || !channels.length) return;
+      void prefetchConnectFeeds({
+        url,
+        identity: current.identity,
+        channels,
+        signal,
+        onChannel: (channel, posts) => { if (!signal.cancelled) mergeQuietFeedPosts(channel.id, posts); },
+      }).catch(() => {});
+    };
+    const first = window.setTimeout(run, 8_000);
+    const timer = window.setInterval(run, Math.max(60_000, Math.floor(PREFETCH_INTERVAL_MS / 3)));
+    const stopTicks = onNative('tick', run);
+    return () => {
+      signal.cancelled = true;
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+      stopTicks();
+    };
+  }, [meshIdentityId, locked, feedPrefetchOnline, feedCloudUrl, mergeQuietFeedPosts]);
 
   useEffect(() => {
     if (!meshIdentityId) {
@@ -2261,6 +2347,7 @@ export function App() {
     meshRef.current?.close();
     if (space) void new MeshStorage(space).clear().catch(() => {});
     void clearVaultMedia().catch(() => {});
+    void clearFeedCache();
     // This WebView origin is dedicated to Pasargad; clear its cached contacts,
     // channel snapshots, bot offsets, app preferences and other local metadata.
     try { localStorage.clear(); sessionStorage.clear(); } catch { /* storage may be restricted */ }

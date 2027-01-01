@@ -139,7 +139,9 @@ public class PasargadNativePlugin extends Plugin {
     private static boolean isNativeMeshHandshake(byte[] data) {
         if (data.length > 16 * 1024) return false;
         String text = new String(data, java.nio.charset.StandardCharsets.UTF_8);
-        return text.contains("\"kind\":\"mesh-auth-challenge\"") || text.contains("\"kind\":\"mesh-auth-ack\"");
+        // Mesh-sync inventory/want frames describe what THIS neighbour holds, so they stay link-local too.
+        return text.contains("\"kind\":\"mesh-auth-challenge\"") || text.contains("\"kind\":\"mesh-auth-ack\"")
+            || text.contains("\"kind\":\"mesh-sync-inv\"") || text.contains("\"kind\":\"mesh-sync-want\"");
     }
 
     private static final class PeerQuality {

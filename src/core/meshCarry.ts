@@ -8,12 +8,20 @@
  * Privacy: only the already-encrypted native frame is kept (ciphertext plus the recipient's
  * mailbox tag that is already on the wire). No sender, contact, message ID or peer metadata.
  * The queue is bounded in count, bytes and age.
+ *
+ * Each frame also keeps a short content ID (for the inventory-first mesh sync in meshSync.ts)
+ * and how many phones it has already crossed, so it stops spreading after MAX_CARRY_HOPS.
  */
+
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from './encoding';
 
 const STORAGE_KEY = 'pasargad_mesh_carry_v1';
 const MAX_ITEMS = 150;
 const MAX_TOTAL_CHARS = 1_500_000;
 const MAX_AGE_MS = 72 * 3600_000;
+/** A carried frame is not handed on again once it has crossed this many phones. */
+export const MAX_CARRY_HOPS = 8;
 
 interface CarryItem {
   /** Base64 native frame exactly as received, so receivers can dedupe it by digest. */
@@ -21,6 +29,27 @@ interface CarryItem {
   /** Frame timestamp from the sender (`at`), used for expiry. */
   at: number;
   storedAt: number;
+  /** Phones this frame crossed before reaching us. Older entries have none (treated as 1). */
+  hops?: number;
+}
+
+export interface CarriedFrame {
+  /** Short content ID of the opaque frame (first 16 hex chars of its SHA-256). */
+  id: string;
+  payload: string;
+  hops: number;
+}
+
+const idCache = new Map<string, string>();
+
+/** Stable short ID of an opaque frame; same bytes -> same ID on every phone. */
+export function carryFrameId(payload: string): string {
+  const hit = idCache.get(payload);
+  if (hit) return hit;
+  const id = bytesToHex(sha256(utf8ToBytes(payload))).slice(0, 16);
+  if (idCache.size > 600) idCache.clear();
+  idCache.set(payload, id);
+  return id;
 }
 
 let cache: CarryItem[] | null = null;
@@ -61,14 +90,15 @@ function prune(items: CarryItem[], now: number): CarryItem[] {
   return fresh;
 }
 
-/** Keep a frame meant for someone else. Returns false if it was already carried or is too old. */
-export function carryFrame(payload: string, at: number, now = Date.now()): boolean {
+/** Keep a frame meant for someone else. Returns false if it was already carried, is too old or went too far. */
+export function carryFrame(payload: string, at: number, now = Date.now(), hops = 1): boolean {
   if (!payload || payload.length > MAX_TOTAL_CHARS / 4) return false;
+  if (!Number.isFinite(hops) || hops >= MAX_CARRY_HOPS) return false;
   const frameAt = Number.isFinite(at) ? at : now;
   if (now - frameAt >= MAX_AGE_MS) return false;
   const items = load();
   if (items.some((item) => item.payload === payload)) return false;
-  persist(prune([...items, { payload, at: frameAt, storedAt: now }], now));
+  persist(prune([...items, { payload, at: frameAt, storedAt: now, hops: Math.max(0, Math.floor(hops)) }], now));
   return true;
 }
 
@@ -77,6 +107,13 @@ export function listCarriedFrames(now = Date.now()): string[] {
   const items = prune(load(), now);
   if (items.length !== load().length) persist(items);
   return items.map((item) => item.payload);
+}
+
+/** Carried frames with their IDs and hop counts, oldest first. */
+export function listCarriedItems(now = Date.now()): CarriedFrame[] {
+  const items = prune(load(), now);
+  if (items.length !== load().length) persist(items);
+  return items.map((item) => ({ id: carryFrameId(item.payload), payload: item.payload, hops: Number.isFinite(item.hops) ? Number(item.hops) : 1 }));
 }
 
 export function carriedFrameCount(now = Date.now()): number {

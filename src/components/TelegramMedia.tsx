@@ -3,6 +3,7 @@ import { CheckCircle2, Download, FileText, Film, Headphones, LoaderCircle, Music
 import { formatBytesFa, toFaDigits } from '../core/encoding';
 import { startDownload, useDownloadState, type DownloadState } from '../core/downloads';
 import type { MediaAttachment } from '../core/types';
+import { useFeedImage } from '../core/useFeedCache';
 
 const downloadText = (state: DownloadState, label: string) => (state.status === 'loading'
   ? `در حال دانلود… ${state.percent ? toFaDigits(state.percent) + '٪' : ''}`
@@ -62,9 +63,11 @@ export const TelegramPhoto: React.FC<{
   compact?: boolean;
   onPreview: (media: MediaAttachment, caption: string) => void;
 }> = ({ media, caption, compact = false, onPreview }) => {
-  const candidates = mediaCandidates(media);
+  // A small copy kept by the offline feed cache works without internet; try it first.
+  const cachedSrc = useFeedImage(media.externalUrl, media.fallbackUrl);
+  const candidates = cachedSrc ? [cachedSrc, ...mediaCandidates(media)] : mediaCandidates(media);
   const [idx, setIdx] = useState(0);
-  useEffect(() => { setIdx(0); }, [media.externalUrl, media.fallbackUrl, media.dataUrl]);
+  useEffect(() => { setIdx(0); }, [media.externalUrl, media.fallbackUrl, media.dataUrl, cachedSrc]);
   const src = candidates[idx];
 
   if (!src) {
