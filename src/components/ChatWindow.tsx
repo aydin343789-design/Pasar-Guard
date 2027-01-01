@@ -55,6 +55,7 @@ import type {
 } from '../core/types';
 import { MessageMenu } from './MessageMenu';
 import { Avatar } from './Avatar';
+import { chatAvatarSrc } from '../core/chatAvatars';
 import { VoicePlayer } from './VoicePlayer';
 import { FeedCacheBadge } from './FeedCacheBadge';
 import {
@@ -619,7 +620,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
           <Avatar
             name={chat.title}
             color={chat.avatarColor}
-            src={chat.avatarUrl}
+            src={chatAvatarSrc(chat)}
             fallbackSrc={chat.fallbackAvatarUrl}
             kind={chat.kind}
             size="sm"
