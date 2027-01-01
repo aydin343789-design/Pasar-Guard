@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
   Info,
   Lock,
+  LogOut,
   Mic,
   MoreVertical,
   Paperclip,
@@ -27,6 +28,7 @@ import {
   ShieldCheck,
   Smile,
   Trash2,
+  UserPlus,
   Volume2,
   VolumeX,
   WifiOff,
@@ -56,6 +58,7 @@ import type {
 import { MessageMenu } from './MessageMenu';
 import { Avatar } from './Avatar';
 import { chatAvatarSrc } from '../core/chatAvatars';
+import { isJoined, isMembershipChat, memberCountLabel, memberCountOf } from '../core/membership';
 import { VoicePlayer } from './VoicePlayer';
 import { FeedCacheBadge } from './FeedCacheBadge';
 import {
@@ -100,6 +103,8 @@ interface ChatWindowProps {
   onRotateGroupKey?: (chatId: string) => void;
   onPreviewImage: (media: MediaAttachment, caption: string) => void;
   onJoinInvite: (payload: string) => void;
+  /** «عضویت» on a channel/group opened as a preview. */
+  onJoinChat?: (chatId: string) => void;
   onNotify: (msg: string) => void;
   onRefreshChannel?: (connectChannelId: string) => Promise<number>;
 }
@@ -187,6 +192,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onRotateGroupKey: _onRotateGroupKey,
   onPreviewImage,
   onJoinInvite,
+  onJoinChat,
   onNotify,
   onRefreshChannel,
 }) => {
@@ -331,6 +337,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
     isChannelAdmin ||
     isOpenPublicChannel;
 
+  // Member (not owner) of an own channel/group: the menu offers leave instead of delete.
+  const isLeavable = isMembershipChat(chat) && isJoined(chat) && !chat.isOwner;
+
   const headerSubtitle = () => {
     if (chat.botPlatform) return `${chat.subtitle || 'ربات'} · ارتباط مستقیم بدون سرور`;
     if (chat.kind === 'saved') return 'یادداشت‌های شخصی';
@@ -341,12 +350,9 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
       if (contact?.isNearbyOnline && transport.nearbyEnabled) return 'آنلاین · نزدیک';
       return relayLive ? 'آنلاین' : 'در حال اتصال…';
     }
-    if (chat.kind === 'group') {
-      const count = chat.members?.length || 1;
-      return `${toFaDigits(count)} عضو`;
-    }
+    if (chat.kind === 'group') return memberCountLabel(chat);
     if (chat.connectChannelId) return `${chat.estimatedSubscribers ? `${toFaDigits(chat.estimatedSubscribers.toLocaleString('en-US'))} مشترک · ` : ''}@${chat.channelHandle || ''}`;
-    const subs = chat.estimatedSubscribers || 1;
+    const subs = memberCountOf(chat);
     return isOpenPublicChannel
       ? `${toFaDigits(subs.toLocaleString('en-US'))} عضو · کانال عمومی`
       : `${toFaDigits(subs.toLocaleString('en-US'))} مشترک`;
@@ -800,18 +806,23 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
                   <Trash2 size={16} />
                   حذف تاریخچه
                 </button>
-                {onRemoveChat && (
+                {onRemoveChat && isJoined(chat) && (
                   <button
                     type="button"
                     onClick={() => {
                       setShowMoreMenu(false);
-                      if (window.confirm(`«${chat.title}» از فهرست این دستگاه حذف شود؟`)) onRemoveChat(chat.id);
+                      const question = isLeavable
+                        ? `از ${chat.kind === 'group' ? 'گروه' : 'کانال'} «${chat.title}» خارج می‌شوید؟`
+                        : `«${chat.title}» از فهرست این دستگاه حذف شود؟`;
+                      if (window.confirm(question)) onRemoveChat(chat.id);
                     }}
                     className="w-full px-3.5 py-2.5 flex items-center gap-2.5 text-sm hover:bg-[var(--tg-bg-hover)] cursor-pointer"
                     style={{ color: 'var(--tg-danger)' }}
                   >
-                    <Trash2 size={16} />
-                    {chat.kind === 'channel' ? 'حذف کانال' : chat.kind === 'group' ? 'حذف گروه' : 'حذف مخاطب'}
+                    {isLeavable ? <LogOut size={16} /> : <Trash2 size={16} />}
+                    {isLeavable
+                      ? chat.kind === 'group' ? 'ترک گروه' : 'لغو اشتراک کانال'
+                      : chat.kind === 'channel' ? 'حذف کانال' : chat.kind === 'group' ? 'حذف گروه' : 'حذف مخاطب'}
                   </button>
                 )}
               </div>
@@ -1460,6 +1471,16 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             >
               {refreshing ? <LoaderCircle size={18} className="spin" /> : <RefreshCw size={18} />}
               <span>{refreshing ? 'در حال دریافت پستهای تازه…' : 'تازه کردن'}</span>
+            </button>
+          ) : !isJoined(chat) && onJoinChat ? (
+            <button
+              type="button"
+              onClick={() => onJoinChat(chat.id)}
+              className="w-full h-12 rounded-2xl shadow-md flex items-center justify-center gap-2 text-sm font-bold cursor-pointer transition-opacity hover:opacity-90"
+              style={{ backgroundColor: 'var(--tg-accent)', color: '#fff' }}
+            >
+              <UserPlus size={18} />
+              <span>{chat.kind === 'group' ? 'عضویت در گروه' : 'عضویت در کانال'}</span>
             </button>
           ) : !canWrite ? (
             <button

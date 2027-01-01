@@ -225,6 +225,14 @@ export interface Chat {
   // Read-only public channel imported through Pasargad Connect (for example Telegram).
   // Deliberately separate from channelId: imported posts must not enter native relay signing.
   connectChannelId?: string;
+  // Membership ("عضویت" button). joined === false: opened from a link/preview and
+  // not joined yet; undefined means a member (every chat created before this).
+  joined?: boolean;
+  // Deduplicated member count of a group from the cloud counter (channels use estimatedSubscribers).
+  memberCount?: number;
+  memberCountAt?: number;
+  // When this device's membership was last confirmed by the cloud counter.
+  membershipSyncedAt?: number;
   // Local chat dedicated to a platform bot (Telegram / Bale / Rubika).
   botPlatform?: 'telegram' | 'bale' | 'rubika';
 }

@@ -13,7 +13,7 @@
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
 
-const VERSION = '1.8.0-instagram-public';
+const VERSION = '1.9.0-membership';
 const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
 const OWNER_PUBKEY = '2Oi-qhUNAI9CJyHfrUSqhcG9_4UIWAw6Y298_aHnlI4';
 const AUTH_WINDOW_MS = 10 * 60 * 1000;
@@ -39,6 +39,11 @@ const CONNECT_SYNC_LOCK_MS = 30 * 1000;
 const CONNECT_MAX_POSTS = 100;
 const CONNECT_DIRECT_FALLBACK = true;
 const MAX_OWNER_RECOVERY_CT = 128 * 1024;
+const MEMBERSHIP_LABEL = 'pasargad-membership-v1:';
+const MEMBERSHIP_TARGET = /^[A-Za-z0-9_-]{32}$/;
+const MEMBERSHIP_MAX_TARGETS = 50;
+const MEMBERSHIP_OPS_PER_MINUTE = 30; // per key
+const MEMBERSHIP_JOINS_PER_HOUR_PER_IP = 200; // new subscriptions per network address
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -420,6 +425,94 @@ async function handleChannelMessagePublish(request, env, channelId) {
     'INSERT OR REPLACE INTO channel_messages (channel_id, env_id, author_pub, wire, created, expires) VALUES (?, ?, ?, ?, ?, ?)'
   ).bind(channelId, id, pub, wire, now, now + INBOX_TTL_MS).run();
   return json({ ok: true, id });
+}
+
+// ---------------------------------------------------------------------------
+// Channel / group membership counter ("عضویت" button).
+// Body: { pub, ts, sig, targets: [<32-char target hash>] } where sig is Ed25519
+// over `pasargad-membership-v1:` + JSON.stringify([op, targets, ts]).
+// One key = one member per target. The worker stores only hashes.
+// ---------------------------------------------------------------------------
+function membershipTargets(value) {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MEMBERSHIP_MAX_TARGETS) return null;
+  const targets = value.map((item) => String(item || ''));
+  if (!targets.every((item) => MEMBERSHIP_TARGET.test(item))) return null;
+  return targets;
+}
+
+async function kvCounter(env, key, ttlSeconds, limit, add = 1) {
+  const current = Number(await env.PUSH.get(key)) || 0;
+  if (current + add > limit) return false;
+  await env.PUSH.put(key, String(current + add), { expirationTtl: ttlSeconds });
+  return true;
+}
+
+async function membershipCounts(env, targets) {
+  const unique = [...new Set(targets)];
+  const counts = Object.fromEntries(unique.map((target) => [target, 0]));
+  if (!unique.length) return counts;
+  const marks = unique.map(() => '?').join(',');
+  const rows = await env.DB.prepare(
+    `SELECT target, COUNT(*) AS n FROM chat_members WHERE active = 1 AND target IN (${marks}) GROUP BY target`
+  ).bind(...unique).all();
+  for (const row of rows.results || []) counts[row.target] = Number(row.n) || 0;
+  return counts;
+}
+
+async function handleMembership(request, env, op) {
+  const body = await readJson(request);
+  if (!body) return json({ error: 'bad_request' }, 400);
+  const pub = String(body.pub || '');
+  const ts = Number(body.ts);
+  const sig = String(body.sig || '');
+  const targets = membershipTargets(body.targets);
+  if (!targets) return json({ error: 'bad_targets' }, 400);
+  if (!PUB.test(pub) || !Number.isSafeInteger(ts) || Math.abs(Date.now() - ts) > AUTH_WINDOW_MS || !sig) {
+    return json({ error: 'unauthorized' }, 401);
+  }
+  try {
+    const signed = encoder.encode(`${MEMBERSHIP_LABEL}${JSON.stringify([op, targets, ts])}`);
+    if (!ed25519.verify(b64urlToBytes(sig), signed, b64urlToBytes(pub))) return json({ error: 'unauthorized' }, 401);
+  } catch {
+    return json({ error: 'unauthorized' }, 401);
+  }
+  const keyBucket = (await sha256Hex(`pasargad-membership-rl-v1:${pub}`)).slice(0, 32);
+  if (!await kvCounter(env, `mrl:${keyBucket}`, 60, MEMBERSHIP_OPS_PER_MINUTE)) {
+    return json({ error: 'rate_limited' }, 429);
+  }
+  const unique = [...new Set(targets)];
+  const members = await Promise.all(unique.map((target) => sha256Hex(`pasargad-member-v1:${target}:${pub}`)));
+  const active = op === 'subscribe' ? 1 : 0;
+  if (active) {
+    // Sybil brake: cap brand-new memberships per network address per hour.
+    // The address itself is never stored, only a short-lived hashed bucket.
+    const marks = members.map(() => '?').join(',');
+    const known = await env.DB.prepare(
+      `SELECT COUNT(*) AS n FROM chat_members WHERE active = 1 AND member IN (${marks})`
+    ).bind(...members).first();
+    const fresh = unique.length - (Number(known?.n) || 0);
+    if (fresh > 0) {
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+      const hour = Math.floor(Date.now() / 3_600_000);
+      const ipBucket = (await sha256Hex(`pasargad-membership-ip-v1:${hour}:${ip}`)).slice(0, 32);
+      if (!await kvCounter(env, `mip:${ipBucket}`, 3600, MEMBERSHIP_JOINS_PER_HOUR_PER_IP, fresh)) {
+        return json({ error: 'rate_limited' }, 429);
+      }
+    }
+  }
+  // Newest signed op wins: a replayed or delayed older op never flips the state back.
+  await env.DB.batch(unique.map((target, index) => env.DB.prepare(
+    `INSERT INTO chat_members (target, member, active, ts) VALUES (?, ?, ?, ?)
+     ON CONFLICT(target, member) DO UPDATE SET active = excluded.active, ts = excluded.ts
+     WHERE excluded.ts > chat_members.ts`
+  ).bind(target, members[index], active, ts)));
+  return json({ ok: true, counts: await membershipCounts(env, unique) });
+}
+
+async function handleMembershipCount(url, env) {
+  const targets = membershipTargets(String(url.searchParams.get('ids') || '').split(',').filter(Boolean));
+  if (!targets) return json({ error: 'bad_targets' }, 400);
+  return json({ ok: true, counts: await membershipCounts(env, targets) });
 }
 
 function connectChannelId(username) { return `tg_${username.toLowerCase()}`; }
@@ -1658,6 +1751,9 @@ export default {
       if (connectPosts && request.method === 'GET') return handleConnectPosts(url, env, connectPosts[1]);
       const connectSync = /^\/api\/v1\/connect\/channels\/([^/]+)\/sync$/.exec(path);
       if (connectSync && request.method === 'POST') return handleConnectSync(request, env, connectSync[1]);
+      if (path === '/api/v1/channel/subscribe' && request.method === 'POST') return handleMembership(request, env, 'subscribe');
+      if (path === '/api/v1/channel/unsubscribe' && request.method === 'POST') return handleMembership(request, env, 'unsubscribe');
+      if (path === '/api/v1/channel/count' && request.method === 'GET') return handleMembershipCount(url, env);
       const channelMessage = /^\/api\/v1\/channel\/([^/]+)\/messages$/.exec(path);
       if (channelMessage) {
         const [, channelId] = channelMessage;
@@ -1686,5 +1782,7 @@ export default {
       await env.DB.prepare('DELETE FROM connect_sync_locks WHERE locked_until < ?').bind(now).run();
       await env.DB.prepare('DELETE FROM blob_meta WHERE expires < ?').bind(now).run();
     await env.DB.prepare('DELETE FROM blob_chunk WHERE id NOT IN (SELECT id FROM blob_meta)').run();
+    // Unsubscribe tombstones only need to outlive the signature window.
+    await env.DB.prepare('DELETE FROM chat_members WHERE active = 0 AND ts < ?').bind(now - 24 * 60 * 60 * 1000).run();
   },
 };

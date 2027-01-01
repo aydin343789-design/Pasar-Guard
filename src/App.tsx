@@ -52,6 +52,17 @@ import {
   resolveCloud,
   cloudTurnIceServers,
 } from './core/cloud';
+import {
+  fetchMembershipCounts,
+  flushMembershipQueue,
+  isJoined,
+  isMembershipChat,
+  memberCountLabel,
+  membershipTarget,
+  pendingMembership,
+  queueMembership,
+  withCount,
+} from './core/membership';
 import { claimNotificationEvent, requestNotificationPermission, setAppBadge, showSystemNotification } from './core/notifications';
 import { PasargadAgent } from './core/pasargadAgent';
 import { buildContactInvite } from './core/contactInvite';
@@ -1973,7 +1984,7 @@ export function App() {
     return () => { active = false; };
   }, [state?.identity?.ed25519Public, state?.settings?.cloudUrl]);
 
-  const unreadTotal = state ? state.chats.reduce((sum, c) => sum + (c.id === activeChatId ? 0 : c.unreadCount || 0), 0) : 0;
+  const unreadTotal = state ? state.chats.reduce((sum, c) => sum + (c.id === activeChatId || !isJoined(c) ? 0 : c.unreadCount || 0), 0) : 0;
   useEffect(() => { void setAppBadge(unreadTotal); }, [unreadTotal]);
 
   const syncRelay = useCallback(
@@ -2374,9 +2385,20 @@ export function App() {
       // relay is older, the cached snapshot remains available as fallback.
       window.setTimeout(() => { void refreshConnectChannel(selected.connectChannelId!).catch(() => {}); }, 0);
     }
-    setState((prev) =>
-      prev ? { ...prev, chats: prev.chats.map((c) => (c.id === chatId ? { ...c, unreadCount: 0 } : c)) } : prev
-    );
+    const previousId = activeChatIdRef.current;
+    setState((prev) => {
+      if (!prev) return prev;
+      // Telegram-style: a channel/group opened only as a preview disappears once you leave it without joining.
+      const dropPreview = previousId && previousId !== chatId
+        && prev.chats.some((c) => c.id === previousId && !isJoined(c));
+      const chats = prev.chats
+        .filter((c) => !(dropPreview && c.id === previousId))
+        .map((c) => (c.id === chatId ? { ...c, unreadCount: 0 } : c));
+      if (!dropPreview || !previousId) return { ...prev, chats };
+      const messages = { ...prev.messages };
+      delete messages[previousId];
+      return { ...prev, chats, messages };
+    });
   };
 
   selectChatRef.current = selectChat;
@@ -3035,22 +3057,7 @@ export function App() {
       return selectChat(invite.groupId);
     }
     const me = cur.identity;
-    const members = invite.members.some((m) => m.id === me.id)
-      ? invite.members
-      : [
-          ...invite.members,
-          {
-            id: me.id,
-            displayName: me.displayName,
-            handle: me.handle,
-            avatarColor: me.avatarColor,
-            avatarUrl: me.avatarUrl,
-            ed25519Public: me.ed25519Public,
-            x25519Public: me.x25519Public,
-            role: 'member' as const,
-            joinedAt: Date.now(),
-          },
-        ];
+    const alreadyMember = invite.members.some((m) => m.id === me.id);
     const chat: Chat = {
       id: invite.groupId,
       kind: 'group',
@@ -3059,9 +3066,11 @@ export function App() {
       avatarColor: invite.avatarColor || pickAvatarColor(invite.groupId),
       avatarUrl: invite.avatarUrl,
       senderKey: invite.senderKey,
-      members,
+      members: invite.members,
       inviteApproval: invite.inviteApproval,
       isOwner: false,
+      // Opened from a link: preview first, the «عضویت در گروه» button joins.
+      joined: alreadyMember ? undefined : false,
       unreadCount: 0,
       lastMessageAt: Date.now(),
     };
@@ -3070,8 +3079,9 @@ export function App() {
     );
     setAddContactOpen(false);
     selectChat(chat.id);
-    notify(`به گروه «${invite.title}» پیوستید.`);
+    notify(alreadyMember ? `گروه «${invite.title}» باز شد.` : `برای پیوستن به گروه «${invite.title}» دکمهٔ «عضویت» را بزنید.`);
     window.setTimeout(() => syncRelay(false), 150);
+    window.setTimeout(() => { void syncMembership(); }, 300);
   };
 
   const joinChannelInvite = (invite: ChannelInvitePayload) => {
@@ -3113,7 +3123,9 @@ export function App() {
         notifySubscribers: true,
         publicDirectory: true,
       },
-      estimatedSubscribers: (invite.estimatedSubscribers || 1) + 1,
+      estimatedSubscribers: invite.estimatedSubscribers || 1,
+      // Opened from a link: preview the posts first, the «عضویت در کانال» button subscribes.
+      joined: false,
       unreadCount: 0,
       lastMessageAt: Date.now(),
     };
@@ -3122,8 +3134,64 @@ export function App() {
     );
     setAddContactOpen(false);
     selectChat(chat.id);
-    notify(`عضو کانال «${invite.title}» شدید.`);
+    notify(`برای مشترک شدن در کانال «${invite.title}» دکمهٔ «عضویت» را بزنید.`);
     window.setTimeout(() => syncRelay(false), 150);
+    window.setTimeout(() => { void syncMembership(); }, 300);
+  };
+
+  /** «عضویت» button: become a member of a previewed channel/group and count +1. */
+  const joinChat = (chatId: string) => {
+    const cur = stateRef.current;
+    const me = cur?.identity;
+    const target = cur?.chats.find((c) => c.id === chatId);
+    if (!cur || !me || !target || isJoined(target)) return;
+    const now = Date.now();
+    const joinedChat: Chat = target.kind === 'group'
+      ? {
+          ...target,
+          joined: true,
+          members: (target.members || []).some((m) => m.id === me.id)
+            ? target.members
+            : [
+                ...(target.members || []),
+                {
+                  id: me.id,
+                  displayName: me.displayName,
+                  handle: me.handle,
+                  avatarColor: me.avatarColor,
+                  avatarUrl: me.avatarUrl,
+                  ed25519Public: me.ed25519Public,
+                  x25519Public: me.x25519Public,
+                  role: 'member' as const,
+                  joinedAt: now,
+                },
+              ],
+          memberCount: target.memberCount !== undefined ? target.memberCount + 1 : undefined,
+          lastMessageAt: Math.max(target.lastMessageAt, now),
+        }
+      : {
+          ...target,
+          joined: true,
+          estimatedSubscribers: (target.estimatedSubscribers || 0) + 1,
+          lastMessageAt: Math.max(target.lastMessageAt, now),
+        };
+    const nextState = { ...cur, chats: cur.chats.map((c) => (c.id === chatId ? joinedChat : c)) };
+    stateRef.current = nextState;
+    setState(nextState);
+    if (isMembershipChat(joinedChat)) {
+      queueMembership(membershipTarget(joinedChat), 'subscribe');
+      void syncMembership();
+    }
+    notify(target.kind === 'group' ? `به گروه «${target.title}» پیوستید.` : `عضو کانال «${target.title}» شدید.`);
+    window.setTimeout(() => syncRelay(false), 150);
+  };
+
+  /** Leaving (or deleting) an own channel/group takes this device's key off the counter. */
+  const recordLeave = (chatId: string) => {
+    const target = stateRef.current?.chats.find((c) => c.id === chatId);
+    if (!target || !isMembershipChat(target) || !isJoined(target)) return;
+    queueMembership(membershipTarget(target), 'unsubscribe');
+    void syncMembership();
   };
 
   const joinByPayload = async (raw: string) => {
@@ -3226,10 +3294,7 @@ export function App() {
             kind: target.kind === 'group' ? 'group' : 'channel',
             title: target.title,
             subtitle: target.subtitle || '',
-            membersLabel:
-              target.kind === 'group'
-                ? `${toFaDigits(target.members?.length || 1)} عضو`
-                : `${toFaDigits(target.estimatedSubscribers || 1)} مشترک`,
+            membersLabel: memberCountLabel(target),
             avatarColor: target.avatarColor,
             payload: meta.payload,
             inviterName: me.displayName,
@@ -3451,6 +3516,62 @@ export function App() {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [ingest, locked, state?.identity, state?.chats, state?.settings?.cloudUrl]);
 
+  // Deduplicated member/subscriber counts for own channels and groups, kept on the
+  // content-blind worker. Also sends queued joins/leaves made while offline and
+  // registers members who joined before the counter existed.
+  const syncMembership = useCallback(async () => {
+    const cur = stateRef.current;
+    if (!cur?.identity || cur.settings.meshOnly || !navigator.onLine) return;
+    const { url } = resolveCloud(cur.settings);
+    if (!url) return;
+    for (const chat of cur.chats) {
+      if (!isMembershipChat(chat) || !isJoined(chat) || chat.membershipSyncedAt) continue;
+      const target = membershipTarget(chat);
+      if (!pendingMembership(target)) queueMembership(target, 'subscribe');
+    }
+    const flushed = await flushMembershipQueue(url, cur.identity);
+    const targets = (stateRef.current?.chats || []).filter(isMembershipChat).map(membershipTarget);
+    const read = await fetchMembershipCounts(url, targets.filter((t) => !(t in flushed.counts)));
+    const counts: Record<string, number> = { ...read, ...flushed.counts };
+    const confirmed = new Set(flushed.subscribed);
+    if (!Object.keys(counts).length && !confirmed.size) return;
+    const now = Date.now();
+    setState((prev) => {
+      if (!prev) return prev;
+      let changed = false;
+      const chats = prev.chats.map((chat) => {
+        if (!isMembershipChat(chat)) return chat;
+        const target = membershipTarget(chat);
+        let next = chat;
+        if (confirmed.has(target) && isJoined(chat)) next = { ...next, membershipSyncedAt: now };
+        const counted = counts[target];
+        // 0 means nobody has reached the counter yet (older app versions): keep the local estimate.
+        if (typeof counted === 'number' && counted > 0) {
+          const mineMissing = isJoined(chat) && pendingMembership(target) === 'subscribe' ? 1 : 0;
+          next = withCount(next, counted + mineMissing, now);
+        }
+        if (next !== chat) changed = true;
+        return next;
+      });
+      if (!changed) return prev;
+      const nextState = { ...prev, chats };
+      stateRef.current = nextState;
+      return nextState;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!state?.identity || locked) return;
+    void syncMembership();
+    const timer = window.setInterval(() => void syncMembership(), 5 * 60_000);
+    const onOnline = () => { void syncMembership(); };
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [locked, state?.identity?.id, state?.settings?.cloudUrl, activeChatId, syncMembership]);
+
   const identity = state?.identity;
   if (locked) return <LockScreen onUnlock={unlock} onWipe={wipeAll} />;
   if (!state || !identity) return <Onboarding isolatedMode={isolatedMode} onComplete={completeOnboarding} />;
@@ -3565,6 +3686,7 @@ export function App() {
       notify('این کانال رسمی پاسارگاد قابل حذف نیست.');
       return;
     }
+    recordLeave(chatId);
     const target = stateRef.current?.chats.find((chat) => chat.id === chatId);
     let nextActiveId: string | null = null;
     setState((prev) => {
@@ -3690,7 +3812,7 @@ export function App() {
       ) : <div className={`pas-workspace ${mobileShowChat ? 'pas-list-hidden' : ''}`}>
       <div className={`${mobileShowChat ? 'hidden md:flex' : 'flex'} w-full md:w-auto h-full shrink-0`}>
         <Sidebar
-          chats={state.chats}
+          chats={state.chats.filter((c) => isJoined(c) || c.id === activeChatId)}
           contacts={state.contacts}
           messages={state.messages}
           activeChatId={activeChatId}
@@ -3705,6 +3827,7 @@ export function App() {
               notify('این کانال رسمی پاسارگاد قابل حذف نیست.');
               return;
             }
+            recordLeave(cid);
             setState((prev) => {
               if (!prev) return prev;
               const messages = { ...prev.messages };
@@ -3860,6 +3983,7 @@ export function App() {
           onJoinInvite={(raw) => {
             void joinByPayload(raw);
           }}
+          onJoinChat={joinChat}
           onNotify={notify}
         />
 
@@ -4000,6 +4124,7 @@ export function App() {
               notify('این کانال رسمی پاسارگاد قابل حذف نیست.');
               return;
             }
+            recordLeave(cid);
             setState((prev) => {
               if (!prev) return prev;
               const messages = { ...prev.messages };
@@ -4016,6 +4141,7 @@ export function App() {
           onJoinInviteCard={(raw) => {
             void joinByPayload(raw);
           }}
+          onJoinChat={joinChat}
           onShareInvite={(cid) => setShareInviteChatId(cid)}
           onPublishShortLink={publishShortLink}
           onNotify={notify}

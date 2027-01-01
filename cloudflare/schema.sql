@@ -112,3 +112,17 @@ CREATE TABLE IF NOT EXISTS fcm_tokens (
   PRIMARY KEY (box, token)
 );
 CREATE INDEX IF NOT EXISTS fcm_tokens_box ON fcm_tokens (box);
+
+-- Channel / group membership counter (subscribe button).
+-- Content-blind: `target` is a client-side hash of the channel/group id and
+-- `member` is a per-target hash of the member's Ed25519 key, so the worker never
+-- stores names, raw chat ids or raw keys and rows cannot be joined across chats.
+-- `ts` is the signed time of the latest op; older/replayed ops are ignored.
+CREATE TABLE IF NOT EXISTS chat_members (
+  target TEXT NOT NULL,
+  member TEXT NOT NULL,
+  active INTEGER NOT NULL,
+  ts INTEGER NOT NULL,
+  PRIMARY KEY (target, member)
+);
+CREATE INDEX IF NOT EXISTS chat_members_target_active ON chat_members (target, active);
