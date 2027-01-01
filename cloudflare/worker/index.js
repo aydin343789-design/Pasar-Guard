@@ -13,7 +13,7 @@
  */
 import { ed25519 } from '@noble/curves/ed25519.js';
 
-const VERSION = '1.7.0-instagram';
+const VERSION = '1.8.0-instagram-public';
 const AUTH_LABEL = 'pasargad-cloud-auth-v1:';
 const OWNER_PUBKEY = '2Oi-qhUNAI9CJyHfrUSqhcG9_4UIWAw6Y298_aHnlI4';
 const AUTH_WINDOW_MS = 10 * 60 * 1000;
@@ -1317,7 +1317,236 @@ async function igGraph(request, path, method = 'GET', body = undefined) {
     return json({ ok: false, error: 'upstream_unreachable', message: 'ارتباط Worker با API رسمی اینستاگرام برقرار نشد.' }, 502);
   }
 }
-async function handleInstagram(request, url, path) {
+// ---------------------------------------------------------------------------
+// Public Instagram (no login, no Meta developer token): any public page's
+// recent posts and a single post/reel by link. Unofficial: Instagram may
+// rate-limit Cloudflare's addresses, so every route is tried in turn, good
+// results are cached, and the last good copy is served when all routes fail.
+// Video and image files go through /api/v1/instagram/media (Range-capable).
+// ---------------------------------------------------------------------------
+const IG_PUBLIC_USER_RE = /^[A-Za-z0-9._]{1,30}$/;
+const IG_SHORTCODE_RE = /^[A-Za-z0-9_-]{5,64}$/;
+const IG_WEB_APP_ID = '936619743392459';
+const IG_PUBLIC_CACHE_SECONDS = 15 * 60;
+const IG_PUBLIC_STALE_SECONDS = 24 * 60 * 60;
+const IG_BROWSER_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+const IG_APP_UA = 'Instagram 361.0.0.46.88 Android (34/14; 420dpi; 1080x2340; Google; Pixel 8; shiba; shiba; en_US; 674675155)';
+const IG_GOOGLE_QUERY = '_x_tr_sl=auto&_x_tr_tl=en&_x_tr_hl=en&_x_tr_pto=wapp';
+
+const IG_PROFILE_ROUTES = [
+  { id: 'web-api', url: (u) => `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(u)}`, ua: IG_BROWSER_UA, web: true },
+  { id: 'mobile-api', url: (u) => `https://i.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(u)}`, ua: IG_APP_UA, web: false },
+  { id: 'google-translate', url: (u) => `https://www-instagram-com.translate.goog/api/v1/users/web_profile_info/?username=${encodeURIComponent(u)}&${IG_GOOGLE_QUERY}`, ua: IG_BROWSER_UA, web: true },
+];
+
+function igMediaProxyPath(raw) {
+  if (!raw || typeof raw !== 'string') return undefined;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    if (u.protocol !== 'https:' || !(host.endsWith('.cdninstagram.com') || host.endsWith('.fbcdn.net'))) return undefined;
+    return '/api/v1/instagram/media?url=' + encodeURIComponent(u.toString());
+  } catch { return undefined; }
+}
+
+function igPublicHeaders(route, referer) {
+  const headers = {
+    'User-Agent': route.ua,
+    Accept: 'application/json, text/plain, */*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'X-IG-App-ID': IG_WEB_APP_ID,
+  };
+  if (route.web) {
+    headers['X-Requested-With'] = 'XMLHttpRequest';
+    headers.Referer = referer;
+    headers.Origin = 'https://www.instagram.com';
+    headers['Sec-Fetch-Site'] = 'same-origin';
+    headers['Sec-Fetch-Mode'] = 'cors';
+  }
+  return headers;
+}
+
+function igNodeToPost(node) {
+  if (!node || typeof node !== 'object') return null;
+  const caption = node.edge_media_to_caption?.edges?.[0]?.node?.text || '';
+  const children = Array.isArray(node.edge_sidecar_to_children?.edges)
+    ? node.edge_sidecar_to_children.edges.map((edge) => edge?.node).filter(Boolean)
+    : [];
+  const items = (children.length ? children : [node]).map((item) => ({
+    type: item.is_video ? 'video' : 'image',
+    url: igMediaProxyPath(item.is_video ? item.video_url : (item.display_url || item.thumbnail_src)),
+    poster: igMediaProxyPath(item.display_url || item.thumbnail_src),
+    width: item.dimensions?.width || undefined,
+    height: item.dimensions?.height || undefined,
+  })).filter((item) => item.url || item.poster);
+  const code = String(node.shortcode || node.code || '');
+  return {
+    id: String(node.id || code),
+    code,
+    link: code ? `https://www.instagram.com/p/${code}/` : undefined,
+    caption: caption.slice(0, 4000),
+    takenAt: Number(node.taken_at_timestamp || 0) * 1000 || undefined,
+    isVideo: Boolean(node.is_video),
+    views: Number(node.video_view_count || node.video_play_count || 0) || undefined,
+    likes: Number(node.edge_liked_by?.count || node.edge_media_preview_like?.count || 0) || undefined,
+    // A video with no file in the profile list can still be opened by its link.
+    needsPostLookup: Boolean(node.is_video) && !items.some((item) => item.type === 'video' && item.url),
+    items,
+  };
+}
+
+function igParseProfile(data, username) {
+  const user = data?.data?.user;
+  if (!user) return null;
+  const edges = Array.isArray(user.edge_owner_to_timeline_media?.edges) ? user.edge_owner_to_timeline_media.edges : [];
+  return {
+    username: String(user.username || username),
+    title: String(user.full_name || user.username || username),
+    bio: String(user.biography || '').slice(0, 1000),
+    avatar: igMediaProxyPath(user.profile_pic_url_hd || user.profile_pic_url),
+    followers: Number(user.edge_followed_by?.count || 0) || undefined,
+    isPrivate: Boolean(user.is_private),
+    posts: edges.map((edge) => igNodeToPost(edge?.node)).filter(Boolean),
+  };
+}
+
+async function igFetchProfileRoute(username, route) {
+  const response = await fetch(route.url(username), {
+    headers: igPublicHeaders(route, `https://www.instagram.com/${encodeURIComponent(username)}/`),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(10000),
+  });
+  if (response.status >= 300 && response.status < 400) throw new Error(`${route.id}_redirect_login`);
+  if (!response.ok) throw new Error(`${route.id}_http_${response.status}`);
+  const text = await response.text();
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error(`${route.id}_not_json`); }
+  const profile = igParseProfile(data, username);
+  if (!profile) throw new Error(`${route.id}_no_user`);
+  return profile;
+}
+
+function igUnescapeJson(value) {
+  try { return JSON.parse(`"${value}"`); } catch { return value.replace(/\\\//g, '/').replace(/\\u0026/g, '&'); }
+}
+
+async function igFetchPostEmbed(code) {
+  const response = await fetch(`https://www.instagram.com/p/${encodeURIComponent(code)}/embed/captioned/`, {
+    headers: { 'User-Agent': IG_BROWSER_UA, Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9' },
+    redirect: 'manual',
+    signal: AbortSignal.timeout(10000),
+  });
+  if (response.status >= 300 && response.status < 400) throw new Error('embed_redirect_login');
+  if (!response.ok) throw new Error(`embed_http_${response.status}`);
+  const html = await response.text();
+  const videos = [...html.matchAll(/\\?"video_url\\?"\s*:\s*\\?"((?:[^"\\]|\\.)+?)\\?"/g)].map((m) => igUnescapeJson(m[1].replace(/\\\\/g, '\\')));
+  const images = [...html.matchAll(/\\?"display_url\\?"\s*:\s*\\?"((?:[^"\\]|\\.)+?)\\?"/g)].map((m) => igUnescapeJson(m[1].replace(/\\\\/g, '\\')));
+  const imgTag = /class="EmbeddedMediaImage"[^>]*src="([^"]+)"/i.exec(html)?.[1];
+  const poster = images[0] || (imgTag ? decodeHtmlEntities(imgTag) : undefined);
+  const caption = /class="Caption"[^>]*>([\s\S]*?)<div class="CaptionComments"/i.exec(html)?.[1];
+  const author = /class="UsernameText"[^>]*>([^<]+)</i.exec(html)?.[1];
+  const items = [];
+  const seen = new Set();
+  for (const url of videos) {
+    const proxied = igMediaProxyPath(url);
+    if (proxied && !seen.has(proxied)) { seen.add(proxied); items.push({ type: 'video', url: proxied, poster: igMediaProxyPath(poster) }); }
+  }
+  if (!items.length && poster) items.push({ type: 'image', url: igMediaProxyPath(poster), poster: igMediaProxyPath(poster) });
+  if (!items.length) throw new Error('embed_no_media');
+  return {
+    code,
+    link: `https://www.instagram.com/p/${code}/`,
+    author: author ? decodeHtmlEntities(author).trim() : undefined,
+    caption: caption ? decodeHtmlEntities(caption.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')).trim().slice(0, 4000) : '',
+    isVideo: items.some((item) => item.type === 'video'),
+    videoFound: videos.length > 0,
+    items,
+  };
+}
+
+function igShortcodeFrom(value) {
+  const raw = String(value || '').trim();
+  const fromUrl = /instagram\.com\/(?:[A-Za-z0-9._]+\/)?(?:p|reel|reels|tv)\/([A-Za-z0-9_-]{5,64})/i.exec(raw)?.[1];
+  const code = fromUrl || raw;
+  return IG_SHORTCODE_RE.test(code) ? code : null;
+}
+
+async function igCached(key, env, load) {
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
+  const cacheKey = new Request(`https://pasargad-ig-cache.invalid/${encodeURIComponent(key)}`);
+  if (cache) {
+    const hit = await cache.match(cacheKey);
+    if (hit) { const data = await hit.json().catch(() => null); if (data) return { ...data, cached: true }; }
+  }
+  try {
+    const fresh = await load();
+    const body = JSON.stringify(fresh);
+    if (cache) await cache.put(cacheKey, new Response(body, { headers: { 'Cache-Control': `public, max-age=${IG_PUBLIC_CACHE_SECONDS}` } }));
+    if (env?.PUSH) await env.PUSH.put(`ig_stale:${key}`, body, { expirationTtl: IG_PUBLIC_STALE_SECONDS }).catch(() => {});
+    return fresh;
+  } catch (error) {
+    const stale = env?.PUSH ? await env.PUSH.get(`ig_stale:${key}`, 'json').catch(() => null) : null;
+    if (stale) return { ...stale, stale: true, error: String(error?.message || error).slice(0, 120) };
+    throw error;
+  }
+}
+
+async function igLoadProfile(username) {
+  const errors = [];
+  for (const route of IG_PROFILE_ROUTES) {
+    try {
+      const profile = await igFetchProfileRoute(username, route);
+      return { ok: true, route: route.id, fetchedAt: Date.now(), profile };
+    } catch (error) { errors.push(String(error?.message || error).slice(0, 80)); }
+  }
+  throw new Error(errors.join(', ') || 'all_instagram_routes_failed');
+}
+
+async function handleInstagramPublic(request, url, path, env) {
+  if (request.method !== 'GET') return null;
+  if (path === '/api/v1/instagram/public/profile') {
+    const username = String(url.searchParams.get('username') || '').trim().replace(/^@/, '').toLowerCase();
+    if (!IG_PUBLIC_USER_RE.test(username)) return json({ ok: false, error: 'invalid_username', message: 'نام کاربری اینستاگرام معتبر نیست.' }, 400);
+    try {
+      return json(await igCached(`profile:${username}`, env, () => igLoadProfile(username)));
+    } catch (error) {
+      return json({ ok: false, error: 'instagram_unreachable', detail: String(error?.message || error).slice(0, 300), message: 'اینستاگرام فعلاً به Worker جواب نداد. چند دقیقهٔ دیگر دوباره امتحان کنید.' }, 502);
+    }
+  }
+  if (path === '/api/v1/instagram/public/post') {
+    const code = igShortcodeFrom(url.searchParams.get('url') || url.searchParams.get('code'));
+    if (!code) return json({ ok: false, error: 'invalid_post', message: 'لینک پست یا ریل اینستاگرام معتبر نیست.' }, 400);
+    try {
+      return json(await igCached(`post:${code}`, env, async () => ({ ok: true, fetchedAt: Date.now(), post: await igFetchPostEmbed(code) })));
+    } catch (error) {
+      return json({ ok: false, error: 'instagram_unreachable', detail: String(error?.message || error).slice(0, 300), message: 'این پست از راه Worker باز نشد.' }, 502);
+    }
+  }
+  if (path === '/api/v1/instagram/public/probe') {
+    const username = String(url.searchParams.get('username') || 'instagram').trim().replace(/^@/, '').toLowerCase();
+    const safeUser = IG_PUBLIC_USER_RE.test(username) ? username : 'instagram';
+    const routes = await Promise.all(IG_PROFILE_ROUTES.map(async (route) => {
+      const started = Date.now();
+      try {
+        const profile = await igFetchProfileRoute(safeUser, route);
+        return { id: route.id, ok: true, latencyMs: Date.now() - started, posts: profile.posts.length, videos: profile.posts.filter((p) => p.isVideo && !p.needsPostLookup).length };
+      } catch (error) {
+        return { id: route.id, ok: false, latencyMs: Date.now() - started, error: String(error?.message || error).slice(0, 80) };
+      }
+    }));
+    let embed;
+    const code = igShortcodeFrom(url.searchParams.get('post'));
+    if (code) {
+      try { const post = await igFetchPostEmbed(code); embed = { ok: true, items: post.items.length, videoFound: post.videoFound }; }
+      catch (error) { embed = { ok: false, error: String(error?.message || error).slice(0, 80) }; }
+    }
+    return json({ ok: true, version: VERSION, username: safeUser, routes, embed });
+  }
+  return null;
+}
+
+async function handleInstagram(request, url, path, env) {
+  if (path.startsWith('/api/v1/instagram/public/')) return handleInstagramPublic(request, url, path, env);
   if (path === '/api/v1/instagram/profile' && request.method === 'GET') {
     const result = await igGraph(request, '/me?fields=id,username,name,account_type,media_count,profile_picture_url');
     if (!result.ok) return result;
@@ -1406,7 +1635,7 @@ export default {
       if (path === '/api/v1/push/unsubscribe' && request.method === 'POST') return handlePushUnsubscribe(request, env);
       if (path === '/api/v1/push/notify' && request.method === 'POST') return handlePushNotify(request, env);
       if (path === '/api/v1/fcm/register' && request.method === 'POST') return handleFcmRegister(request, env);
-      if (path.startsWith('/api/v1/instagram/')) { const instagramResponse = await handleInstagram(request, url, path); if (instagramResponse) return instagramResponse; }
+      if (path.startsWith('/api/v1/instagram/')) { const instagramResponse = await handleInstagram(request, url, path, env); if (instagramResponse) return instagramResponse; }
       if (path === '/api/v1/reels' && request.method === 'GET') return handleReelsList(url, env);
       if (path === '/api/v1/reels' && request.method === 'POST') return handleReelPublish(request, env);
       if (path === '/api/v1/bot/call' && request.method === 'POST') return handleBotCall(request);
