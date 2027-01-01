@@ -12,11 +12,13 @@ const BOT_PLATFORM_AVATARS: Record<NonNullable<Chat['botPlatform']>, string> = {
 };
 
 export const AI_ASSISTANT_AVATAR = '/images/bots/ai-assistant.png';
+export const HELP_GUIDE_AVATAR = '/images/bots/help-guide.svg';
 
-type AvatarChat = Pick<Chat, 'avatarUrl' | 'botPlatform' | 'aiAssistant'>;
+type AvatarChat = Pick<Chat, 'avatarUrl' | 'botPlatform' | 'aiAssistant' | 'helpAgent'>;
 
 /** Bundled picture for a bot / AI assistant chat, if it has one. */
 export function builtInChatAvatar(chat: AvatarChat): string | undefined {
+  if (chat.helpAgent) return HELP_GUIDE_AVATAR;
   if (chat.aiAssistant) return AI_ASSISTANT_AVATAR;
   if (chat.botPlatform) return BOT_PLATFORM_AVATARS[chat.botPlatform];
   return undefined;

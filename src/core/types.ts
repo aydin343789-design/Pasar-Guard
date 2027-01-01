@@ -235,6 +235,8 @@ export interface Chat {
   membershipSyncedAt?: number;
   // Local chat dedicated to a platform bot (Telegram / Bale / Rubika).
   botPlatform?: 'telegram' | 'bale' | 'rubika';
+  // Built-in offline help guide («راهنمای پاسارگاد»); answered on the device, never sent anywhere.
+  helpAgent?: boolean;
 }
 
 export interface ChannelSettings {

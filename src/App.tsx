@@ -113,6 +113,7 @@ import type {
   TransportMode,
 } from './core/types';
 import {
+  disableIsolatedDeviceTab,
   enableIsolatedDeviceTab,
   exportEncryptedBackup,
   importEncryptedBackup,
@@ -121,6 +122,7 @@ import {
   loadVault,
   readMediaSpace,
   saveVault,
+  suspendVaultWrites,
   wipeVaultCompletely,
 } from './core/vault';
 import { clearVaultMedia, hasVaultReferences, hydrateVaultState } from './core/vaultMedia';
@@ -162,6 +164,7 @@ import {
 import { fetchBotUpdates, rememberBotChat, resolveBotConfig, sendBotMessage, type BotPlatform } from './core/bots';
 import { downloadBotMedia, outgoingKind, sendBotFile, type OutgoingBotFile } from './core/botMedia';
 import { AI_CHAT_ID, aiMessage, appendChatMessage, askAi, buildAiMessages, buildAutoReply, ensureAiChat } from './core/ai';
+import { answerHelpQuestion, ensureHelpChat, HELP_CHAT_ID, helpMessage, helpTypingDelay } from './core/helpAgent';
 import { base64ToBytes, blobToBase64, enableNativeDownloads, isNativeApp, nativeBridge, onNative } from './core/native';
 import { useIncomingAlerts } from './core/useIncomingAlerts';
 import { dismissRelease, findNewRelease } from './core/updateCheck';
@@ -441,6 +444,7 @@ export function App() {
   const selectChatRef = useRef<(chatId: string) => void>(() => {});
   const downloadLargeRef = useRef<(media: MediaAttachment) => void>(() => {});
   const [aiBusy, setAiBusy] = useState(false);
+  const [helpBusy, setHelpBusy] = useState(false);
   activeChatIdRef.current = activeChatId;
   const [mobileShowChat, setMobileShowChat] = useState(false);
   const [section, setSection] = useState<'chats' | 'cyrus' | 'connect' | 'routes' | 'studio'>(() => window.location.hash.startsWith('#routes') || window.location.hash.startsWith('#shield') ? 'routes' : window.location.hash.startsWith('#connect') ? 'connect' : window.location.hash.startsWith('#cyrus') ? 'cyrus' : 'chats');
@@ -719,7 +723,7 @@ export function App() {
     if (!chatId) return;
     const current = stateRef.current;
     const chat = current?.chats.find((item) => item.id === chatId);
-    if (!current || chat?.kind !== 'direct' || (chat.unreadCount || 0) > 0) return;
+    if (!current || chat?.kind !== 'direct' || chat.helpAgent || (chat.unreadCount || 0) > 0) return;
     const oldMessages = current.messages[chatId] || [];
     if (!oldMessages.length) return;
     const { kept: pending, removed } = purgeReadPrivateMessages(oldMessages);
@@ -2572,6 +2576,24 @@ export function App() {
     return true;
   };
 
+  /** Offline help guide: answered on this device from the built-in knowledge base, no network. */
+  const sendToHelp = async (payload: { text: string; media?: MediaAttachment }) => {
+    const current = stateRef.current;
+    if (!current) return false;
+    const question = payload.text.trim();
+    const outgoing = { ...helpMessage(payload.text, true), ...(payload.media ? { media: payload.media } : {}) };
+    commit(appendChatMessage(current, HELP_CHAT_ID, outgoing, true));
+    const answer = answerHelpQuestion(question || (payload.media ? '[پیوست]' : ''));
+    setHelpBusy(true);
+    await new Promise((resolve) => window.setTimeout(resolve, helpTypingDelay(answer)));
+    setHelpBusy(false);
+    const latest = stateRef.current;
+    if (!latest) return true;
+    const viewing = activeChatIdRef.current === HELP_CHAT_ID && !appHiddenRef.current && document.visibilityState === 'visible';
+    commit(appendChatMessage(latest, HELP_CHAT_ID, helpMessage(answer, false), viewing));
+    return true;
+  };
+
   /** Plain bytes of an attachment picked in the composer (inline data or a large local asset). */
   const botFileFrom = async (media?: MediaAttachment, asset?: MeshItem): Promise<OutgoingBotFile | null> => {
     if (!media) return null;
@@ -2589,6 +2611,7 @@ export function App() {
     const chatId = targetChatId || activeChatIdRef.current;
     const botStart = stateRef.current;
     const botChat = botStart?.chats.find((c) => c.id === chatId);
+    if (botChat?.helpAgent) return sendToHelp(payload);
     if (botChat?.aiAssistant) return sendToAi(payload);
     if (botChat?.botPlatform) {
       const platform = botChat.botPlatform;
@@ -3341,6 +3364,35 @@ export function App() {
     notify(`به اتاق ${toFaDigits(clean)} پیوستید.`);
   };
 
+  /**
+   * Test "second phone" inside the same app window. A new tab (window.open) does not work
+   * in the Android WebView, so the window reloads itself with the isolated flag: the second
+   * phone keeps its own vault in sessionStorage and the first phone's vault is never touched.
+   */
+  const openSecondDevice = () => {
+    if (isolatedMode) {
+      setAddContactTab('nearby');
+      setAddContactOpen(true);
+      return;
+    }
+    const cur = stateRef.current;
+    if (cur?.identity && !locked) {
+      try { saveVault(cur, passcodeRef.current); } catch { /* best effort */ }
+    }
+    suspendVaultWrites();
+    enableIsolatedDeviceTab();
+    window.location.replace(`${window.location.pathname}?device=2`);
+  };
+
+  const returnToFirstDevice = () => {
+    const cur = stateRef.current;
+    if (cur?.identity && !locked) {
+      try { saveVault(cur, passcodeRef.current); } catch { /* best effort */ }
+    }
+    disableIsolatedDeviceTab();
+    window.location.replace(window.location.pathname);
+  };
+
   const switchToSecondDeviceHere = () => {
     enableIsolatedDeviceTab();
     setIsolatedMode(true);
@@ -3386,7 +3438,7 @@ export function App() {
   useEffect(() => {
     const current = stateRef.current;
     if (!current?.identity || locked) return;
-    const next = ensureAiChat(ensureBotChats(current));
+    const next = ensureHelpChat(ensureAiChat(ensureBotChats(current)));
     if (next !== current) {
       stateRef.current = next;
       setState(next);
@@ -3759,6 +3811,17 @@ export function App() {
       dir="rtl"
     >
       {appUpdate && <UpdateNotice update={appUpdate} onClose={closeUpdate} />}
+      {isolatedMode && section !== 'chats' && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 z-[55] px-3 py-1.5 rounded-full shadow-md flex items-center gap-2 text-[11px] font-medium"
+          style={{ top: 'calc(env(safe-area-inset-top) + 6px)', backgroundColor: 'var(--tg-accent-soft)', color: 'var(--tg-accent)' }}
+        >
+          <span>گوشی دوم</span>
+          <button type="button" onClick={returnToFirstDevice} className="font-bold underline cursor-pointer">
+            بازگشت به گوشی اول
+          </button>
+        </div>
+      )}
       <header className={`pas-topbar ${mobileShowChat && section === 'chats' ? 'hidden md:flex' : 'flex'}`}>
         <button type="button" className="pas-brand-button" onClick={() => navigate('chats')}>
           <BrandLogo src={state.settings.artwork?.logo} size={41} />
@@ -3850,6 +3913,7 @@ export function App() {
           onOpenCreateGroup={() => setCreateMode('group')}
           onOpenCreateChannel={() => setCreateMode('channel')}
           onSwitchToSecondDevice={switchToSecondDeviceHere}
+          onReturnToFirstDevice={returnToFirstDevice}
           onDismissDuplicateBanner={() => {
             dismissedDupRef.current = true;
             setDupDetected(false);
@@ -3942,7 +4006,7 @@ export function App() {
           onDownloadLarge={(media) => { void downloadLarge(media); }}
           onResolveLarge={resolveLargePreview}
           textSize={state.settings.textSize}
-          isPeerTyping={aiBusy && Boolean(activeChat?.aiAssistant)}
+          isPeerTyping={(aiBusy && Boolean(activeChat?.aiAssistant)) || (helpBusy && Boolean(activeChat?.helpAgent))}
           onBack={closeChat}
           onSendMessage={sendMessage}
           onRefreshChannel={refreshConnectChannel}
@@ -4327,7 +4391,9 @@ export function App() {
         }}
         onJoinNearbyRoom={joinNearbyRoom}
         onLeaveNearbyRoom={() => updateSettings({ nearbyRoomCode: undefined })}
-        onOpenSecondDevice={() => window.open(`${window.location.pathname}?device=2`, '_blank')}
+        onOpenSecondDevice={openSecondDevice}
+        isolatedMode={isolatedMode}
+        onReturnToFirstDevice={returnToFirstDevice}
         onNotify={notify}
       />
 
@@ -4473,7 +4539,7 @@ export function App() {
           setDupDetected(false);
         }}
         onCreateHere={switchToSecondDeviceHere}
-        onOpenNewTab={() => window.open(`${window.location.pathname}?device=2`, '_blank')}
+        onOpenNewTab={openSecondDevice}
         onOpenInvite={() => {
           setDupDetected(false);
           setIdentityOpen(true);

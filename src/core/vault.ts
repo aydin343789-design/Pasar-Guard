@@ -39,6 +39,24 @@ export function enableIsolatedDeviceTab(): void {
   sessionStorage.setItem(ISOLATED_FLAG_KEY, '1');
 }
 
+// Set right before the page reloads into the other phone, so a late save of the
+// phone being left can never land in the other phone's vault.
+let vaultWritesSuspended = false;
+
+export function suspendVaultWrites(): void {
+  vaultWritesSuspended = true;
+}
+
+/** Leaves the test "second phone": its own vault stays in sessionStorage, the first phone's vault is untouched. */
+export function disableIsolatedDeviceTab(): void {
+  vaultWritesSuspended = true;
+  try {
+    sessionStorage.removeItem(ISOLATED_FLAG_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 function getStore(): Storage {
   return isIsolatedDeviceTab() ? sessionStorage : localStorage;
 }
@@ -81,6 +99,7 @@ export function inspectVaultStatus(): {
 }
 
 export function saveVault(state: GerehAppState, passcode?: string): number {
+  if (vaultWritesSuspended) return 0;
   const store = getStore();
   const salt = randomBytes(16);
   const nonce = randomBytes(12);

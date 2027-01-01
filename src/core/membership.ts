@@ -31,11 +31,11 @@ interface QueuedOp {
   at: number;
 }
 
-type CountableChat = Pick<Chat, 'id' | 'kind' | 'channelId' | 'connectChannelId' | 'botPlatform' | 'aiAssistant'>;
+type CountableChat = Pick<Chat, 'id' | 'kind' | 'channelId' | 'connectChannelId' | 'botPlatform' | 'aiAssistant' | 'helpAgent'>;
 
 /** Own Pasargad channel or group (not a Telegram mirror, bot or AI chat). */
 export function isMembershipChat(chat: CountableChat | null | undefined): boolean {
-  if (!chat || chat.connectChannelId || chat.botPlatform || chat.aiAssistant) return false;
+  if (!chat || chat.connectChannelId || chat.botPlatform || chat.aiAssistant || chat.helpAgent) return false;
   if (chat.kind === 'group') return Boolean(chat.id);
   return chat.kind === 'channel' && Boolean(chat.channelId);
 }

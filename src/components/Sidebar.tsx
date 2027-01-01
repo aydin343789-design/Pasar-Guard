@@ -44,6 +44,7 @@ interface SidebarProps {
   onOpenCreateGroup: () => void;
   onOpenCreateChannel: () => void;
   onSwitchToSecondDevice: () => void;
+  onReturnToFirstDevice?: () => void;
   onDismissDuplicateBanner: () => void;
 }
 
@@ -71,6 +72,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenCreateGroup,
   onOpenCreateChannel,
   onSwitchToSecondDevice,
+  onReturnToFirstDevice,
   onDismissDuplicateBanner,
 }) => {
   const [folder, setFolder] = useState<ChatFolder>('all');
@@ -249,6 +251,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <Smartphone size={13} />
             حالت گوشی دوم (هویت جداگانه این تب)
           </span>
+          {onReturnToFirstDevice && (
+            <button
+              type="button"
+              onClick={onReturnToFirstDevice}
+              className="shrink-0 font-bold underline cursor-pointer"
+              style={{ color: 'var(--tg-accent)' }}
+            >
+              بازگشت به گوشی اول
+            </button>
+          )}
         </div>
       )}
 
@@ -372,7 +384,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1 min-w-0">
-                      {chat.botPlatform ? (
+                      {chat.botPlatform || chat.helpAgent ? (
                         <Bot size={13} className="shrink-0" style={{ color: 'var(--tg-accent)' }} />
                       ) : chat.kind === 'direct' && (
                         <Lock

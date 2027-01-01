@@ -63,6 +63,9 @@ interface AddContactModalProps {
   onJoinNearbyRoom: (code: string) => void;
   onLeaveNearbyRoom: () => void;
   onOpenSecondDevice: () => void;
+  /** True while this WebView runs the test "second phone" (its own identity). */
+  isolatedMode?: boolean;
+  onReturnToFirstDevice?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -104,6 +107,8 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
   onJoinNearbyRoom,
   onLeaveNearbyRoom,
   onOpenSecondDevice,
+  isolatedMode = false,
+  onReturnToFirstDevice,
   onNotify,
 }) => {
   const [tab, setTab] = useState<'code' | 'nearby' | 'phone'>('code');
@@ -603,19 +608,35 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
                   <Radar size={26} className="mx-auto opacity-55" style={{ color: 'var(--tg-accent)' }} />
                   <p className="text-xs font-semibold">هنوز کسی پیدا نشد</p>
                   <p className="text-[11px] leading-relaxed" style={{ color: 'var(--tg-text-secondary)' }}>
-                    کد اتصال بالا را با دوستتان یکسان وارد کنید، یا برای امتحان روی همین دستگاه یک تب دوم باز کنید.
+                    {isolatedMode
+                      ? 'الان در «گوشی دوم» آزمایشی هستید. کد اتصال بالا را اینجا و در گوشی اول یکسان وارد کنید، یا به گوشی اول برگردید.'
+                      : 'کد اتصال بالا را با دوستتان یکسان وارد کنید، یا برای امتحان روی همین دستگاه یک تب دوم باز کنید.'}
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenSecondDevice();
-                    }}
-                    className="w-full py-2.5 rounded-xl text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    style={{ backgroundColor: 'var(--tg-accent)' }}
-                  >
-                    <Smartphone size={14} /> باز کردن گوشی دوم
-                  </button>
+                  {isolatedMode && onReturnToFirstDevice ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onReturnToFirstDevice();
+                      }}
+                      className="w-full py-2.5 rounded-xl text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      style={{ backgroundColor: 'var(--tg-accent)' }}
+                    >
+                      <Smartphone size={14} /> بازگشت به گوشی اول
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSecondDevice();
+                      }}
+                      className="w-full py-2.5 rounded-xl text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      style={{ backgroundColor: 'var(--tg-accent)' }}
+                    >
+                      <Smartphone size={14} /> باز کردن گوشی دوم
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-2">
@@ -658,6 +679,19 @@ export const AddContactModal: React.FC<AddContactModalProps> = ({
                       </div>
                     );
                   })}
+                  {isolatedMode && onReturnToFirstDevice && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onReturnToFirstDevice();
+                      }}
+                      className="w-full py-2.5 rounded-xl text-xs font-bold border inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      style={{ borderColor: 'var(--tg-border)', color: 'var(--tg-accent)' }}
+                    >
+                      <Smartphone size={14} /> بازگشت به گوشی اول
+                    </button>
+                  )}
                 </div>
               )}
             </div>
